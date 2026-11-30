@@ -10,14 +10,27 @@ RTX 5060 Laptop GPU와 Isaac Sim 6.1에서 학습용 교사 시연 **16/16회**�
 
 ![같은 배치의 빨강 지시와 파랑 지시에서 측정한 카메라 영상, 수평 이동 경로와 블록 높이](color-heldout-pair.png)
 
+### Isaac Sim 6.2 재학습 (2026-11-30)
+
+와플 몸통 무게중심 수정 후 기존 체크포인트는 0/8이었습니다. 같은 절차로 교사 시연 **16/16**을 다시 녹화해 학습했고, 미학습 위치에서 빨강 **3/4**, 파랑 **4/4**, 전체 **7/8**을 놓았습니다(8회 모두 집기 성공, 다른 색 집기 0회). 실패 1회는 목표 가장자리에 놓여 안착 판정을 통과하지 못했습니다. 현재 `learning/checkpoints/waffle-color-73.npz`가 이 모델입니다.
+
 ## 재현
+
+평가기는 로봇이 원점에 있다고 가정합니다. `simulation/scene.usda`는 다른 실습이 로봇 위치를 바꿔 덮어쓸 수 있으므로 집기·놓기 전용 장면을 따로 만듭니다.
+
+```bash
+cd ~/waffle_mpx
+source src/tools/lyrical_env.bash
+python3 src/tools/export_urdf.py simulation/waffle.urdf
+~/isaacsim6_venv/bin/python src/sim/scene.py simulation/waffle.urdf --output simulation/pickplace --headless --steps 5
+```
 
 Isaac Sim 6.1 장면, HF OpenMANIPULATOR-X 시연, 기존 HF VLA 체크포인트는 [기본 학습 예제](README.md)에서 만든 파일을 사용합니다. 로컬 캐시에 SmolVLM2가 준비된 GPU PC에서 실행합니다.
 
 ```bash
 cd ~/waffle_mpx/src
 RUN="$HOME/waffle_mpx/learning_runs"
-HF_HUB_OFFLINE=1 learning/reproduce_color_pick_place.sh ../simulation/scene.usda \
+HF_HUB_OFFLINE=1 learning/reproduce_color_pick_place.sh ../simulation/pickplace/scene.usda \
   "$RUN/hf-examples" "$RUN/waffle-hf-vla.pt" "$RUN/color-repeat-$(date +%Y%m%d-%H%M%S)"
 ```
 
@@ -39,7 +52,7 @@ cd ~/waffle_mpx/src
 RUN="$HOME/waffle_mpx/learning_runs"
 OUT="$RUN/color-eval-$(date +%Y%m%d-%H%M%S)"
 HF_HUB_OFFLINE=1 ~/isaacsim6_venv/bin/python sim/evaluate_pick_place.py \
-  ../simulation/scene.usda "$RUN/waffle-color-73.npz" "$OUT" \
+  ../simulation/pickplace/scene.usda "$RUN/waffle-color-73.npz" "$OUT" \
   --controller color --parent-vla "$RUN/waffle-hf-vla.pt" --layouts 4 --seed 8601 --decisions 92
 python3 learning/audit_color_eval.py "$RUN/waffle-color-73.npz" "$OUT"
 python3 learning/plot_pick_place.py "$OUT" "$OUT/paired-trial.png" --layout 0

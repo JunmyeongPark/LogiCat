@@ -61,7 +61,7 @@ def photo(limit,output):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--scene",type=Path,default=Path(os.environ.get("WAFFLE_SCENE", ROOT.parent/"simulation/scene.usda")))
+    p.add_argument("--scene",type=Path,default=Path(os.environ.get("WAFFLE_SCENE", ROOT.parent/"simulation/pickplace/scene.usda")))
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--show",action="store_true")
     args=p.parse_args()

@@ -107,7 +107,7 @@ RUN="$HOME/waffle_mpx/learning_runs"
 mkdir -p "$RUN"
 OUT="$RUN/public-eval-$(date +%Y%m%d-%H%M%S)"
 export ISAAC_LAB_PYTHON="$LAB"
-~/isaacsim6_venv/bin/python sim/evaluate_pick_place.py ../simulation/scene.usda \
+~/isaacsim6_venv/bin/python sim/evaluate_pick_place.py ../simulation/pickplace/scene.usda \
   learning/checkpoints/waffle-color-73.npz "$OUT" --controller color \
   --parent-vla learning/checkpoints/waffle-hf-vla.pt --layouts 4 --seed 8601 --decisions 92
 python3 learning/audit_color_eval.py learning/checkpoints/waffle-color-73.npz "$OUT"

@@ -81,7 +81,7 @@ BC는 상태 기반 연속 행동 복제입니다. 이미지·지시까지 조�
 cd ~/waffle_mpx/src
 RUN="$HOME/waffle_mpx/learning_runs"
 HF_HUB_OFFLINE=1 ~/isaacsim6_venv/bin/python sim/evaluate_pick_place.py \
-  ../simulation/scene.usda "$RUN/waffle-hf-vla.pt" "$RUN/pick-place-$(date +%Y%m%d-%H%M%S)" \
+  ../simulation/pickplace/scene.usda "$RUN/waffle-hf-vla.pt" "$RUN/pick-place-$(date +%Y%m%d-%H%M%S)" \
   --layouts 4 --decisions 48 --seed 41
 ```
 

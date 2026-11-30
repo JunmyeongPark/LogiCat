@@ -80,7 +80,7 @@ export PYTHONPATH="$PYTHONPATH:/usr/lib/python3/dist-packages"
 ~/isaacsim6_venv/bin/python src/sim/scene.py simulation/waffle.urdf --output simulation
 ```
 
-촬영·전진 중에는 이 장면을 켜 둡니다. 이 과정에서 생성된 simulation/scene.usda를 팔 실습에도 사용합니다. 팔 실습에서는 터미널 A를 Ctrl+C로 종료해 GPU 메모리를 확보합니다. 팔 실행기가 작업대와 블록을 포함한 별도의 물리 장면을 엽니다.
+촬영·전진 중에는 이 장면을 켜 둡니다. 팔 실습은 로봇이 원점에 있는 simulation/pickplace/scene.usda를 사용합니다. 없으면 [색상 집기 재현](../../learning/color-pick-place.md#재현)의 장면 생성 명령으로 만듭니다. 팔 실습에서는 터미널 A를 Ctrl+C로 종료해 GPU 메모리를 확보합니다. 팔 실행기가 작업대와 블록을 포함한 별도의 물리 장면을 엽니다.
 
 ## 3. 자연어 입력 · 터미널 B
 
