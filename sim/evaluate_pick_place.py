@@ -28,6 +28,10 @@ parser.add_argument('--y-range', type=float, nargs=2, metavar=('LOW','HIGH'),
                     help='Cube |y| offset range in metres for every controller (overrides per-controller defaults)')
 parser.add_argument('--base-noise', type=float, nargs=2, default=(0.,0.), metavar=('METRES','DEGREES'),
                     help='Uniform chassis parking error per trial: +-x/y metres and +-yaw degrees')
+parser.add_argument('--goal-clearance', type=float, metavar='METRES',
+                    help='Resample layouts until every cube footprint is at least this far from the goal pad edge')
+parser.add_argument('--max-other-move', type=float, metavar='METRES',
+                    help='Count a trial as failed when the non-selected cube slides farther than this')
 parser.add_argument('--paraphrase', action='store_true',
                     help='Draw each trial instruction from learning/instructions.py (English and Korean)')
 args = parser.parse_args()
@@ -98,12 +102,23 @@ def layouts():
             xs = rng.uniform(.202,.211,2) + rng.integers(0,2,2)*.017
         elif args.controller in ('color','baseline'):
             xs = rng.uniform(.213,.217,2)
-        if args.y_range:
-            y = rng.uniform(*args.y_range)
-        if args.x_range:
-            xs = rng.uniform(*args.x_range, 2)
-        yield {c: np.array([x, s*y+.010, TABLE+SIDE/2+.002])
-               for c,s,x in zip(COLORS,(sign,-sign),xs)}
+        for _ in range(1000):
+            if args.y_range:
+                y = rng.uniform(*args.y_range)
+            if args.x_range:
+                xs = rng.uniform(*args.x_range, 2)
+            starts = {c: np.array([x, s*y+.010, TABLE+SIDE/2+.002])
+                      for c,s,x in zip(COLORS,(sign,-sign),xs)}
+            if args.goal_clearance is None or min(goal_gap(p) for p in starts.values()) >= args.goal_clearance:
+                break
+        else:
+            raise RuntimeError('No layout satisfies --goal-clearance inside the given ranges')
+        yield starts
+
+
+def goal_gap(xyz):
+    """Distance from a cube footprint to the goal pad edge (negative when they overlap)."""
+    return float(np.max(np.abs(np.asarray(xyz[:2]) - GOAL)) - PAD/2 - SIDE/2)
 
 
 
@@ -148,6 +163,11 @@ def run(worker):
         raise RuntimeError('Could not open Isaac scene')
     stage = ctx.get_stage()
     prims = list(stage.Traverse())
+    # The URDF's end_effector_link carries a 1 cm red debug box; the real arm has no such part
+    # and it is a red distractor right next to the cubes, so keep it out of the camera.
+    for p in prims:
+        if p.GetName() == 'end_effector_link' and p.IsA(UsdGeom.Imageable):
+            UsdGeom.Imageable(p).MakeInvisible()
     robot_root = next(p for p in prims if p.HasAPI(UsdPhysics.ArticulationRootAPI))
     camera = next(p for p in prims if p.GetName() == 'sensor_color')
     UsdGeom.Camera(camera).CreateClippingRangeAttr(Gf.Vec2f(.01,100.))
@@ -316,19 +336,23 @@ def run(worker):
                         fingertips=tip.tolist(), stable_s=stable))+'\n')
                 advance(.5, monitor)
             final, _ = inspect_pose(cubes, fingers)
+            other_move = float(np.linalg.norm(final[other][:2] - initial[other][:2]))
+            disturbed = args.max_other_move is not None and other_move > args.max_other_move
             Image.fromarray(np.asarray(rgb.get_data())[:,:,:3]).save(trial/'end.png')
             result = dict(layout=layout, instruction=instruction, selected=selected,
                           initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(), parking=parking, out_of_view=out_of_view,
                           final={c:v.tolist() for c,v in final.items()}, max_lift_m=max_lift,
                           picked=held[selected], wrong_pick=held[other], stable_s=stable,
-                          success=bool(stable>=.499 and not held[other]))
+                          other_move_m=other_move, disturbed=disturbed,
+                          success=bool(stable>=.499 and not held[other] and not disturbed))
             results.append(result)
             (trial/'result.json').write_text(json.dumps(result,indent=2))
             print('PICK_PLACE_TRIAL',layout,selected,result['success'],flush=True)
     count = sum(r['success'] for r in results)
     report = dict(controller=args.controller, checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest() if args.controller != 'teacher' else None,
                   seed=args.seed, decisions=args.decisions, base_noise=list(args.base_noise),
-                  x_range=args.x_range, y_range=args.y_range, trials=len(results), successes=count,
+                  x_range=args.x_range, y_range=args.y_range, goal_clearance=args.goal_clearance,
+                  max_other_move=args.max_other_move, trials=len(results), successes=count,
                   success_rate=count/len(results), picked=sum(r['picked'] for r in results), results=results)
     (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     print('PICK_PLACE_RESULT',count,'/',len(results),flush=True)
