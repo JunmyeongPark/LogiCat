@@ -32,6 +32,10 @@ parser.add_argument('--goal-clearance', type=float, metavar='METRES',
                     help='Resample layouts until every cube footprint is at least this far from the goal pad edge')
 parser.add_argument('--max-other-move', type=float, metavar='METRES',
                     help='Count a trial as failed when the non-selected cube slides farther than this')
+parser.add_argument('--place-pitch', type=lambda v: v if v == 'auto' else float(v), default=.68,
+                    help="Teacher tool pitch (rad) while lowering onto the goal, or 'auto' for the steepest reachable one")
+parser.add_argument('--release-open', type=float,
+                    help='Teacher opens the fingers only this far (m) at release, fully once lifted clear')
 parser.add_argument('--paraphrase', action='store_true',
                     help='Draw each trial instruction from learning/instructions.py (English and Korean)')
 args = parser.parse_args()
@@ -288,6 +292,8 @@ def run(worker):
                 stable = stable + max(0.,now-prev) if held[selected] and resting else 0.
                 prev = now
             out_of_view = False
+            ik_max = 0.
+            place_used = None
             with (trial/'trace.jsonl').open('w') as trace:
                 for step in range(args.decisions):
                     pixels = np.asarray(rgb.get_data())
@@ -316,7 +322,11 @@ def run(worker):
                     state = [float(linear.numpy()[0,0]),float(angular.numpy()[0,2]),*q.tolist()]
                     if args.controller == 'teacher':
                         from color_teacher import teacher_action
-                        action = teacher_action(step,initial[selected],GOAL,fingertips(fingers),q,heading(body))
+                        ik = {}
+                        action = teacher_action(step,initial[selected],GOAL,fingertips(fingers),q,heading(body),
+                                                place_pitch=args.place_pitch,release_open=args.release_open,info=ik)
+                        ik_max = max(ik_max, abs(ik['cosine']))
+                        place_used = ik.get('place_pitch', args.place_pitch)
                         image.save(trial/f'{step:03d}.jpg', quality=90)
                     elif args.controller == 'color':
                         if step == 0:
@@ -347,7 +357,7 @@ def run(worker):
                           initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(), parking=parking, out_of_view=out_of_view,
                           final={c:v.tolist() for c,v in final.items()}, max_lift_m=max_lift,
                           picked=held[selected], wrong_pick=held[other], stable_s=stable,
-                          other_move_m=other_move, disturbed=disturbed,
+                          other_move_m=other_move, disturbed=disturbed, teacher_ik_max_cosine=ik_max, teacher_place_pitch=place_used,
                           success=bool(stable>=.499 and not held[other] and not disturbed))
             results.append(result)
             (trial/'result.json').write_text(json.dumps(result,indent=2))
@@ -356,7 +366,7 @@ def run(worker):
     report = dict(controller=args.controller, checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest() if args.controller != 'teacher' else None,
                   seed=args.seed, decisions=args.decisions, base_noise=list(args.base_noise),
                   x_range=args.x_range, y_range=args.y_range, goal_clearance=args.goal_clearance,
-                  max_other_move=args.max_other_move, trials=len(results), successes=count,
+                  max_other_move=args.max_other_move, place_pitch=args.place_pitch, release_open=args.release_open, trials=len(results), successes=count,
                   success_rate=count/len(results), picked=sum(r['picked'] for r in results), results=results)
     (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     print('PICK_PLACE_RESULT',count,'/',len(results),flush=True)
