@@ -2,7 +2,8 @@
 import numpy as np
 
 
-def teacher_action(step, source, goal, tip, joints):
+def teacher_action(step, source, goal, tip, joints, base_yaw=0.):
+    """base_yaw is the chassis heading in the world frame; joint yaw is relative to it."""
     yaw, shoulder_pitch, elbow_pitch, wrist_pitch, _ = joints
     forearm_pitch = shoulder_pitch + elbow_pitch
     tool_pitch = forearm_pitch + wrist_pitch
@@ -11,7 +12,8 @@ def teacher_action(step, source, goal, tip, joints):
              + .124 * np.cos(forearm_pitch) + .126 * np.cos(tool_pitch))
     height = (-.024 * np.sin(shoulder_pitch) + .128 * np.cos(shoulder_pitch)
               - .124 * np.sin(forearm_pitch) - .126 * np.sin(tool_pitch))
-    shoulder = tip - [reach * np.cos(yaw), reach * np.sin(yaw), height]
+    heading = base_yaw + yaw
+    shoulder = tip - [reach * np.cos(heading), reach * np.sin(heading), height]
 
     def progress(start, duration):
         return np.clip((step - start) / duration, 0., 1.)
@@ -24,7 +26,8 @@ def teacher_action(step, source, goal, tip, joints):
     target_z = source[2] + .006 + .061 * lift
     grip = -.0095 if 21 <= step < 69 else .012
     offset = destination - shoulder[:2]
-    yaw = np.arctan2(offset[1], offset[0])
+    world_yaw = np.arctan2(offset[1], offset[0])
+    yaw = np.arctan2(np.sin(world_yaw - base_yaw), np.cos(world_yaw - base_yaw))
 
     # The pad centre lies approximately 12 mm beyond the URDF tip.
     radius = np.linalg.norm(offset) - .138 * np.cos(pitch)

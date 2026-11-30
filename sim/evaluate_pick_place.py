@@ -22,6 +22,12 @@ parser.add_argument('--parent-vla',type=Path,help='Original HF VLA checkpoint us
 parser.add_argument('--target', choices=['red','blue'], help='Run only the requested cube color')
 parser.add_argument('--show', action='store_true', help='Open the Isaac Sim viewport')
 parser.add_argument('--record-frames', action='store_true', help='Save the RGB frame at each policy step')
+parser.add_argument('--x-range', type=float, nargs=2, metavar=('LOW','HIGH'),
+                    help='Cube start x range in metres for every controller (overrides per-controller defaults)')
+parser.add_argument('--y-range', type=float, nargs=2, metavar=('LOW','HIGH'),
+                    help='Cube |y| offset range in metres for every controller (overrides per-controller defaults)')
+parser.add_argument('--base-noise', type=float, nargs=2, default=(0.,0.), metavar=('METRES','DEGREES'),
+                    help='Uniform chassis parking error per trial: +-x/y metres and +-yaw degrees')
 args = parser.parse_args()
 if args.controller == 'color' and args.parent_vla is None:
     parser.error('--controller color requires --parent-vla')
@@ -87,9 +93,34 @@ def layouts():
             xs = rng.uniform(.202,.211,2) + rng.integers(0,2,2)*.017
         elif args.controller in ('color','baseline'):
             xs = rng.uniform(.213,.217,2)
+        if args.y_range:
+            y = rng.uniform(*args.y_range)
+        if args.x_range:
+            xs = rng.uniform(*args.x_range, 2)
         yield {c: np.array([x, s*y+.010, TABLE+SIDE/2+.002])
                for c,s,x in zip(COLORS,(sign,-sign),xs)}
 
+
+
+def parked_pose(home_p, home_q, rng):
+    """Shift and turn the chassis from its home pose to model a parking error."""
+    metres, degrees = args.base_noise
+    dx, dy = rng.uniform(-metres, metres, 2) if metres > 0 else (0., 0.)
+    dyaw = math.radians(rng.uniform(-degrees, degrees)) if degrees > 0 else 0.
+    p = np.array(home_p, dtype=float).reshape(-1, 3).copy()
+    p[:, 0] += dx
+    p[:, 1] += dy
+    # Quaternions are (w, x, y, z); left-multiply by a world-z rotation.
+    cw, sz = math.cos(dyaw/2), math.sin(dyaw/2)
+    q = np.array(home_q, dtype=float).reshape(-1, 4).copy()
+    w, x, y, z = q.T
+    q = np.stack([cw*w - sz*z, cw*x - sz*y, cw*y + sz*x, cw*z + sz*w], axis=1)
+    return p, q, dict(dx_m=float(dx), dy_m=float(dy), dyaw_deg=math.degrees(dyaw))
+
+
+def heading(body):
+    w, x, y, z = body.get_world_poses()[1].numpy()[0]
+    return math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
 
 
 def inspect_pose(cubes, fingers):
@@ -119,34 +150,34 @@ def run(worker):
     box(stage, 'Goal', (*GOAL,TABLE+.0005), (PAD,PAD,.001), (.03,.85,.08))
     paths = {c: box(stage, c, (.21,.025 if c=='red' else -.025,TABLE+.014),
                     (SIDE,)*3, color, True) for c,color in COLORS.items()}
-    if args.controller != 'vla':
-        # Removable high-friction fingertip liners for the 20 mm blocks.
-        from pxr import UsdShade
-        material = UsdShade.Material.Define(stage,'/World/FingerRubber')
-        friction = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
-        friction.CreateStaticFrictionAttr(1.2)
-        friction.CreateDynamicFrictionAttr(1.0)
-        for side, sign in [('left',1),('right',-1)]:
-            link = next(p for p in prims if p.GetName()==f'gripper_{side}_link' and p.HasAPI(UsdPhysics.RigidBodyAPI))
-            pad = UsdGeom.Cube.Define(stage,str(link.GetPath())+'/FingerPad')
-            pad.CreateSizeAttr(1.)
-            pad.AddTranslateOp().Set(Gf.Vec3d(.055,-sign*.002,0))
-            pad.AddScaleOp().Set(Gf.Vec3f(.021,.016,.016))
-            pad.CreateDisplayColorAttr([Gf.Vec3f(.12)])
-            UsdPhysics.CollisionAPI.Apply(pad.GetPrim())
-            UsdShade.MaterialBindingAPI.Apply(pad.GetPrim()).Bind(material,materialPurpose='physics')
-        for joint in prims:
-            if joint.IsA(UsdPhysics.RevoluteJoint) and joint.GetName() in JOINTS[:4]:
-                drive = UsdPhysics.DriveAPI.Apply(joint,'angular')
-                # USD angular drive coefficients are specified per degree.
-                drive.CreateStiffnessAttr(1.75)
-                drive.CreateDampingAttr(.085)
-        # The importer supplies a Newton mimic relation, but separate PhysX DOFs.
-        for j in prims:
-            if j.GetName() in ('gripper_left_joint','gripper_right_joint') and j.IsA(UsdPhysics.PrismaticJoint):
-                drive = UsdPhysics.DriveAPI.Apply(j,'linear')
-                drive.CreateStiffnessAttr(1200.)
-                drive.CreateDampingAttr(12.)
+    # Every controller gets the same fingertip liners and joint drives for a fair comparison.
+    # Removable high-friction fingertip liners for the 20 mm blocks.
+    from pxr import UsdShade
+    material = UsdShade.Material.Define(stage,'/World/FingerRubber')
+    friction = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
+    friction.CreateStaticFrictionAttr(1.2)
+    friction.CreateDynamicFrictionAttr(1.0)
+    for side, sign in [('left',1),('right',-1)]:
+        link = next(p for p in prims if p.GetName()==f'gripper_{side}_link' and p.HasAPI(UsdPhysics.RigidBodyAPI))
+        pad = UsdGeom.Cube.Define(stage,str(link.GetPath())+'/FingerPad')
+        pad.CreateSizeAttr(1.)
+        pad.AddTranslateOp().Set(Gf.Vec3d(.055,-sign*.002,0))
+        pad.AddScaleOp().Set(Gf.Vec3f(.021,.016,.016))
+        pad.CreateDisplayColorAttr([Gf.Vec3f(.12)])
+        UsdPhysics.CollisionAPI.Apply(pad.GetPrim())
+        UsdShade.MaterialBindingAPI.Apply(pad.GetPrim()).Bind(material,materialPurpose='physics')
+    for joint in prims:
+        if joint.IsA(UsdPhysics.RevoluteJoint) and joint.GetName() in JOINTS[:4]:
+            drive = UsdPhysics.DriveAPI.Apply(joint,'angular')
+            # USD angular drive coefficients are specified per degree.
+            drive.CreateStiffnessAttr(1.75)
+            drive.CreateDampingAttr(.085)
+    # The importer supplies a Newton mimic relation, but separate PhysX DOFs.
+    for j in prims:
+        if j.GetName() in ('gripper_left_joint','gripper_right_joint') and j.IsA(UsdPhysics.PrismaticJoint):
+            drive = UsdPhysics.DriveAPI.Apply(j,'linear')
+            drive.CreateStiffnessAttr(1200.)
+            drive.CreateDampingAttr(12.)
     product = rep.create.render_product(str(camera.GetPath()), (640,480))
     rgb = rep.AnnotatorRegistry.get_annotator('rgb')
     rgb.attach(product)
@@ -175,6 +206,8 @@ def run(worker):
     home = np.zeros_like(body.get_dof_positions().numpy())
     frame_path = args.output / 'observation.png'
     results = []
+    # Separate stream so adding parking noise leaves the cube layouts unchanged.
+    park_rng = np.random.default_rng(args.seed + 7919)
     if worker and json.loads(worker.stdout.readline()) != {'ready': True}:
         raise RuntimeError('Could not initialize policy')
     for layout, starts in enumerate(layouts()):
@@ -182,7 +215,8 @@ def run(worker):
             other = next(c for c in COLORS if c != selected)
             trial = args.output / f'{layout:02d}-{selected}'
             trial.mkdir()
-            body.set_world_poses(home_p, home_q)
+            park_p, park_q, parking = parked_pose(home_p, home_q, park_rng)
+            body.set_world_poses(park_p, park_q)
             body.set_velocities([0.]*3,[0.]*3)
             body.set_dof_positions(home)
             body.set_dof_velocities(home)
@@ -247,7 +281,7 @@ def run(worker):
                     state = [float(linear.numpy()[0,0]),float(angular.numpy()[0,2]),*q.tolist()]
                     if args.controller == 'teacher':
                         from color_teacher import teacher_action
-                        action = teacher_action(step,initial[selected],GOAL,fingertips(fingers),q)
+                        action = teacher_action(step,initial[selected],GOAL,fingertips(fingers),q,heading(body))
                         image.save(trial/f'{step:03d}.jpg', quality=90)
                     elif args.controller == 'color':
                         if step == 0:
@@ -262,7 +296,7 @@ def run(worker):
                     limit = np.array([.35]*4+[.012])*DT
                     target = q+np.clip(np.clip(action,LOW,HIGH)[2:]-q,-limit,limit)
                     body.set_dof_position_targets(target.tolist(),dof_indices=controls)
-                    if args.controller != 'vla' and 'gripper_right_joint' in body.dof_names:
+                    if 'gripper_right_joint' in body.dof_names:
                         body.set_dof_position_targets([target[-1]],dof_indices=body.get_dof_indices('gripper_right_joint'))
                     advance(DT, monitor)
                     poses, tip = inspect_pose(cubes, fingers)
@@ -273,7 +307,7 @@ def run(worker):
             final, _ = inspect_pose(cubes, fingers)
             Image.fromarray(np.asarray(rgb.get_data())[:,:,:3]).save(trial/'end.png')
             result = dict(layout=layout, instruction=instruction, selected=selected,
-                          initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(),
+                          initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(), parking=parking,
                           final={c:v.tolist() for c,v in final.items()}, max_lift_m=max_lift,
                           picked=held[selected], wrong_pick=held[other], stable_s=stable,
                           success=bool(stable>=.499 and not held[other]))
@@ -282,7 +316,8 @@ def run(worker):
             print('PICK_PLACE_TRIAL',layout,selected,result['success'],flush=True)
     count = sum(r['success'] for r in results)
     report = dict(controller=args.controller, checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest() if args.controller != 'teacher' else None,
-                  seed=args.seed, decisions=args.decisions, trials=len(results), successes=count,
+                  seed=args.seed, decisions=args.decisions, base_noise=list(args.base_noise),
+                  x_range=args.x_range, y_range=args.y_range, trials=len(results), successes=count,
                   success_rate=count/len(results), picked=sum(r['picked'] for r in results), results=results)
     (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     print('PICK_PLACE_RESULT',count,'/',len(results),flush=True)
