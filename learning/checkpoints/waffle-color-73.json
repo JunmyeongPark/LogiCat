@@ -1,7 +1,7 @@
 {
   "method": "phase-conditioned ridge behavioral cloning",
   "steps": 92,
-  "checkpoint_sha256": "4f7df7f829d177bd63f0993c3c489da6c5ea64e43e1161f5606c68a9c5222840",
+  "checkpoint_sha256": "847723869c1ccb0300d024b36aa1213afebc300a2edb2dde34b686707811b71f",
   "seed": 73,
   "parent_sha256": "d26c2e456f75926d8af414be0733993fdd47ca42cdc65a71fa9d63cbe55f479a",
   "hf": [
