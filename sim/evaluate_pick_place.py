@@ -165,9 +165,13 @@ def run(worker):
     prims = list(stage.Traverse())
     # The URDF's end_effector_link carries a 1 cm red debug box; the real arm has no such part
     # and it is a red distractor right next to the cubes, so keep it out of the camera.
-    for p in prims:
-        if p.GetName() == 'end_effector_link' and p.IsA(UsdGeom.Imageable):
-            UsdGeom.Imageable(p).MakeInvisible()
+    # The importer merges the fixed end_effector_link into link5, so its box shows up as link5/box.
+    markers = [p for p in prims if p.IsA(UsdGeom.Cube) and (p.GetName() == 'end_effector_link'
+               or str(p.GetPath()).endswith('/link5/box'))]
+    if not markers:
+        raise RuntimeError('End-effector debug box not found; check the robot USD layout')
+    for p in markers:
+        UsdGeom.Imageable(p).MakeInvisible()
     robot_root = next(p for p in prims if p.HasAPI(UsdPhysics.ArticulationRootAPI))
     camera = next(p for p in prims if p.GetName() == 'sensor_color')
     UsdGeom.Camera(camera).CreateClippingRangeAttr(Gf.Vec2f(.01,100.))
