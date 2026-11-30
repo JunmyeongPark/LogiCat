@@ -28,7 +28,11 @@ parser.add_argument('--y-range', type=float, nargs=2, metavar=('LOW','HIGH'),
                     help='Cube |y| offset range in metres for every controller (overrides per-controller defaults)')
 parser.add_argument('--base-noise', type=float, nargs=2, default=(0.,0.), metavar=('METRES','DEGREES'),
                     help='Uniform chassis parking error per trial: +-x/y metres and +-yaw degrees')
+parser.add_argument('--paraphrase', action='store_true',
+                    help='Draw each trial instruction from learning/instructions.py (English and Korean)')
 args = parser.parse_args()
+if args.paraphrase and args.controller == 'color':
+    parser.error('--paraphrase needs a controller that reads free text (the color controller parses red/blue)')
 if args.controller == 'color' and args.parent_vla is None:
     parser.error('--controller color requires --parent-vla')
 if min(args.layouts, args.decisions) < 1:
@@ -47,6 +51,7 @@ from pxr import Gf, UsdGeom, UsdPhysics
 
 sys.path.insert(0, str(root / 'learning'))
 from actions import HIGH, JOINTS, LOW
+from instructions import canonical as canonical_instruction, sample as sample_instruction
 
 TABLE = .040
 SIDE = .020
@@ -208,6 +213,7 @@ def run(worker):
     results = []
     # Separate stream so adding parking noise leaves the cube layouts unchanged.
     park_rng = np.random.default_rng(args.seed + 7919)
+    text_rng = np.random.default_rng(args.seed + 104729)
     if worker and json.loads(worker.stdout.readline()) != {'ready': True}:
         raise RuntimeError('Could not initialize policy')
     for layout, starts in enumerate(layouts()):
@@ -229,7 +235,7 @@ def run(worker):
             initial, _ = inspect_pose(cubes, fingers)
             if any(np.linalg.norm(initial[c] - starts[c])>.008 for c in COLORS):
                 raise RuntimeError('Cube did not settle on its intended start')
-            instruction = f'Pick up the {selected} cube and place it on the green square.'
+            instruction = sample_instruction(text_rng, selected) if args.paraphrase else canonical_instruction(selected)
             held = {c: False for c in COLORS}
             max_lift = dict.fromkeys(COLORS, 0.)
             stable = 0.
