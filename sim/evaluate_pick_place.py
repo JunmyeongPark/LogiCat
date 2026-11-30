@@ -257,6 +257,7 @@ def run(worker):
                            and np.linalg.norm(tip-xyz)>.035)
                 stable = stable + max(0.,now-prev) if held[selected] and resting else 0.
                 prev = now
+            out_of_view = False
             with (trial/'trace.jsonl').open('w') as trace:
                 for step in range(args.decisions):
                     pixels = np.asarray(rgb.get_data())
@@ -275,7 +276,11 @@ def run(worker):
                                  (b > 1.4*r) & (b > 1.4*g) & (b>40),
                                  (g > 1.4*r) & (g > 1.4*b) & (g>40)]
                         if min(np.count_nonzero(mask) for mask in masks) < 50:
-                            raise RuntimeError(f'Objects or goal missing from RGB at {trial}')
+                            if not any(parking.values()):
+                                raise RuntimeError(f'Objects or goal missing from RGB at {trial}')
+                            # A parking error can push the cubes or goal out of view: score it as a failure.
+                            out_of_view = True
+                            break
                     q = body.get_dof_positions(dof_indices=controls).numpy()[0]
                     linear,angular = body.get_velocities()
                     state = [float(linear.numpy()[0,0]),float(angular.numpy()[0,2]),*q.tolist()]
@@ -307,7 +312,7 @@ def run(worker):
             final, _ = inspect_pose(cubes, fingers)
             Image.fromarray(np.asarray(rgb.get_data())[:,:,:3]).save(trial/'end.png')
             result = dict(layout=layout, instruction=instruction, selected=selected,
-                          initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(), parking=parking,
+                          initial={c:v.tolist() for c,v in initial.items()}, goal=GOAL.tolist(), parking=parking, out_of_view=out_of_view,
                           final={c:v.tolist() for c,v in final.items()}, max_lift_m=max_lift,
                           picked=held[selected], wrong_pick=held[other], stable_s=stable,
                           success=bool(stable>=.499 and not held[other]))
