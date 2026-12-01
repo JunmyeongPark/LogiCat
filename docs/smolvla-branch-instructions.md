@@ -94,7 +94,32 @@ B. 가중치 값 비교 (2026-12-01, `tools/compare_vlm_weights.py`, 두 파일 
 
 - **결론: 공유 가중치가 원본과 비트 단위로 같습니다.** `smolvla_base`의 VLM 부분은 사전학습 동안 바뀌지 않았고, 원본 층 16~31을 이어 붙이는 전제가 성립합니다.
 - 원본 F32 값이 BF16으로 정확히 표현되는 값이라 변환 오차도 0입니다. 원본이 BF16으로 학습된 뒤 F32로 저장된 것으로 보입니다(추정).
-- 남은 1단계 작업: C(attention mask 방식, 이미지 전처리 차이 기록).
+C. 입력·연산 방식 차이 (2026-12-01, 코드 대조)
+
+출처: LeRobot `aa2cdaef` (`policies/smolvla/modeling_smolvla.py`, `smolvlm_with_expert.py`, `common/vla_utils.py`), transformers v4.57.1 (`smolvlm`, `llama`), SmolVLM2 체크포인트 `4cde9d2`의 config·preprocessor 설정.
+
+| 항목 | SmolVLA (`smolvla_base` 설정) | 원본 SmolVLM2 | 코드 위치 (SmolVLA) |
+|---|---|---|---|
+| **RoPE 기준 주기** | **10,000** (`apply_rope` 기본값, 인자로 바꾸지 않음) | **100,000** (`rope_theta`) | `smolvlm_with_expert.py:42, 273, 336` |
+| **임베딩 스케일** | 이미지·언어 임베딩에 **√960 ≈ 31 곱함** | 곱하지 않음 | `modeling_smolvla.py` `embed_prefix` |
+| attention | 이미지+언어 **양방향**, 상태 토큰은 전체를 보고 앞쪽은 상태를 못 봄 (`att_masks` 0…0,1 → `make_att_2d_masks`) | causal | `modeling_smolvla.py` `embed_prefix`, `vla_utils.py:60` |
+| position ids | `cumsum(pad_masks) - 1` (패딩 건너뜀) | 0부터 연속 | `modeling_smolvla.py:761, 800` |
+| 이미지 크기 | 512×512로 비율 유지 리사이즈, **왼쪽·위쪽 검은 패딩** | 긴 변 기준 리사이즈, 512 타일로 분할 + 전체 이미지 (`do_image_splitting: true`) | `modeling_smolvla.py` 이미지 전처리, `vla_utils.py:218` |
+| 이미지 토큰 수 | 카메라당 64 (분할 없음) | 타일당 64 × (타일 수 + 1) | |
+| 이미지 정규화 | [0,1] → [-1,1] | mean 0.5, std 0.5 → [-1,1] (같음) | |
+| 이미지 특수 토큰 | 없음 (`add_image_special_tokens: false`) | `<fake_token_around_image>`, 타일 위치 토큰, `<global-img>` | |
+| 채팅 템플릿 | 없음. 지시문 끝에 줄바꿈, 48토큰까지 오른쪽 패딩 | `User:` / `Assistant:` 템플릿 | `processor_smolvla.py` |
+| 상태 토큰 | prefix 끝에 1개 (`state_proj`) | 없음 | |
+| 앞쪽 층 뒤 norm | 16층 출력에 `text_model.norm` 적용 | 32층 뒤에만 적용 | `smolvlm_with_expert.py:519` |
+| 행동 토큰과의 관계 | VLM 층과 expert 층이 KV를 나눠 씀 (`cross_attn`, 2층마다 self-attn). VLM 토큰은 행동 토큰을 보지 않음 | — | `smolvlm_with_expert.py` `forward_cross_attn_layer` |
+
+- RoPE 구현 방식(앞뒤 절반 회전)은 transformers `rotate_half`와 같고, 기준 주기만 다릅니다.
+- **가장 큰 발견:** VLM 가중치는 그대로지만, SmolVLA는 원본과 다른 RoPE 주기와 임베딩 스케일로 이 가중치를 돌립니다. 그래서 SmolVLA가 만드는 16층 출력은 원본이 같은 층에서 내던 분포와 다를 가능성이 큽니다(추정). 행동 출력단은 이 분포에 맞춰 학습됐습니다.
+- **분기 구조에 주는 영향:**
+  - 분기 hook은 16층 출력을 `text_model.norm` **적용 전**에 꺼내야 합니다. 원본 층 16은 norm 전 hidden state를 받습니다.
+  - 원본 층 16~31은 RoPE 100,000으로 돌려야 합니다. 앞쪽 KV cache는 10,000으로 만들어졌으므로, 뒤쪽 층에서 이어 붙일 때 두 주기가 섞입니다. 뒤쪽 층은 자기 KV만 만들므로 연산상 문제는 없지만, 표현이 맞을지는 4단계에서 잽니다.
+  - 이미지 분할 시 원본 타일 수는 입력 해상도에 따라 다릅니다. 정확한 토큰 수는 3단계에서 원본 프로세서로 확인합니다.
+- **4단계 실험 변경:** 구성 A→D 사이에 RoPE 주기와 임베딩 스케일을 별도 단계로 넣어야 합니다(아래 4단계 표 참조).
 
 ### 2. 분기 모듈 작성
 
@@ -117,12 +142,16 @@ B. 가중치 값 비교 (2026-12-01, `tools/compare_vlm_weights.py`, 두 파일 
 
 원본 입력에서 SmolVLA 입력으로 하나씩 바꾸며 재질 분류 정확도가 얼마나 떨어지는지 잽니다.
 
-| 구성 | 이미지 | attention | 상태 토큰 |
-|---|---|---|---|
-| A. 원본 | 원본 전처리 | causal | 없음 |
-| B | SmolVLA 전처리 | causal | 없음 |
-| C | SmolVLA 전처리 | SmolVLA 방식 | 없음 |
-| D. SmolVLA 그대로 | SmolVLA 전처리 | SmolVLA 방식 | 있음 |
+| 구성 | 이미지 | RoPE (앞쪽 층) | 임베딩 스케일 | attention | 상태 토큰 |
+|---|---|---|---|---|---|
+| A. 원본 | 원본 전처리 | 100,000 | 없음 | causal | 없음 |
+| B | SmolVLA 전처리 | 100,000 | 없음 | causal | 없음 |
+| B2 | SmolVLA 전처리 | 10,000 | 없음 | causal | 없음 |
+| B3 | SmolVLA 전처리 | 10,000 | √960 | causal | 없음 |
+| C | SmolVLA 전처리 | 10,000 | √960 | SmolVLA 방식 | 없음 |
+| D. SmolVLA 그대로 | SmolVLA 전처리 | 10,000 | √960 | SmolVLA 방식 | 있음 |
+
+(RoPE·스케일 단계는 1단계 C 결과로 추가했습니다.)
 
 - 재질 분류 질문은 고정 프롬프트 1개로 하고, JSON 파싱 실패도 오답으로 셉니다.
 - **완료 기준:** 표에 정확도를 채우고, 어느 차이가 품질을 가장 떨어뜨리는지 한 줄로 결론을 적음.
