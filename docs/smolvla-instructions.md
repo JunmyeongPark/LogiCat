@@ -39,6 +39,23 @@ GR00T은 SmolVLA 논문의 비교 대상에 없어서, 둘을 직접 비교한 �
   - 학습: bf16, batch 1~8에서 몇 스텝 돌려 최대 VRAM 측정. 메모리가 터지면 gradient checkpointing을 켜고 batch를 줄입니다.
 - **완료 기준:** 학습 한 스텝 이상, 추론 반복 실행이 성공하고 수치를 기록함.
 
+#### 1단계 결과 (2026-12-01)
+
+환경: `~/.venvs/smolvla` (Python 3.12, LeRobot `aa2cdaef`, torch 2.15.0+cu132, transformers 5.22.2), RTX 5060 Laptop 8GB, Blackwell(sm_120) CUDA 정상 동작. 측정: `learning/smolvla/bench_memory.py` → `learning/smolvla/bench-memory.json`.
+
+- 설정: 팔 5차원 상태·행동, 카메라 입력 480×640, chunk 50, flow matching 10스텝. 입력은 무작위 값입니다(실제 데이터 아님).
+- 파라미터: 전체 4.50억, 학습 대상 1.00억(행동 출력단 + 상태 projection, VLM 동결).
+- 가중치만 올렸을 때 VRAM: 1.13GB.
+- VRAM은 PyTorch 할당량 기준이고, nvidia-smi에는 이보다 조금 더 크게 나옵니다.
+
+| 카메라 | 추론 지연 (chunk 1회, 중앙값) | 추론 최대 VRAM | 학습 최대 VRAM: batch 1 / 2 / 4 / 8 / 16 |
+|---|---|---|---|
+| 1대 (손목) | 135ms | 1.20GB | 1.92 / 1.93 / 2.04 / 2.54 / 3.49GB |
+| 3대 | 233ms | 1.20GB | 1.94 / 2.11 / 2.65 / 3.74 / 5.90GB |
+
+- 학습은 bf16 autocast, AdamW, gradient checkpointing 없이 batch 16까지 OOM 없이 돌았습니다.
+- chunk 1회(50스텝 행동)를 135ms에 만들므로, chunk 전체를 실행하는 동안 다음 추론이 끝나기에 충분합니다.
+
 ### 2. 데이터 변환
 
 - 입력: `learning/teacher_to_episodes.py`가 만든 에피소드 폴더. 폴더마다 `episode.json`, `frames.jsonl`, `images/`가 있습니다.
