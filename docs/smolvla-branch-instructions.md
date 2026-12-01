@@ -132,11 +132,48 @@ C. 입력·연산 방식 차이 (2026-12-01, 코드 대조)
 - 언어 경로를 켜고 끄는 옵션을 둡니다. 꺼져 있으면 SmolVLA 단독과 동작이 같아야 합니다.
 - **완료 기준:** 같은 관측으로 행동 chunk와 JSON 문장을 각각 얻을 수 있음.
 
+#### 2단계 결과 (2026-12-01, `learning/smolvla_branch.py`)
+
+- 앞쪽: SmolVLA의 `vlm_with_expert.forward`를 prefix만 넣어 그대로 부르고, `text_model.norm`의 forward hook으로 norm **전** 16층 출력을 꺼냅니다. `use_cache=True`로 불러야 SmolVLA prefix 계산과 같은 경로(모든 층 self-attention)를 탑니다.
+- 뒤쪽: 원본 safetensors에서 층 16~31, norm, lm_head만 읽어 transformers `LlamaDecoderLayer`로 만듭니다. RoPE는 원본 설정(100,000)을 씁니다. 추가 VRAM은 약 0.25B 파라미터 분량입니다(bf16 약 0.5GB, 추정).
+- 4단계용 옵션 `FrontConfig`: 앞쪽 RoPE 주기, 임베딩 스케일, attention 방식, 상태 토큰 on/off.
+- **지시서와 다른 점:** 생성 루프는 KV cache 없이 매 토큰마다 전체 시퀀스를 다시 계산합니다. 출력이 20토큰 안팎이고 물체당 2회만 부르므로, 구현이 단순하고 틀릴 여지가 적은 쪽을 택했습니다. 지연은 5단계에서 잽니다.
+- JSON 파싱(`parse_material`)과 과제 문장 변환(`material_to_task`)도 같은 파일에 있습니다.
+
 ### 3. 연결 코드 검증
 
 - 원본 SmolVLM2 입력 형식(원본 전처리, causal mask, 상태 토큰 없음)으로 앞쪽 층을 돌린 뒤 분기 모듈의 뒤쪽 층에 넘깁니다.
 - 원본 모델을 처음부터 끝까지 돌린 logits와 비교합니다.
 - **완료 기준:** 수치 오차 안에서 일치함. 이것은 연결 코드(hook, KV cache, position ids)가 맞는지만 확인하는 단계입니다.
+
+#### 3단계 결과 (2026-12-01, `tests/test_branch_equivalence.py`, 4개 모두 통과)
+
+| 검사 | 내용 | 결과 |
+|---|---|---|
+| 뒤쪽 층 연결 | 원본 전체 실행 vs 원본 층 0~15 출력 → 분기 뒤쪽 층 (원본 전처리, 876토큰, fp32) | logits 최대 차이 **0**, argmax 100% 일치 |
+| 앞쪽 층 (원본 설정) | SmolVLA 층 0~15를 RoPE 100k·스케일 없음·causal로 돌린 16층 출력 vs 원본 (fp32) | 상대 오차 **7.4e-7** |
+| prefix 구성 | 분기의 SmolVLA 방식 prefix vs SmolVLA `embed_prefix` | 임베딩·마스크 완전 일치 |
+| 행동 경로 | 분기를 붙이고 한 번 돌린 뒤 같은 noise로 행동 chunk | 붙이기 전과 완전 일치 |
+
+- 연결 코드(hook 위치, position ids, mask, 앞뒤 RoPE)는 맞습니다. 이후 품질 차이는 구현 오류가 아니라 입력 형식 차이로 볼 수 있습니다.
+
+**4단계 전 예비 관찰 (이미지 1장, 정량 평가 아님)**
+
+`learning/hf-sim-motion.png`(그래프 이미지)에 "Describe this image in one sentence." 질문, 채팅 템플릿 포함, greedy 24토큰.
+
+| 구성 | 출력 |
+|---|---|
+| A. 원본 모델 그대로 | 그래프를 비교하는 이미지라고 맞게 설명 |
+| 원본 모델 + SmolVLA 방식 이미지 임베딩 (64토큰, 특수 토큰 없음) | 곧바로 `<end_of_utterance>`만 반복 |
+| B (분기, 원본 RoPE·스케일 없음·causal·상태 없음) | `AssAssAss…` |
+| B2 (RoPE 10k) | `In One Sentence:` 반복 |
+| B3 (+√960 스케일) | `::::::ededed…` |
+| C (+SmolVLA attention) | `::::: 3333…` |
+| D. SmolVLA 그대로 | 의미 없는 토큰 반복 |
+
+- 앞쪽 층 연산을 원본과 같게 맞춘 B부터 이미 무너집니다. 그래서 RoPE·스케일보다 **이미지 입력 형식**(타일 분할 없음, 이미지 특수 토큰 없음)이 먼저 문제일 가능성이 큽니다(1장 관찰, 추정).
+- 4단계에서 B와 A 사이에 "SmolVLA 전처리 + 원본 이미지 특수 토큰"과 "원본 전처리(타일) + SmolVLA 경로" 구성을 넣어 원인을 나눌 필요가 있습니다.
+- 재활용품 이미지와 재질 질문으로 정량 평가하기 전까지는 결론을 내리지 않습니다.
 
 ### 4. 입력 형식 차이 분석 (핵심 실험)
 
