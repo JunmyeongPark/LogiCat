@@ -59,6 +59,28 @@
 - 이미지 전처리 차이(SmolVLA: 전체 이미지 1장, 64토큰 / SmolVLM2: 타일 분할 여부)를 기록합니다.
 - **완료 기준:** 공유 가중치가 원본과 일치함을 확인하고, 위 차이점을 이 문서에 표로 추가함. 가중치가 다르면 중단하고 보고합니다.
 
+#### 1단계 결과 (진행 중, [계획서](smolvla-weight-check-plan.md))
+
+A. 메타데이터 조회 (2026-12-01, `tools/safetensors_header.py`)
+
+| 항목 | `lerobot/smolvla_base` (rev 5e8d12a) | `SmolVLM2-500M-Video-Instruct` (rev 4cde9d2) |
+|---|---|---|
+| config의 VLM 이름 | `HuggingFaceTB/SmolVLM2-500M-Video-Instruct` | — |
+| 텍스트 층 수 | 16 (`num_vlm_layers: 16`, 층 0~15) | 32 (층 0~31) |
+| 비전 인코더 | 있음 (192 키) | 있음 (192 키) |
+| connector, embed_tokens | 있음 | 있음 |
+| 마지막 norm, lm_head | **있음** (`text_model.norm`, `lm_head`) | 있음 |
+| 원본에만 있는 키 | — | 144개 = 텍스트 층 16~31 |
+| dtype | VLM 부분 BF16 | F32 |
+| shape | 공유 키 345개 모두 원본과 같음 | |
+| 학습 설정 (config) | `train_expert_only: true`, `freeze_vision_encoder: true`, `train_state_proj: true` | |
+
+- 키 이름 대응: SmolVLA 키 = `model.vlm_with_expert.vlm.` + 원본 키. 층 번호는 그대로입니다.
+- SmolVLA가 원본의 앞쪽 16층을 잘라 쓴 구조가 확인됐습니다. N = 16입니다.
+- `smolvla_base`에 `lm_head`와 마지막 norm이 남아 있지만, 원래 32층 출력용입니다. 16층 출력에 바로 쓰면 안 되며, 분기에는 원본의 층 16~31을 함께 붙여야 합니다.
+- config의 `train_expert_only: true`는 파인튜닝 기본값입니다. 사전학습 때 VLM이 동결됐다는 증거는 아니므로 B(값 비교)에서 확인합니다.
+- dtype이 다르므로 B에서는 원본 F32를 BF16으로 바꾼 뒤 비교합니다. 동결된 가중치라면 BF16 변환 후 완전히 일치해야 합니다.
+
 ### 2. 분기 모듈 작성
 
 - `learning/smolvla_branch.py`를 추가합니다.
