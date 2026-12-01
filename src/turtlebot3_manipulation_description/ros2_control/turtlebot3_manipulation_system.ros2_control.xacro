@@ -1,0 +1,177 @@
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_fake_hardware:=^|false fake_sensor_commands:=^|false">
+    <ros2_control name="${name}" type="system">
+      <hardware>
+        <xacro:if value="${use_fake_hardware}">
+          <plugin>mock_components/GenericSystem</plugin>
+          <param name="calculate_dynamics">true</param>
+          <param name="mock_sensor_commands">${fake_sensor_commands}</param>
+          <param name="state_following_offset">0.0</param>
+        </xacro:if>
+        <xacro:unless value="${use_fake_hardware}">
+          <plugin>turtlebot3_manipulation_hardware/TurtleBot3ManipulationSystemHardware</plugin>
+          <param name="opencr_id">200</param>
+          <param name="opencr_usb_port">$(arg opencr_port)</param>
+          <param name="opencr_baud_rate">1000000</param>
+          <param name="dxl_joints_profile_acceleration">100</param>
+          <param name="dxl_joints_profile_velocity">500</param>
+          <param name="dxl_gripper_profile_acceleration">20</param>
+          <param name="dxl_gripper_profile_velocity">200</param>
+          <!-- Real robot only: after activation the arm moves from wherever it rests to the ready pose
+               (MoveIt "home"). Before torque off it passes through ready and folds to just above the
+               pose it settles in without torque (joint2 -119.5 deg, joint3 +87.8 deg measured). -->
+          <param name="arm_ready_positions">0.0 -1.0 0.7 0.3</param>
+          <param name="arm_rest_positions">0.0 -2.05 1.50 0.62</param>
+          <!-- Temporary: on this robot both wheels turn opposite to their commands (W drove backward and
+               A turned right) because the Drive Mode reverse bit sits on the left wheel motor. Set to
+               false once the motors are fixed (left ID 1 normal, right ID 2 with Drive Mode reverse). -->
+          <param name="wheels_reversed">true</param>
+        </xacro:unless>
+      </hardware>
+      <xacro:wheel_interfaces prefix="${prefix}"/>
+      <sensor name="imu">
+        <state_interface name="orientation.x">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="orientation.y">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="orientation.z">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="orientation.w">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="angular_velocity.x">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="angular_velocity.y">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="angular_velocity.z">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="linear_acceleration.x">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="linear_acceleration.y">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="linear_acceleration.z">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+      </sensor>
+      <sensor name="battery">
+        <state_interface name="voltage">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="percentage">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="design_capacity">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="present">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+      </sensor>
+      <xacro:arm_interfaces prefix="${prefix}"/>
+      <joint name="${prefix}gripper_right_joint">
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+      </joint>
+    </ros2_control>
+  </xacro:macro>
+  <xacro:macro name="wheel_interfaces" params="prefix">
+    <joint name="${prefix}wheel_left_joint">
+      <command_interface name="velocity">
+        <param name="min">-24.5</param>
+        <param name="max">24.5</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+    <joint name="${prefix}wheel_right_joint">
+      <command_interface name="velocity">
+        <param name="min">-24.5</param>
+        <param name="max">24.5</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="arm_interfaces" params="prefix">
+    <joint name="${prefix}joint1">
+      <command_interface name="position">
+        <param name="min">${-pi*0.9}</param>
+        <param name="max">${pi*0.9}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+    <joint name="${prefix}joint2">
+      <command_interface name="position">
+        <param name="min">${-pi*0.68}</param>
+        <param name="max">${pi*0.5}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+    <joint name="${prefix}joint3">
+      <command_interface name="position">
+        <param name="min">${-pi*0.3}</param>
+        <param name="max">${pi*0.5}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+    <joint name="${prefix}joint4">
+      <command_interface name="position">
+        <param name="min">${-pi*0.57}</param>
+        <param name="max">${pi*0.65}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+    <joint name="${prefix}gripper_left_joint">
+      <command_interface name="position">
+        <param name="min">-0.010</param>
+        <param name="max">0.019</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+  </xacro:macro>
+</robot>
