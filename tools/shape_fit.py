@@ -8,7 +8,7 @@ axis horizontal at height r), and boxes sit on a face (top face parallel to the 
   lying cylinder:    sqrt(t^2 + (h - r)^2) = r across the axis      -> grid over axis angle, offset and radius
   box:               footprint = min-area rectangle, top = flat     -> dims checked against the prior (any face down)
 
-fit_objects() tries all models, keeps the best one that explains >= `min_inliers` of the points, removes its inliers
+fit_objects() tries all models, keeps the best one that explains >= `min_inliers` (40%) of the points, removes its inliers
 and repeats on the rest, so touching objects (can next to a carton) come out separately. If nothing fits well (crushed
 item, too few points) the cluster is returned as shape "unknown" with the median point as center.
 
@@ -138,6 +138,22 @@ def fit_box(uv, h, tol):
                 residual=float(np.mean(np.minimum(res, 3 * tol))))
 
 
+def occupied(f, uv, h, margin=0.015):
+    """Points inside the fitted solid grown by `margin` (removes its stray side points before fitting the next item)."""
+    if f["shape"] == "cylinder" and f["pose"] == "standing":
+        return (np.linalg.norm(uv - f["center_uv"], axis=1) < f["r"] + margin) & (h < f["length"] + margin)
+    if f["shape"] == "cylinder":
+        a = f["axis_uv"]
+        b = np.array([-a[1], a[0]])
+        q = uv - f["center_uv"]
+        return (np.abs(q @ a) < f["length"] / 2 + margin) & (np.hypot(q @ b, h - f["r"]) < f["r"] + margin)
+    w, l, top = f["dims"]
+    th = f["angle"]
+    R = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+    q = (uv - f["center_uv"]) @ R
+    return np.all(np.abs(q) < np.array([w, l]) / 2 + margin, axis=1) & (h < top + margin)
+
+
 def fit_one(uv, h, tol, rng):
     cands = [f for f in (fit_standing_cylinder(uv, h, tol, rng), fit_lying_cylinder(uv, h, tol), fit_box(uv, h, tol)) if f]
     if not cands:
@@ -174,7 +190,7 @@ def top_face_stats(uv, h, tol):
     return hull / (w * l), max(w, l) / min(w, l)
 
 
-def fit_objects(P, floor, tol=0.008, min_inliers=0.6, min_points=60, max_objects=4, rng=None):
+def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects=4, rng=None):
     """P: N x 3 camera points of one detected cluster. Returns a list of fitted objects (dicts) and leftover mask."""
     rng = rng or np.random.default_rng(0)
     uv, h = floor.to_floor(P)
@@ -183,12 +199,14 @@ def fit_objects(P, floor, tol=0.008, min_inliers=0.6, min_points=60, max_objects
     out = []
     while len(idx) >= min_points and len(out) < max_objects:
         f = fit_one(uv[idx], h[idx], tol, rng)
+        # the first shape may explain only part of a cluster (two touching items); the size priors keep this safe
         if f is None or f["score"] < (min_inliers if not out else 0.5):
             break
-        f["point_idx"] = idx[f.pop("inliers")]
+        inl = f.pop("inliers") | occupied(f, uv[idx], h[idx])
+        f["point_idx"] = idx[inl]
         f["center"] = floor.to_camera(f["center_uv"], f["center_h"])
         out.append(f)
-        idx = np.setdiff1d(idx, f["point_idx"])
+        idx = idx[~inl]
         if len(idx) < max(min_points, 0.15 * keep.sum()):
             break
     if not out:
