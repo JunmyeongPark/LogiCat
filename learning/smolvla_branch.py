@@ -176,7 +176,7 @@ class SmolVLABranch(nn.Module):
             pads.append(lang_mask)
             atts += [0] * lang_ids.shape[1]
         if self.front.use_state:
-            s = m.state_proj(self.policy.prepare_state(batch))
+            s = m.state_proj(self.policy.prepare_state(batch).to(m.state_proj.weight.dtype))
             s = s[:, None] if s.ndim == 2 else s
             embs.append(s)
             pads.append(torch.ones(s.shape[:2], dtype=torch.bool, device=s.device))
@@ -232,9 +232,92 @@ class SmolVLABranch(nn.Module):
         last = pads.shape[1] - 1 - torch.argmax(pads.flip(1).int(), dim=1)
         return out[torch.arange(bsz, device=out.device), last]
 
+    # ---- KV-cached path -------------------------------------------------------------------------
+    def _layers(self):
+        """(layer, rope_base) for front (shared SmolVLA layers) then back (original layers 16..31)."""
+        front = [(l, self.front.front_rope_base) for l in self.vwe.get_vlm_model().text_model.layers]
+        cfg = self.back.config
+        rp = getattr(cfg, "rope_parameters", None) or {}
+        assert rp.get("rope_type", "default") == "default", rp  # plain RoPE only
+        theta = float(rp.get("rope_theta") or cfg.rope_theta)
+        back = [(l, theta) for l in self.back.layers]
+        return front + back
+
+    @staticmethod
+    def _layer_step(layer, h, pos, mask, base, kv):
+        """One decoder layer over new tokens h [B,T,D] with cached K/V.
+
+        pos [B,T]; mask bool [B,T,Ltot] over (cached + new) keys; kv: list [k, v] ([B,L,Hkv,Dh], post-RoPE),
+        empty on prefill, extended in place. Same math as SmolVLA's forward_attn_layer/eager attention
+        (RoPE as rotate-half, q/k upcast to fp32 for the scores, GQA by repeating K/V heads).
+        """
+        from lerobot.policies.smolvla.smolvlm_with_expert import apply_rope
+
+        at = layer.self_attn
+        hd = at.head_dim
+        x = layer.input_layernorm(h).to(at.q_proj.weight.dtype)
+        shp = (*x.shape[:2], -1, hd)
+        q = apply_rope(at.q_proj(x).view(shp), pos, max_wavelength=base)
+        k = apply_rope(at.k_proj(x).view(shp), pos, max_wavelength=base)
+        v = at.v_proj(x).view(shp)
+        if kv:
+            k, v = torch.cat([kv[0], k], 1), torch.cat([kv[1], v], 1)
+        kv[:] = [k, v]
+        rep = q.shape[2] // k.shape[2]
+        k = k.repeat_interleave(rep, dim=2)
+        v = v.repeat_interleave(rep, dim=2)
+        s = torch.matmul(q.float().transpose(1, 2), k.float().transpose(1, 2).transpose(2, 3)) * hd**-0.5
+        s = torch.where(mask[:, None], s, torch.finfo(s.dtype).min)
+        p = torch.softmax(s, -1).to(v.dtype)
+        o = torch.matmul(p, v.transpose(1, 2)).transpose(1, 2).reshape(*x.shape[:2], -1)
+        h = h + at.o_proj(o.to(at.o_proj.weight.dtype))
+        return h + layer.mlp(layer.post_attention_layernorm(h))
+
+    def _run(self, h, pos, mask, cache):
+        for i, (layer, base) in enumerate(self._layers()):
+            h = self._layer_step(layer, h.to(layer.self_attn.q_proj.weight.dtype), pos, mask, base, cache[i])
+        return self.back.lm_head(self.back.norm(h))
+
     @torch.no_grad()
     def generate(self, batch, max_new_tokens=32):
-        """Greedy decoding. Returns list[str] (one per batch row)."""
+        """Greedy decoding with a KV cache over front and back layers. Returns list[str]."""
+        from lerobot.policies.common.vla_utils import make_att_2d_masks
+
+        embs, pads, atts = self.build_prefix(batch)
+        dtype = embs[0].dtype
+        embs = torch.cat([e.to(dtype) for e in embs], 1)
+        pads = torch.cat(pads, 1)
+        bsz, dev = embs.shape[0], embs.device
+        if self.front.attention == "causal":
+            atts = [1] * len(atts)
+        att = torch.tensor(atts, dtype=torch.bool, device=dev)[None].expand(bsz, -1)
+        mask = make_att_2d_masks(pads, att)
+        pos = torch.cumsum(pads, 1) - 1
+        cache = [[] for _ in self._layers()]
+        out = self._run(embs, pos, mask, cache)
+        last = pads.shape[1] - 1 - torch.argmax(pads.flip(1).int(), dim=1)
+        logits = out[torch.arange(bsz, device=dev), last]
+        next_pos = pos.max(1).values + 1
+
+        eos = {self.tok.eos_token_id, self.tok.convert_tokens_to_ids("<end_of_utterance>")}
+        done = torch.zeros(bsz, dtype=torch.bool, device=dev)
+        gen = []
+        for _ in range(max_new_tokens):
+            nxt = logits.argmax(-1)
+            nxt = torch.where(done, torch.full_like(nxt, self.tok.pad_token_id or 0), nxt)
+            gen.append(nxt)
+            done |= torch.tensor([int(t) in eos for t in nxt], device=dev)
+            if done.all():
+                break
+            pads = torch.cat([pads, torch.ones(bsz, 1, dtype=torch.bool, device=dev)], 1)
+            logits = self._run(self._embed_tokens(nxt[:, None]), next_pos[:, None], pads[:, None, :], cache)[:, -1]
+            next_pos = next_pos + 1
+        gen = torch.stack(gen, 1)
+        return [self.tok.decode(g, skip_special_tokens=True) for g in gen]
+
+    @torch.no_grad()
+    def generate_nocache(self, batch, max_new_tokens=32):
+        """Reference greedy decoding: recompute the whole sequence per token via SmolVLA's forward."""
         bsz = batch["observation.state"].shape[0]
         dev = batch["observation.state"].device
         gen = torch.zeros(bsz, 0, dtype=torch.long, device=dev)

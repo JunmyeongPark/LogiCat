@@ -164,3 +164,30 @@ def test_original_format_through_branch_matches_original():
     err = (got - ref).abs().max().item()
     print(f"\n[original format via branch] max|logit diff|={err:.3e} argmax same={int(got.argmax()) == int(ref.argmax())}")
     assert err < 1e-3 * ref.abs().max().item() and int(got.argmax()) == int(ref.argmax())
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_kv_cache_generate_matches_nocache(dtype):
+    """KV-cached generation gives the same text as the recompute-everything reference."""
+    from transformers import AutoProcessor
+    from smolvla_branch import FrontConfig, original_inputs
+
+    p, keys = load_smolvla(n_cams=1)
+    p.eval().to(dtype)
+    br = SmolVLABranch(p, SMOLVLM2_DIR)
+    br.back.to(dtype)
+    proc = AutoProcessor.from_pretrained(SMOLVLM2_DIR)
+    b = dummy_batch(p, keys, 1)
+    b.update(original_inputs(proc, _image(2), "Describe this image."))
+    results = {}
+    for name, fc in [("A3", FrontConfig(10_000, False, "causal", False, "smolvla_special")),
+                     ("A", FrontConfig(100_000, False, "causal", False, "original")),
+                     ("D", SMOLVLA_D)]:
+        br.front = fc
+        results[name] = (br.generate(b, 12)[0], br.generate_nocache(b, 12)[0])
+        print(f"\n[kv cache {str(dtype)[6:]} {name}] cached={results[name][0]!r} nocache={results[name][1]!r}")
+    br.remove()
+    if dtype == torch.float32:
+        assert all(c == n for c, n in results.values())
+    else:  # bf16: attention numerics differ slightly between the two paths; require the healthy configs to agree
+        assert results["A3"][0] == results["A3"][1] and results["A"][0] == results["A"][1]

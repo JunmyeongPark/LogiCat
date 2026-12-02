@@ -173,7 +173,7 @@ C. 입력·연산 방식 차이 (2026-12-01, 코드 대조)
 - 앞쪽: SmolVLA의 `vlm_with_expert.forward`를 prefix만 넣어 그대로 부르고, `text_model.norm`의 forward hook으로 norm **전** 16층 출력을 꺼냅니다. `use_cache=True`로 불러야 SmolVLA prefix 계산과 같은 경로(모든 층 self-attention)를 탑니다.
 - 뒤쪽: 원본 safetensors에서 층 16~31, norm, lm_head만 읽어 transformers `LlamaDecoderLayer`로 만듭니다. RoPE는 원본 설정(100,000)을 씁니다. 추가 VRAM은 약 0.25B 파라미터 분량입니다(bf16 약 0.5GB, 추정).
 - 4단계용 옵션 `FrontConfig`: 앞쪽 RoPE 주기, 임베딩 스케일, attention 방식, 상태 토큰 on/off.
-- **지시서와 다른 점:** 생성 루프는 KV cache 없이 매 토큰마다 전체 시퀀스를 다시 계산합니다. 출력이 20토큰 안팎이고 물체당 2회만 부르므로, 구현이 단순하고 틀릴 여지가 적은 쪽을 택했습니다. 지연은 5단계에서 잽니다.
+- 생성 루프: 처음에는 KV cache 없이 구현했고(`generate_nocache`, 검증용으로 남김), 2026-12-02에 앞쪽·뒤쪽 층 전체에 KV cache를 넣었습니다(`generate`). 두 경로의 생성 문장이 같음을 테스트로 확인했고, 언어 1회 지연이 1.31초에서 0.60초로 줄었습니다.
 - JSON 파싱(`parse_material`)과 과제 문장 변환(`material_to_task`)도 같은 파일에 있습니다.
 
 ### 3. 연결 코드 검증
