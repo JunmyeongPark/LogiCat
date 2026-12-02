@@ -62,7 +62,7 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
 ```
 
-`camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
+D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성에서는 바닥 집기용으로 joint3·joint4 상한이 줄어듭니다(upstream `floor_pick`). 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
 
 ## 주행과 조작
 
