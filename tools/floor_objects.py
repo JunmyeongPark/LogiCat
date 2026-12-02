@@ -33,27 +33,26 @@ def points_from_depth(depth_mm, K):
     return np.dstack([(u - cx) * z / fx, (v - cy) * z / fy, z])  # h x w x 3
 
 
-def fit_plane(pts, iters=200, tol=0.01, rng=np.random.default_rng(0)):
-    """RANSAC plane n.p + d = 0 with n pointing toward the camera (d > 0). Returns (n, d, inlier ratio)."""
-    best = (None, None, 0)
-    for _ in range(iters):
-        s = pts[rng.choice(len(pts), 3, replace=False)]
-        n = np.cross(s[1] - s[0], s[2] - s[0])
-        if np.linalg.norm(n) < 1e-9:
-            continue
-        n /= np.linalg.norm(n)
-        d = -n @ s[0]
-        k = np.count_nonzero(np.abs(pts @ n + d) < tol)
-        if k > best[2]:
-            best = (n, d, k)
-    n, d, k = best
-    inl = pts[np.abs(pts @ n + d) < tol]  # refine with least squares on inliers
+def fit_plane(pts, iters=200, tol=0.01, n_score=3000, rng=np.random.default_rng(0)):
+    """RANSAC plane n.p + d = 0 with n pointing toward the camera (d > 0). Returns (n, d, inlier ratio).
+
+    All hypotheses are scored at once on a random subset of `n_score` points, then refined on all inliers."""
+    sub = pts[rng.choice(len(pts), min(n_score, len(pts)), replace=False)]
+    s = pts[rng.choice(len(pts), (iters, 3))]  # iters x 3 x 3
+    n = np.cross(s[:, 1] - s[:, 0], s[:, 2] - s[:, 0])
+    norm = np.linalg.norm(n, axis=1)
+    ok = norm > 1e-9
+    n, s = n[ok] / norm[ok, None], s[ok]
+    d = -np.einsum("ij,ij->i", n, s[:, 0])
+    score = (np.abs(sub @ n.T + d) < tol).sum(0)
+    b = int(score.argmax())
+    inl = pts[np.abs(pts @ n[b] + d[b]) < tol]  # refine with least squares on inliers
     c = inl.mean(0)
-    n = np.linalg.svd(inl - c)[2][2]
-    d = -n @ c
-    if d < 0:  # camera (origin) on the positive side
-        n, d = -n, -d
-    return n, d, k / len(pts)
+    nb = np.linalg.svd(inl - c, full_matrices=False)[2][2]
+    db = -nb @ c
+    if db < 0:  # camera (origin) on the positive side
+        nb, db = -nb, -db
+    return nb, db, len(inl) / len(pts)
 
 
 def find_objects(color, depth_mm, K, a):
@@ -70,16 +69,23 @@ def find_objects(color, depth_mm, K, a):
     k, lab, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask, np.ones((a.group, a.group), np.uint8)))
     lab[mask == 0] = 0
     objs = []
+    idx = np.flatnonzero(lab)
+    labels = lab.ravel()[idx]
+    Pf, Hf = P.reshape(-1, 3), height.ravel()
+    order = np.argsort(labels, kind="stable")
+    idx, labels = idx[order], labels[order]
+    starts = np.searchsorted(labels, np.arange(1, k + 1))
     for i in range(1, k):
-        sel = lab == i
-        area = int(np.count_nonzero(sel))
-        if area < a.min_pixels:
+        sel = idx[starts[i - 1]:starts[i]]
+        if len(sel) < a.min_pixels:
             continue
-        ys, xs = np.nonzero(sel)
-        x, y, bw, bh = xs.min(), ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
-        xyz = np.median(P[sel], axis=0)
-        objs.append(dict(bbox=(int(x), int(y), int(x + bw), int(y + bh)), pixels=int(area),
-                         xyz=xyz.round(3).tolist(), height=float(np.percentile(height[sel], 95).round(3))))
+        ys, xs = np.divmod(sel, w)
+        x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        touches = x1 == 0 or y1 == 0 or x2 == w
+        if touches and len(sel) < a.edge_min_pixels:  # cut-off scraps at the image border
+            continue
+        objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(sel), xyz=np.median(Pf[sel], axis=0).round(3).tolist(),
+                         height=float(np.percentile(Hf[sel], 95).round(3))))
     objs.sort(key=lambda o: -o["pixels"])
     return objs, (n, d, ratio), mask
 
@@ -104,6 +110,7 @@ def main():
     ap.add_argument("--ignore-bottom", type=float, default=0.2, help="fraction of image rows at the bottom to drop")
     ap.add_argument("--group", type=int, default=25, help="px; pieces closer than this become one object")
     ap.add_argument("--min-pixels", type=int, default=300)
+    ap.add_argument("--edge-min-pixels", type=int, default=1500, help="objects touching the image border need this many pixels")
     ap.add_argument("--step", type=int, default=4)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--save", type=Path)
