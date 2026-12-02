@@ -39,6 +39,12 @@ class FrontConfig:
     embed_scale: bool = True
     attention: str = "smolvla"  # or "causal"
     use_state: bool = True
+    # "smolvla": one resized+padded image, 64 tokens, no special tokens, SmolVLA prompt tokens
+    # "smolvla_special": same image tokens wrapped like the original (<fake_token_around_image><global-img> ... <fake_token_around_image>)
+    # "original": original processor output (tiles + global image, special tokens, chat template); the
+    #             batch must carry orig_input_ids / orig_pixel_values / orig_pixel_attention_mask
+    #             (see original_inputs()); the SmolVLA prompt tokens are ignored.
+    image_format: str = "smolvla"
 
 
 SMOLVLA_D = FrontConfig()  # SmolVLA as shipped (config D)
@@ -120,7 +126,11 @@ class SmolVLABranch(nn.Module):
         self.tok = AutoTokenizer.from_pretrained(smolvlm2_dir)
         self.front = front
         self._captured = None
-        self.vwe.get_vlm_model().text_model.norm.register_forward_hook(self._capture)
+        self._hook = self.vwe.get_vlm_model().text_model.norm.register_forward_hook(self._capture)
+
+    def remove(self):
+        """Detach from the policy (the hook would otherwise keep this branch and its back half alive)."""
+        self._hook.remove()
 
     def _capture(self, module, inputs, output):
         if self._capturing:
@@ -141,19 +151,30 @@ class SmolVLABranch(nn.Module):
         from lerobot.utils.constants import OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TOKENS
 
         m = self.policy.model
-        images, img_masks = self.policy.prepare_images(batch)
         embs, pads, atts = [], [], []
-        for img, img_mask in zip(images, img_masks):
-            e = self.vwe.embed_image(img)
-            if self.front.embed_scale:
-                e = e * torch.tensor(e.shape[-1] ** 0.5, dtype=e.dtype, device=e.device)
+        if self.front.image_format == "original":
+            e = self._original_embeds(batch)
             embs.append(e)
-            pads.append(img_mask[:, None].expand(e.shape[0], e.shape[1]))
+            pads.append(torch.ones(e.shape[:2], dtype=torch.bool, device=e.device))
             atts += [0] * e.shape[1]
-        lang_ids, lang_mask = batch[OBS_LANGUAGE_TOKENS], batch[OBS_LANGUAGE_ATTENTION_MASK]
-        embs.append(self._embed_tokens(lang_ids))
-        pads.append(lang_mask)
-        atts += [0] * lang_ids.shape[1]
+        else:
+            images, img_masks = self.policy.prepare_images(batch)
+            special = self.front.image_format == "smolvla_special"
+            for img, img_mask in zip(images, img_masks):
+                e = self.vwe.embed_image(img)
+                if self.front.embed_scale:
+                    e = e * torch.tensor(e.shape[-1] ** 0.5, dtype=e.dtype, device=e.device)
+                if special:
+                    start = self._embed_tokens(m.global_image_start_token.to(e.device)[None].expand(e.shape[0], -1))
+                    end = self._embed_tokens(m.image_end_token.to(e.device)[None].expand(e.shape[0], -1))
+                    e = torch.cat([start.to(e.dtype), e, end.to(e.dtype)], 1)
+                embs.append(e)
+                pads.append(img_mask[:, None].expand(e.shape[0], e.shape[1]))
+                atts += [0] * e.shape[1]
+            lang_ids, lang_mask = batch[OBS_LANGUAGE_TOKENS], batch[OBS_LANGUAGE_ATTENTION_MASK]
+            embs.append(self._embed_tokens(lang_ids))
+            pads.append(lang_mask)
+            atts += [0] * lang_ids.shape[1]
         if self.front.use_state:
             s = m.state_proj(self.policy.prepare_state(batch))
             s = s[:, None] if s.ndim == 2 else s
@@ -161,6 +182,19 @@ class SmolVLABranch(nn.Module):
             pads.append(torch.ones(s.shape[:2], dtype=torch.bool, device=s.device))
             atts += [1] * s.shape[1]
         return embs, pads, atts
+
+    def _original_embeds(self, batch):
+        """Original SmolVLM2 input embedding (tiles, special tokens, chat template) using SmolVLA's
+        own vision tower/connector/embedding table (identical weights), merged like transformers does."""
+        vm = self.vwe.get_vlm_model()
+        ids = batch["orig_input_ids"]
+        e = vm.get_input_embeddings()(ids)
+        out = vm.get_image_features(batch["orig_pixel_values"].to(vm.vision_model.dtype), batch.get("orig_pixel_attention_mask"))
+        feats = out.pooler_output if hasattr(out, "pooler_output") else out
+        feats = torch.cat(list(feats), 0) if isinstance(feats, (list, tuple)) else feats.reshape(-1, e.shape[-1])
+        mask = (ids == vm.config.image_token_id)[..., None]
+        e = e.masked_scatter(mask, feats.to(e.dtype))
+        return e * math.sqrt(e.shape[-1]) if self.front.embed_scale else e
 
     # ---- forward -------------------------------------------------------------------------------
     def logits(self, batch, gen_ids=None):
@@ -214,6 +248,16 @@ class SmolVLABranch(nn.Module):
             if done.all():
                 break
         return [self.tok.decode(g, skip_special_tokens=True) for g in gen]
+
+
+def original_inputs(processor, image, question: str, device="cuda") -> dict:
+    """Batch entries for image_format="original": the original processor + chat template."""
+    msgs = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": question}]}]
+    inp = processor(text=processor.apply_chat_template(msgs, add_generation_prompt=True), images=[image], return_tensors="pt")
+    out = {"orig_input_ids": inp["input_ids"].to(device), "orig_pixel_values": inp["pixel_values"].to(device)}
+    if "pixel_attention_mask" in inp:
+        out["orig_pixel_attention_mask"] = inp["pixel_attention_mask"].to(device)
+    return out
 
 
 def parse_material(text: str) -> dict:

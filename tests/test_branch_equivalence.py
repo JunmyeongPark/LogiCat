@@ -25,6 +25,16 @@ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUD
 N_FRONT = 16
 
 
+@pytest.fixture(autouse=True)
+def _free_gpu():
+    """Each test loads its own fp32 models; release them before the next test (8GB GPU)."""
+    yield
+    import gc
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
 def _image(seed=0):
     from PIL import Image
 
@@ -79,6 +89,7 @@ def test_prefix_matches_smolvla(policy):
         ref_e, ref_p, ref_a = p.model.embed_prefix(images, img_masks, b[OBS_LANGUAGE_TOKENS], b[OBS_LANGUAGE_ATTENTION_MASK], state=p.prepare_state(b))
         embs, pads, atts = br.build_prefix(b)
     got_e = torch.cat([e.to(ref_e.dtype) for e in embs], 1)
+    br.remove()
     assert torch.equal(got_e, ref_e)
     assert torch.equal(torch.cat(pads, 1), ref_p)
     assert atts == ref_a[0].tolist()
@@ -94,6 +105,7 @@ def test_branch_does_not_change_actions(policy):
     after = p.predict_action_chunk(dict(b), noise=noise.clone())
     assert torch.equal(before, after)
     txt = br.generate(b, max_new_tokens=8)
+    br.remove()
     print(f"\n[branch D] sample generation on random image: {txt!r}")
 
 
@@ -124,6 +136,31 @@ def test_front_original_mode_matches_original():
             br.vwe.forward(attention_mask=mask, position_ids=torch.cumsum(pads, 1) - 1, inputs_embeds=[e, None], use_cache=True)
         br._capturing = False
         h = br._captured
+    br.remove()
     rel = ((h - ref).abs().mean() / ref.abs().mean()).item()
     print(f"\n[front, original mode] max|diff|={(h - ref).abs().max().item():.3e} rel={rel:.2e}")
     assert rel < 1e-5
+
+
+def test_original_format_through_branch_matches_original():
+    """Config A through the branch (original processor input, SmolVLA's front layers with original
+    settings, branch back half) gives the original model's next-token logits (fp32)."""
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+    from smolvla_branch import FrontConfig, original_inputs
+
+    p, keys = load_smolvla(n_cams=1)
+    p.eval().float()
+    br = SmolVLABranch(p, SMOLVLM2_DIR, FrontConfig(100_000, False, "causal", False, "original"))
+    br.back.float()
+    m = AutoModelForImageTextToText.from_pretrained(SMOLVLM2_DIR, dtype=torch.float32, attn_implementation="eager").cuda().eval()
+    proc = AutoProcessor.from_pretrained(SMOLVLM2_DIR)
+    b = dummy_batch(p, keys, 1)
+    b.update(original_inputs(proc, _image(1), "What material is this object?"))
+    with torch.no_grad():
+        ref = m(input_ids=b["orig_input_ids"], pixel_values=b["orig_pixel_values"],
+                pixel_attention_mask=b.get("orig_pixel_attention_mask")).logits[0, -1]
+        got = br.logits(b)[0]
+    br.remove()
+    err = (got - ref).abs().max().item()
+    print(f"\n[original format via branch] max|logit diff|={err:.3e} argmax same={int(got.argmax()) == int(ref.argmax())}")
+    assert err < 1e-3 * ref.abs().max().item() and int(got.argmax()) == int(ref.argmax())
