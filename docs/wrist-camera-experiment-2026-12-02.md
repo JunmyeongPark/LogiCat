@@ -4,6 +4,8 @@
 
 ## 처리 흐름
 
+그림 차트: [전체 흐름](diagrams/overall-flow.html) · [depth 기반 물체 분류](diagrams/depth-object-classification.html) (브라우저로 열기)
+
 ```mermaid
 flowchart TD
     A[Pi: D435 컬러·정렬 뎁스<br>ROS compressed 토픽] -->|Wi-Fi| B[노트북: 같은 순간 프레임 짝짓기<br>jaw 마스크로 RGB 회색·뎁스 0]

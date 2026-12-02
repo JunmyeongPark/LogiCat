@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LogiCat 전체 흐름</title>
+<style>
+body{margin:0;padding:12px;background:#fff;font-family:-apple-system,"Noto Sans KR","Apple SD Gothic Neo",sans-serif}
+svg{width:100%;height:auto;display:block}
+text{font-family:inherit}
+.t{font-size:13px;fill:#37474F}
+.s{font-size:11px;fill:#607D8B}
+.h{font-size:15px;font-weight:700;fill:#37474F}
+.lane{font-size:12px;font-weight:700}
+.ok{font-size:10px;font-weight:700;fill:#2E7D32}
+.td{font-size:10px;font-weight:700;fill:#E65100}
+</style></head><body>
+<svg viewBox="0 0 1100 560" xmlns="http://www.w3.org/2000/svg"><defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#90A4AE"/></marker>
+  <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64B5F6"/></marker>
+  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#E57373"/></marker>
+</defs>
+<text x="20" y="26" class="h">LogiCat 전체 흐름 · 손목 카메라로 바닥 재활용품 찾기 → 분류 → 집기</text>
+<rect x="842" y="12" width="44" height="16" rx="8" fill="#E8F5E9" stroke="#81C784"/><text x="864" y="24" text-anchor="middle" class="ok">구현</text>
+<text x="892" y="24" class="s">2026-12-02 실물 확인</text>
+<rect x="1000" y="12" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="1022" y="24" text-anchor="middle" class="td">TODO</text>
+
+<!-- lanes -->
+<rect x="15" y="45" width="1070" height="120" rx="12" fill="#ECEFF1" stroke="#CFD8DC"/>
+<text x="30" y="66" class="lane" style="fill:#546E7A">🤖 로봇 (Raspberry Pi · OpenCR)</text>
+<rect x="15" y="180" width="1070" height="365" rx="12" fill="#E3F2FD" stroke="#BBDEFB"/>
+<text x="30" y="201" class="lane" style="fill:#1565C0">💻 노트북 (8GB GPU)</text>
+
+<!-- robot lane -->
+<rect x="40" y="80" width="150" height="66" rx="10" fill="#fff" stroke="#90A4AE"/>
+<text x="115" y="104" text-anchor="middle" class="t">📷 손목 D435</text>
+<text x="115" y="121" text-anchor="middle" class="s">컬러 + 정렬 뎁스</text>
+<text x="115" y="136" text-anchor="middle" class="s">640×480 · 15 fps</text>
+<line x1="190" y1="113" x2="238" y2="113" stroke="#90A4AE" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="240" y="80" width="190" height="66" rx="10" fill="#fff" stroke="#90A4AE"/>
+<text x="335" y="104" text-anchor="middle" class="t">ROS compressed 발행</text>
+<text x="335" y="121" text-anchor="middle" class="s">JPEG 55 KB · PNG 64 KB</text>
+<text x="335" y="136" text-anchor="middle" class="s">+ camera_info</text>
+<rect x="390" y="72" width="44" height="16" rx="8" fill="#E8F5E9" stroke="#81C784"/><text x="412" y="84" text-anchor="middle" class="ok">구현</text>
+
+<rect x="560" y="80" width="230" height="66" rx="10" fill="#fff" stroke="#90A4AE"/>
+<text x="675" y="104" text-anchor="middle" class="t">🦾 팔: 관측 자세 + 그리퍼 닫힘</text>
+<text x="675" y="121" text-anchor="middle" class="s">ID11–14 = 270 / 154.4 / 118.6 / 251.7°</text>
+<text x="675" y="136" text-anchor="middle" class="s">jaw가 화면 오른쪽 아래로 비킴</text>
+<rect x="750" y="72" width="44" height="16" rx="8" fill="#E8F5E9" stroke="#81C784"/><text x="772" y="84" text-anchor="middle" class="ok">구현</text>
+
+<rect x="850" y="80" width="215" height="66" rx="10" fill="#fff" stroke="#90A4AE"/>
+<text x="957" y="104" text-anchor="middle" class="t">🛞 바퀴 · 팔 구동</text>
+<text x="957" y="121" text-anchor="middle" class="s">cmd_vel · 관절 목표</text>
+<text x="957" y="136" text-anchor="middle" class="s">(지금은 명령 안 보냄)</text>
+<rect x="1025" y="72" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="1047" y="84" text-anchor="middle" class="td">TODO</text>
+
+<!-- wifi down -->
+<path d="M335,146 L335,232" stroke="#64B5F6" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#ab)"/>
+<text x="345" y="196" class="s" style="fill:#1E88E5">Wi-Fi · 컬러 13.5 / 뎁스 12.3 fps</text>
+
+<!-- laptop: perception -->
+<rect x="40" y="235" width="590" height="120" rx="12" fill="#fff" stroke="#64B5F6"/>
+<text x="55" y="256" class="lane" style="fill:#1565C0">① 인지 (멈춘 상태에서 약 1.1 s)</text>
+<rect x="55" y="268" width="170" height="72" rx="10" fill="#E1F5FE" stroke="#4FC3F7"/>
+<text x="140" y="292" text-anchor="middle" class="t">수신 · 동기화</text>
+<text x="140" y="309" text-anchor="middle" class="s">jaw 마스크로</text>
+<text x="140" y="324" text-anchor="middle" class="s">RGB 회색 · 뎁스 0</text>
+<line x1="225" y1="304" x2="253" y2="304" stroke="#90A4AE" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="255" y="268" width="170" height="72" rx="10" fill="#E8F5E9" stroke="#81C784"/>
+<text x="340" y="292" text-anchor="middle" class="t">📐 위치: 뎁스 기하</text>
+<text x="340" y="309" text-anchor="middle" class="s">바닥 평면 제거</text>
+<text x="340" y="324" text-anchor="middle" class="s">원통·상자 피팅 · 0.28 s</text>
+<line x1="425" y1="304" x2="453" y2="304" stroke="#90A4AE" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="455" y="268" width="160" height="72" rx="10" fill="#F3E5F5" stroke="#BA68C8"/>
+<text x="535" y="292" text-anchor="middle" class="t">🏷️ 종류: VLM</text>
+<text x="535" y="309" text-anchor="middle" class="s">패치 → A3 언어 경로</text>
+<text x="535" y="324" text-anchor="middle" class="s">× 모양 점수 · 0.82 s</text>
+<text x="335" y="372" text-anchor="middle" class="s">세부: depth 기반 물체 분류 흐름도</text>
+
+<!-- outputs -->
+<line x1="630" y1="295" x2="668" y2="295" stroke="#90A4AE" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="670" y="250" width="180" height="90" rx="14" fill="#FFFDE7" stroke="#FFD54F"/>
+<text x="760" y="274" text-anchor="middle" class="t">📦 물체 목록</text>
+<text x="760" y="292" text-anchor="middle" class="s">종류 can/bottle/carton</text>
+<text x="760" y="308" text-anchor="middle" class="s">중심 XYZ (카메라 좌표)</text>
+<text x="760" y="324" text-anchor="middle" class="s">모양 · bbox · partial</text>
+
+<!-- decision / mission -->
+<line x1="850" y1="295" x2="888" y2="295" stroke="#90A4AE" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="890" y="250" width="180" height="90" rx="12" fill="#fff" stroke="#E57373"/>
+<text x="980" y="274" text-anchor="middle" class="t">🧭 상태 머신 (코드)</text>
+<text x="980" y="292" text-anchor="middle" class="s">주행 · 정지 · 재시도</text>
+<text x="980" y="308" text-anchor="middle" class="s">VLM은 판단만,</text>
+<text x="980" y="324" text-anchor="middle" class="s">흐름은 코드가 쥠</text>
+<rect x="1030" y="242" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="1052" y="254" text-anchor="middle" class="td">TODO</text>
+
+<!-- action row -->
+<rect x="40" y="410" width="1030" height="120" rx="12" fill="#fff" stroke="#E57373" stroke-dasharray="4 3"/>
+<text x="55" y="431" class="lane" style="fill:#C62828">② 행동</text>
+<rect x="55" y="443" width="220" height="72" rx="10" fill="#FFEBEE" stroke="#E57373"/>
+<text x="165" y="467" text-anchor="middle" class="t">🎯 접근</text>
+<text x="165" y="484" text-anchor="middle" class="s">XYZ → base_link (FK)</text>
+<text x="165" y="499" text-anchor="middle" class="s">FK 기울기 41° 불일치 해결 필요</text>
+<rect x="235" y="435" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="257" y="447" text-anchor="middle" class="td">TODO</text>
+<line x1="275" y1="479" x2="313" y2="479" stroke="#E57373" stroke-width="1.5" marker-end="url(#ar)"/>
+<rect x="315" y="443" width="230" height="72" rx="10" fill="#FFEBEE" stroke="#E57373"/>
+<text x="430" y="467" text-anchor="middle" class="t">🤏 SmolVLA 집기</text>
+<text x="430" y="484" text-anchor="middle" class="s">과제 문장 "pick the can …"</text>
+<text x="430" y="499" text-anchor="middle" class="s">50스텝 chunk · 약 0.14 s (출력만 확인)</text>
+<rect x="505" y="435" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="527" y="447" text-anchor="middle" class="td">TODO</text>
+<line x1="545" y1="479" x2="583" y2="479" stroke="#E57373" stroke-width="1.5" marker-end="url(#ar)"/>
+<rect x="585" y="443" width="210" height="72" rx="10" fill="#FFEBEE" stroke="#E57373"/>
+<text x="690" y="467" text-anchor="middle" class="t">✅ 확인</text>
+<text x="690" y="484" text-anchor="middle" class="s">그리퍼 전류·위치로</text>
+<text x="690" y="499" text-anchor="middle" class="s">쥐었는지 판단</text>
+<rect x="755" y="435" width="44" height="16" rx="8" fill="#FFF3E0" stroke="#FFB74D"/><text x="777" y="447" text-anchor="middle" class="td">TODO</text>
+<line x1="795" y1="479" x2="833" y2="479" stroke="#E57373" stroke-width="1.5" marker-end="url(#ar)"/>
+<rect x="835" y="443" width="220" height="72" rx="10" fill="#FFEBEE" stroke="#E57373"/>
+<text x="945" y="467" text-anchor="middle" class="t">♻️ 분리수거함에 놓기</text>
+<text x="945" y="484" text-anchor="middle" class="s">→ 관측 자세 복귀</text>
+<text x="945" y="499" text-anchor="middle" class="s">→ 주행 재개</text>
+
+<!-- state machine to action -->
+<path d="M980,340 L980,380 L165,380 L165,441" stroke="#E57373" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+<text x="600" y="375" text-anchor="middle" class="s" style="fill:#C62828">물체 있음 → 정지 후 재탐지로 확정 → 접근</text>
+</svg>
+</body></html>
