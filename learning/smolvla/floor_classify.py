@@ -55,7 +55,8 @@ def class_token_ids(tk, classes):
 
 def detector_args(a):
     return argparse.Namespace(min_height=a.min_height, max_range=1.5, ignore_bottom=a.ignore_bottom, step=4, edge_dz=0.02, group_m=0.03,
-                              min_piece=30, min_pixels=300, edge_min_pixels=1500)
+                              min_piece=30, min_pixels=300, edge_min_pixels=1500,
+                              min_range=0.35, fit=True)
 
 
 def main():
@@ -84,7 +85,7 @@ def main():
     node = rclpy.create_node("floor_classify")
     rx = Receiver(node)
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
-    while rx.latest()[2] is None or rx.latest()[0] is None:
+    while rx.latest()[2] is None or len(rx.depths) < rx.depths.maxlen:
         time.sleep(0.05)
     print("ready. Enter = detect + classify, q = quit. Nothing is sent to the robot.", flush=True)
 
@@ -96,7 +97,7 @@ def main():
                     break
             except EOFError:
                 break
-        color, depth, K = rx.latest()
+        color, depth, K = rx.latest_stable()
         t = time.perf_counter()
         objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a), rx.mask)
         t_det = time.perf_counter() - t
@@ -122,7 +123,7 @@ def main():
                 c = int(pr.argmax())
                 label = f"{a.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
                 print(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
-                      + f"  bbox {o['bbox']} xyz {o['xyz']} h {o['height']:.2f} m")
+                      + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}")
                 cv2.imwrite(str(a.save_dir / f"{k:03d}_{i}_{a.classes[c]}.jpg"), cv2.cvtColor(crops[i], cv2.COLOR_RGB2BGR))
                 x1, y1, x2, y2 = o["bbox"]
                 cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)

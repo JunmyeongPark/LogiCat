@@ -22,6 +22,7 @@ import numpy as np
 import rclpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shape_fit import Floor, describe, fit_objects  # noqa: E402
 from wrist_deproject import Receiver  # noqa: E402
 
 
@@ -99,18 +100,31 @@ def find_objects(color, depth_mm, K, a, robot_mask=None):
     for i, q in enumerate(pieces):
         groups.setdefault(root(i), []).append(q)
     near_robot = cv2.dilate(robot_mask.astype(np.uint8), np.ones((9, 9), np.uint8)).ravel() > 0 if robot_mask is not None else None
+    floor = Floor(n, d)
+    rng = np.random.default_rng(0)
     objs = []
     for qs in groups.values():
         sel = np.concatenate(qs)
         if len(sel) < a.min_pixels:
             continue
-        ys, xs = np.divmod(sel, w)
-        x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        touches = x1 == 0 or y1 == 0 or x2 == w or (near_robot is not None and bool(near_robot[sel].any()))
-        if touches and len(sel) < a.edge_min_pixels:  # cut-off scraps at the image border
+        if np.median(Pf[sel, 2]) < a.min_range:  # nearer than the floor can be: jaw-edge depth artifacts
             continue
-        objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(sel), xyz=np.median(Pf[sel], axis=0).round(3).tolist(),
-                         height=float(np.percentile(Hf[sel], 95).round(3)), touches_edge=touches))
+        sub = sel if len(sel) <= 1500 else rng.choice(sel, 1500, replace=False)
+        fits = fit_objects(Pf[sub], floor, rng=rng) if a.fit else [dict(shape="unknown", point_idx=np.arange(len(sub)))]
+        for f in fits:
+            pix = sel if len(fits) == 1 else sub[f["point_idx"]]
+            if len(fits) > 1 and len(pix) < 0.05 * len(sub):
+                continue
+            ys, xs = np.divmod(pix, w)
+            x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+            touches = x1 == 0 or y1 == 0 or x2 == w or (near_robot is not None and bool(near_robot[pix].any()))
+            if touches and len(pix) < a.edge_min_pixels * (len(pix) / len(sel)) and len(fits) == 1 and len(sel) < a.edge_min_pixels:
+                continue  # small scrap cut off at the image border
+            center = f["center"] if "center" in f and f["shape"] != "unknown" else np.median(Pf[pix], axis=0)
+            objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(pix) if len(fits) == 1 else int(len(pix) * len(sel) / len(sub)),
+                             xyz=np.round(center, 3).tolist(), height=float(np.percentile(Hf[pix], 95).round(3)),
+                             touches_edge=touches, shape=describe(f) if f["shape"] != "unknown" else "unknown shape",
+                             fit=f))
     objs.sort(key=lambda o: -o["pixels"])
     return objs, (n, d, ratio), mask
 
@@ -123,7 +137,7 @@ def draw(color, objs, mask, a):
     for o in objs:
         x1, y1, x2, y2 = o["bbox"]
         cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
-        cv2.putText(img, "%.2f %.2f %.2f h%.2f" % (*o["xyz"], o["height"]), (x1, max(15, y1 - 5)),
+        cv2.putText(img, "%.2f %.2f %.2f %s" % (*o["xyz"], o.get("shape", "")), (x1, max(15, y1 - 5)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
     return img
 
@@ -137,6 +151,8 @@ def main():
     ap.add_argument("--group-m", type=float, default=0.03, help="m; pieces whose closest points are nearer merge")
     ap.add_argument("--min-piece", type=int, default=30, help="px; smaller pieces are dropped before merging")
     ap.add_argument("--min-pixels", type=int, default=300)
+    ap.add_argument("--min-range", type=float, default=0.35, help="m; clusters nearer than this are robot/jaw artifacts")
+    ap.add_argument("--no-fit", dest="fit", action="store_false", help="skip cylinder/box fitting")
     ap.add_argument("--edge-min-pixels", type=int, default=1500, help="objects touching the image border need this many pixels")
     ap.add_argument("--step", type=int, default=4)
     ap.add_argument("--once", action="store_true")
@@ -146,10 +162,10 @@ def main():
     node = rclpy.create_node("floor_objects")
     rx = Receiver(node)
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
-    while rx.latest()[2] is None or rx.latest()[0] is None:
+    while rx.latest()[2] is None or len(rx.depths) < rx.depths.maxlen:
         time.sleep(0.05)
     while True:
-        color, depth, K = rx.latest()
+        color, depth, K = rx.latest_stable()
         t = time.perf_counter()
         objs, (n, d, ratio), mask = find_objects(color, depth, K, a, rx.mask)
         dt = time.perf_counter() - t
@@ -157,7 +173,7 @@ def main():
         if a.once:
             print(f"floor: n={n.round(3).tolist()} d={d:.3f} m (camera height above plane), inliers {ratio:.0%}, {dt*1000:.0f} ms")
             for o in objs:
-                print(" ", o)
+                print(" ", {k: v for k, v in o.items() if k != "fit"})
             if a.save:
                 cv2.imwrite(str(a.save), img)
             sys.stdout.flush()

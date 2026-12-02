@@ -12,6 +12,7 @@ import argparse
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -63,6 +64,7 @@ class Receiver:
         self.mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE) > 0 if mask_path and Path(mask_path).exists() else None
         self.lock = threading.Lock()
         self.color = self.depth = self.K = None
+        self.depths = deque(maxlen=5)
         node.create_subscription(CameraInfo, f"{NS}/color/camera_info", self.on_info, qos_profile_sensor_data)
         c = message_filters.Subscriber(node, CompressedImage, f"{NS}/color/image_raw/compressed",
                                        qos_profile=qos_profile_sensor_data)
@@ -81,10 +83,23 @@ class Receiver:
             depth[self.mask] = 0
         with self.lock:
             self.color, self.depth = color, depth
+            self.depths.append(depth)
 
     def latest(self):
         with self.lock:
             return self.color, self.depth, self.K
+
+    def latest_stable(self, n=5, min_valid=3):
+        """Latest color with the per-pixel median of the last n depth frames; pixels valid in fewer than min_valid
+        frames become 0. Flickering depth noise (stereo shadow edges, specular spots) drops out."""
+        with self.lock:
+            color, K, ds = self.color, self.K, list(self.depths)[-n:]
+        D = np.stack(ds).astype(np.float32)
+        valid = D > 0
+        D[~valid] = np.nan
+        med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+        med[valid.sum(0) < min(min_valid, len(ds))] = 0
+        return color, med.astype(np.uint16), K
 
 
 def main():
