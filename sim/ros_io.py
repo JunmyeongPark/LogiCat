@@ -20,8 +20,8 @@ class RosIO:
         self.scan = self.node.create_publisher(LaserScan,'/scan',qos_profile_sensor_data)
         self.images, self.infos = {}, {}
         for stream in cameras:
-            prefix = '/camera/'+stream+'/'
-            topic = 'image_raw' if stream in ('color','aligned_depth_to_color') else 'image_rect_raw'
+            prefix = '/pi_camera/' if stream == 'pi' else '/camera/'+stream+'/'
+            topic = 'image_raw' if stream in ('pi','color','aligned_depth_to_color') else 'image_rect_raw'
             self.images[stream] = self.node.create_publisher(Image,prefix+topic,5)
             self.infos[stream] = self.node.create_publisher(CameraInfo,prefix+'camera_info',5)
         self.node.create_subscription(JointState,'/isaac/arm_commands',self.arm,1)
@@ -68,7 +68,7 @@ class RosIO:
         data = annotator.get_data()
         if data is None or not data.size:
             return
-        if stream=='color':
+        if stream in ('pi','color'):
             pixels,encoding = np.ascontiguousarray(data[:,:,:3],dtype=np.uint8),'rgb8'
         elif stream.startswith('infra'):
             gray = np.mean(data[:,:,:3],axis=2).astype(np.uint8)
@@ -81,6 +81,8 @@ class RosIO:
         h,w = pixels.shape[:2]
         image = Image(height=h,width=w,encoding=encoding,step=pixels.strides[0],data=pixels.tobytes())
         image.header.stamp,image.header.frame_id = stamp,'camera_'+('color' if stream=='aligned_depth_to_color' else stream)+'_optical_frame'
+        if stream == 'pi':
+            image.header.frame_id = 'pi_camera_optical_frame'
         info = CameraInfo(header=image.header,width=w,height=h,distortion_model='plumb_bob',
                           d=[0.]*5,k=[f,0.,w/2,0.,f,h/2,0.,0.,1.],
                           r=[1.,0.,0.,0.,1.,0.,0.,0.,1.],

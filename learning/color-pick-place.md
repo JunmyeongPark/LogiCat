@@ -21,7 +21,7 @@ RTX 5060 Laptop GPU와 Isaac Sim 6.1에서 학습용 교사 시연 **16/16회**�
 ```bash
 cd ~/waffle_mpx
 source src/tools/lyrical_env.bash
-python3 src/tools/export_urdf.py simulation/waffle.urdf
+python3 src/tools/export_urdf.py --no-project3-cameras simulation/waffle.urdf  # 이 결과는 전면 D435로 만들었습니다
 ~/isaacsim6_venv/bin/python src/sim/scene.py simulation/waffle.urdf --output simulation/pickplace --headless --steps 5
 ```
 

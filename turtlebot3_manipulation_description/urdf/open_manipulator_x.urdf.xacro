@@ -6,7 +6,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <xacro:macro name="open_manipulator_x" params="prefix">
+  <xacro:macro name="open_manipulator_x" params="prefix project3_cameras:=false floor_pick:=false wrist_lower:=${-pi*0.57}">
 
     <xacro:property
       name="meshes_file_direction"
@@ -76,7 +76,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <child link="${prefix}link3"/>
       <origin xyz="0.0 0.0 0.0595" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1" lower="${-pi*0.57}" upper="${pi*0.5}" />
+      <limit velocity="4.8" effort="1" lower="${-pi*0.57}" upper="${1.12 if floor_pick else pi*0.5}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -110,7 +110,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <child link="${prefix}link4"/>
       <origin xyz="0.024 0 0.128" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1" lower="${-pi*0.3}" upper="${pi*0.44}" />
+      <limit velocity="4.8" effort="1" lower="${-pi*0.3}" upper="${0.25 if floor_pick else pi*0.44}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -144,7 +144,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <child link="${prefix}link5"/>
       <origin xyz="0.124 0.0 0.0" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1" lower="${-pi*0.57}" upper="${pi*0.65}" />
+      <limit velocity="4.8" effort="1" lower="${wrist_lower}" upper="${0.35 if floor_pick else pi*0.65}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -152,7 +152,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <visual>
         <origin xyz="0 0 0" rpy="0 0 0"/>
         <geometry>
-          <mesh filename="${meshes_file_direction}/link5.stl" scale="0.001 0.001 0.001"/>
+          <mesh filename="${'package://turtlebot3_manipulation_description/meshes/mount/project3_link5.stl' if str(project3_cameras).lower() == 'true' else meshes_file_direction + '/link5.stl'}" scale="0.001 0.001 0.001"/>
         </geometry>
         <material name="grey"/>
       </visual>
@@ -160,7 +160,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <collision>
         <origin xyz="0 0 0" rpy="0 0 0"/>
         <geometry>
-          <mesh filename="${meshes_file_direction}/link5.stl" scale="0.001 0.001 0.001"/>
+          <mesh filename="${'package://turtlebot3_manipulation_description/meshes/mount/project3_link5.stl' if str(project3_cameras).lower() == 'true' else meshes_file_direction + '/link5.stl'}" scale="0.001 0.001 0.001"/>
         </geometry>
       </collision>
 

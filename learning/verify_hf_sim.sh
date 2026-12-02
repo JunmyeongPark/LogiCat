@@ -13,7 +13,7 @@ export ROS_DOMAIN_ID="${WAFFLE_TEST_DOMAIN:-171}" ROS_AUTOMATIC_DISCOVERY_RANGE=
 if [[ -n "$(ros2 node list --no-daemon --spin-time 1)" ]]; then echo "Select an empty WAFFLE_TEST_DOMAIN" >&2; exit 2; fi
 lab_python="${ISAAC_LAB_PYTHON:-$HOME/IsaacLab/.venv/bin/python}"
 sim_python="${ISAAC_SIM_PYTHON:-$HOME/isaacsim6_venv/bin/python}"
-python3 "$src/tools/export_urdf.py" "$mpx_results/waffle.urdf"
+python3 "$src/tools/export_urdf.py" --no-project3-cameras "$mpx_results/waffle.urdf"  # results were made with the front D435
 setsid env PYTHONPATH="$PYTHONPATH:/usr/lib/python3/dist-packages" "$sim_python" "$src/sim/scene.py" "$mpx_results/waffle.urdf" --output "$mpx_results/scene" --headless >"$mpx_results/sim.log" 2>&1 &
 sim_pid=$!
 control_pid=''

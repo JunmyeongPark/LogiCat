@@ -1,5 +1,6 @@
 import os
 import yaml
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from ament_index_python.packages import get_package_prefix, get_package_share_directory as share
 from launch import LaunchDescription
@@ -17,6 +18,16 @@ def start(context):
                                  'urdf/turtlebot3_manipulation.urdf.xacro')
               .planning_pipelines(pipelines=['ompl']).to_moveit_configs().to_dict())
     config.pop('robot_description', None)
+    if LaunchConfiguration('project3_cameras').perform(context).lower() == 'true':
+        semantic = ET.fromstring(config['robot_description_semantic'])
+        for pair in list(semantic.findall('disable_collisions')):
+            links = {pair.get('link1'), pair.get('link2')}
+            if 'd435_mount' in links or links == {'base_link', 'camera_link'}:
+                semantic.remove(pair)
+        for parent, child in [('base_link', 'pi_camera_link'), ('link5', 'wrist_bracket'),
+                              ('wrist_bracket', 'camera_link')]:
+            ET.SubElement(semantic, 'disable_collisions', link1=parent, link2=child, reason='Adjacent')
+        config['robot_description_semantic'] = ET.tostring(semantic, encoding='unicode')
     config['use_sim_time'] = LaunchConfiguration('use_sim_time')
     config['publish_robot_description_semantic'] = True
     if LaunchConfiguration('cumotion').perform(context).lower() == 'true':
@@ -44,6 +55,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('project3_cameras', default_value='true'),
         DeclareLaunchArgument('cumotion', default_value='false'),
         OpaqueFunction(function=start),
     ])

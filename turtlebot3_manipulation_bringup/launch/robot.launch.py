@@ -22,6 +22,7 @@ def start(context):
         'use_sim': str(simulated).lower(),
         'use_fake_hardware': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port'),
+        'project3_cameras': arg('project3_cameras'),
         'camera_mount_xyz': arg('camera_mount_xyz'),
         'camera_mount_rpy': arg('camera_mount_rpy'),
     }).toxml()
@@ -61,6 +62,7 @@ def generate_launch_description():
         DeclareLaunchArgument('stereo', default_value='false'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
+        DeclareLaunchArgument('project3_cameras', default_value='true'),
         DeclareLaunchArgument('camera_mount_xyz', default_value='0.1061547 0 0.065'),
         DeclareLaunchArgument('camera_mount_rpy', default_value='0 0 0'),
         OpaqueFunction(function=start),
