@@ -118,9 +118,11 @@ def find_objects(color, depth_mm, K, a, robot_mask=None):
             ys, xs = np.divmod(pix, w)
             x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
             ol = outline_points(f, floor) if f["shape"] != "unknown" else None
+            hull_pts = np.c_[xs, ys]
             if ol is not None:  # the fitted solid, projected: covers parts without depth (bottom of a carton etc.)
                 pu = K[0] * ol[:, 0] / ol[:, 2] + K[2]
                 pv = K[4] * ol[:, 1] / ol[:, 2] + K[5]
+                hull_pts = np.r_[hull_pts, np.c_[pu, pv]]
                 x1, y1 = max(0, min(x1, int(pu.min()))), max(0, min(y1, int(pv.min())))
                 x2, y2 = min(w, max(x2, int(pu.max()) + 1)), min(h, max(y2, int(pv.max()) + 1))
             touches = x1 == 0 or y1 == 0 or x2 == w or (near_robot is not None and bool(near_robot[pix].any()))
@@ -130,7 +132,7 @@ def find_objects(color, depth_mm, K, a, robot_mask=None):
             objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(pix) if len(fits) == 1 else int(len(pix) * len(sel) / len(sub)),
                              xyz=np.round(center, 3).tolist(), height=float(np.percentile(Hf[pix], 95).round(3)),
                              touches_edge=touches, shape=describe(f) if f["shape"] != "unknown" else "unknown shape",
-                             fit=f))
+                             fit=f, hull=cv2.convexHull(hull_pts.astype(np.int32))))
     objs.sort(key=lambda o: -o["pixels"])
     return objs, (n, d, ratio), mask
 
@@ -179,7 +181,7 @@ def main():
         if a.once:
             print(f"floor: n={n.round(3).tolist()} d={d:.3f} m (camera height above plane), inliers {ratio:.0%}, {dt*1000:.0f} ms")
             for o in objs:
-                print(" ", {k: v for k, v in o.items() if k != "fit"})
+                print(" ", {k: v for k, v in o.items() if k not in ("fit", "hull")})
             if a.save:
                 cv2.imwrite(str(a.save), img)
             sys.stdout.flush()

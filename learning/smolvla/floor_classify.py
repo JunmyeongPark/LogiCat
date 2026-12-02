@@ -50,6 +50,18 @@ def square_crop(color_bgr, bbox, margin, size):
     return cv2.cvtColor(cv2.resize(sq, size, interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2RGB)
 
 
+def hide_occluders(color_bgr, objs, i):
+    """Gray out other objects that are nearer to the camera than object i (their image hull), so a can standing in
+    front of a carton does not end up in the carton's crop."""
+    out = color_bgr
+    for j, o in enumerate(objs):
+        if j != i and o["xyz"][2] < objs[i]["xyz"][2] - 0.01:
+            if out is color_bgr:
+                out = color_bgr.copy()
+            cv2.fillConvexPoly(out, o["hull"], (128, 128, 128))
+    return out
+
+
 def class_token_ids(tk, classes):
     """First token of each class word, with and without a leading space (the answer follows 'Assistant:')."""
     ids = []
@@ -110,7 +122,7 @@ def main():
         if not objs:
             print(f"no objects (floor inliers {ratio:.0%}, camera {d:.2f} m above floor)")
         else:
-            crops = [square_crop(color, o["bbox"], a.margin, (w, h)) for o in objs]
+            crops = [square_crop(hide_occluders(color, objs, i), o["bbox"], a.margin, (w, h)) for i, o in enumerate(objs)]
             imgs = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float().div(255).cuda()
             B = len(objs)
             torch.cuda.synchronize()
