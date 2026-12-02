@@ -41,6 +41,10 @@ flowchart TD
 | 시간 | 탐지 약 0.28 s + 분류 약 0.82 s (물체 4개) |
 | 위치 | 카메라 좌표 XYZ. base_link 변환은 아래 FK 문제로 보류 |
 
+![최종 장면: 네 물체 분류 결과](img/wrist-camera-2026-12-02-four-objects.jpg)
+
+최종 장면입니다. 오른쪽 아래 회색은 지운 jaw·차체 영역입니다. 첫 바닥 물체 검출 화면은 [여기](img/wrist-camera-2026-12-02-first-floor-objects.jpg)에 있습니다.
+
 ## 문제와 조치
 
 | 문제 | 원인 | 조치 |
