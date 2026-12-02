@@ -52,6 +52,12 @@ HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/analyze_layers.py 
 HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/compare_separate.py 이미지 "질문"
 ```
 
+가중치 공유형 vs 별도 SmolVLM2 실측 (VRAM, 지연, 출력; 이미지 여러 장, 몇 분):
+
+```bash
+HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/bench_weight_shared.py 이미지1 이미지2 ... --question "질문" --out 결과.json
+```
+
 연결 검증 테스트 (5개, 30초 안팎):
 
 ```bash
