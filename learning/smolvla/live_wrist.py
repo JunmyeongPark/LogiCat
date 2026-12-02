@@ -66,7 +66,7 @@ def main():
         a.save_dir.mkdir(parents=True, exist_ok=True)
 
     def frame_tensor(pil):
-        return torch.from_numpy(np.asarray(pil.resize((w, h)))).permute(2, 0, 1)[None].float().div(255).cuda()
+        return torch.from_numpy(np.array(pil.resize((w, h)))).permute(2, 0, 1)[None].float().div(255).cuda()
 
     if a.interactive:
         interactive(a, p, br, tk, keys, frame_tensor)
@@ -77,7 +77,7 @@ def main():
         pil = grab_jpeg(a.url)
         if a.save_dir:
             pil.save(a.save_dir / f"frame_{k:02d}.jpg")
-        img = torch.from_numpy(np.asarray(pil.resize((w, h)))).permute(2, 0, 1)[None].float().div(255).cuda()
+        img = torch.from_numpy(np.array(pil.resize((w, h)))).permute(2, 0, 1)[None].float().div(255).cuda()
         state = torch.zeros(1, ARM_DIM, device="cuda")
 
         b = {OBS_LANGUAGE_TOKENS: q["input_ids"].cuda(), OBS_LANGUAGE_ATTENTION_MASK: q["attention_mask"].bool().cuda(),
