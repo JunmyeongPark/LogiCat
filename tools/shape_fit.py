@@ -18,8 +18,8 @@ diameter ~54-58 mm, 2026-12-02 depth measurement) and from package specs otherwi
 import numpy as np
 
 PRIORS = {
-    "can": dict(shape="cylinder", r=(0.026, 0.031), length=(0.127, 0.137)),
-    "bottle": dict(shape="cylinder", r=(0.024, 0.031), length=(0.10, 0.17)),  # body only; neck/cap may be cut off
+    "can": dict(shape="cylinder", r=(0.023, 0.030), length=(0.127, 0.137)),  # fitted d48-55 mm (lying fits read ~48)
+    "bottle": dict(shape="cylinder", r=(0.022, 0.030), length=(0.10, 0.17)),  # body only; neck/cap may be cut off
     "carton": dict(shape="box", dims=((0.034, 0.046), (0.050, 0.066), (0.110, 0.130))),  # sorted; measured 39 x 59-62 x 119-121 mm
 }
 CYL_R = (min(p["r"][0] for p in PRIORS.values() if p["shape"] == "cylinder"),
@@ -60,29 +60,46 @@ def _circle3(p):
     return ctr, np.linalg.norm(a - ctr)
 
 
-def fit_standing_cylinder(uv, h, tol, rng, iters=300):
-    top = np.percentile(h, 98)
-    side = h < top - 0.01
-    if side.sum() < 10:
-        return None
-    s = uv[side]
-    best = None
+def fit_standing_cylinder(uv, h, tol, rng, iters=300, tries=30):
+    """Circle candidates by RANSAC over all points (side points lie on the circle, top points inside), best first; the
+    first one that passes the checks wins. The top height comes from points inside the circle only, so stray points
+    behind the object (background) cannot set it."""
+    cands = []
     for _ in range(iters):
-        c = _circle3(s[rng.choice(len(s), 3, replace=False)])
+        c = _circle3(uv[rng.choice(len(uv), 3, replace=False)])
         if c is None or not (CYL_R[0] <= c[1] <= CYL_R[1]):
             continue
-        ctr, r = c
-        dist = np.linalg.norm(uv - ctr, axis=1)
-        inl = (np.abs(dist - r) < tol) | ((np.abs(h - top) < tol) & (dist < r + tol))
-        k = inl.sum()
-        if best is None or k > best[0]:
-            best = (k, ctr, r, inl)
-    if best is None:
+        dist = np.linalg.norm(uv - c[0], axis=1)
+        cands.append((np.count_nonzero(np.abs(dist - c[1]) < tol), c))
+    cands.sort(key=lambda x: -x[0])
+    for _, (ctr, r) in cands[:tries]:
+        f = _check_standing(uv, h, tol, ctr, r)
+        if f is not None:
+            return f
+    return None
+
+
+def _check_standing(uv, h, tol, ctr, r):
+    dist = np.linalg.norm(uv - ctr, axis=1)
+    inside = dist < r + tol
+    if inside.sum() < 10:
         return None
-    k, ctr, r, inl = best
+    top = np.percentile(h[inside], 98)
     if not (CYL_L[0] <= top <= CYL_L[1]):
         return None
-    dist = np.linalg.norm(uv - ctr, axis=1)
+    at_top = np.abs(h - top) < tol
+    spill = at_top & (dist > r + tol) & (dist < r + 0.025)
+    if spill.sum() > 0.2 * max((at_top & inside).sum(), 1):  # the flat top continues past the circle: a box corner
+        return None
+    # A flat top that fills the circle but is elongated (carton: ~1.5) is not a cylinder. Only points well inside the
+    # circle count (no side or neighbour points); a small top (bottle cap) is not checked.
+    tp = uv[(dist < r - tol) & (np.abs(h - top) < 1.5 * tol)].astype(np.float32)
+    if len(tp) >= 30:
+        import cv2
+        (_, _), (tw, tl), _ = cv2.minAreaRect(tp)
+        if max(tw, tl) > 0.7 * 2 * (r - tol) and max(tw, tl) > 1.25 * max(min(tw, tl), 1e-6):
+            return None
+    inl = inside & (h < top + tol) & ((np.abs(dist - r) < tol) | (np.abs(h - top) < tol))
     res = np.where(h > top - 0.01, np.maximum(dist - r, 0), np.abs(dist - r))
     return dict(shape="cylinder", pose="standing", center_uv=ctr, center_h=top / 2, r=r, length=top,
                 axis_uv=None, inliers=inl, residual=float(np.mean(np.minimum(res, 3 * tol))))
@@ -172,7 +189,25 @@ def fit_one(uv, h, tol, rng):
             fill, aspect = top
             want = "box" if aspect > 1.2 or fill > 0.9 else "cylinder"
             near = [f for f in near if f["shape"] == want] or near
+    if ("box", "flat") in shapes and ("cylinder", "lying") in shapes:
+        # A box's top face is as wide as its footprint; a lying cylinder touches the top only along a narrow ridge.
+        ratio = top_width_ratio(uv, h, tol)
+        if ratio is not None:
+            want = "box" if ratio > 0.75 else "cylinder"
+            near = [f for f in near if f["shape"] == want] or near
     return min(near, key=lambda f: f["residual"])
+
+
+def top_width_ratio(uv, h, tol):
+    import cv2
+
+    top = np.percentile(h, 95)
+    tp = uv[np.abs(h - top) < 0.004].astype(np.float32)  # thin band: a cylinder's ridge stays narrow
+    if len(tp) < 30:
+        return None
+    t_short = min(cv2.minAreaRect(tp)[1])
+    a_short = min(cv2.minAreaRect(uv.astype(np.float32))[1])
+    return t_short / a_short if a_short > 0 else None
 
 
 def top_face_stats(uv, h, tol):
