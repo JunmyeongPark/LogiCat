@@ -58,6 +58,18 @@ def nav2_params(context):
             'type': 'polygon', 'action_type': 'stop', 'min_points': 6, 'visualize': True,
             'polygon_pub_topic': 'polygon_stop', 'enabled': True,
             'points': f'[[{front + stop:.3f}, {half}], [{front + stop:.3f}, {-half}], [{front}, {-half}], [{front}, {half}]]'}
+    # Obstacle padding override. nav2.yaml has 0.35 m / 5.0 for the maze with five boxes; Auto SLAM in
+    # the empty maze was verified with 0.7 / 3.0. It must stay above the footprint's circumscribed radius
+    # (0.26 m: corner -0.205, +-0.16), or MPPI and the planner lose the "possibly in collision" band.
+    infl, scale = arg('inflation_radius').strip(), arg('cost_scaling').strip()
+    if infl and float(infl) < 0.27:
+        raise RuntimeError(f'inflation_radius {infl} m is below the robot circumscribed radius 0.26 m')
+    for costmap in ('local_costmap', 'global_costmap'):
+        layer = p[costmap][costmap]['ros__parameters']['inflation_layer']
+        if infl:
+            layer['inflation_radius'] = float(infl)
+        if scale:
+            layer['cost_scaling_factor'] = float(scale)
     if arg('backup').lower() != 'true':
         # Same recovery tree as Nav2's default, minus BackUp.
         p['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'] = str(
@@ -102,6 +114,10 @@ def generate_launch_description():
         DeclareLaunchArgument('max_turn', default_value='1.82', description='Turn rate limit [rad/s]'),
         DeclareLaunchArgument('reverse', default_value='true', description='Allow the controller to drive backward'),
         DeclareLaunchArgument('backup', default_value='true', description='Keep the BackUp recovery behavior'),
+        DeclareLaunchArgument('inflation_radius', default_value='',
+                              description='Costmap obstacle inflation [m], both costmaps (empty: nav2.yaml, 0.35)'),
+        DeclareLaunchArgument('cost_scaling', default_value='',
+                              description='Inflation cost_scaling_factor (empty: nav2.yaml, 5.0)'),
         DeclareLaunchArgument('stop_distance', default_value='0.0',
                               description='Collision monitor stop zone depth in front of the footprint [m]; 0 = off'),
         OpaqueFunction(function=start),

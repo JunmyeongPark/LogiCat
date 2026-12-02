@@ -169,7 +169,10 @@ controller_server:
         # The validator can be configured with additional parameters if needed.
         plugin: "mppi::DefaultOptimalTrajectoryValidator"
         collision_lookahead_time: 2.0  # Time to look ahead to check for collisions
-        consider_footprint: false  # Whether to consider the full robot's footprint (or circle) in trajectory validation collision checks
+        # Centre-only. The full footprint (tried 2026-12-02 20:2x with 0.30 m inflation, five boxes) made the validator
+        # reject trajectories next to boxes ("Soft reset triggered by trajectory validator" x11), the robot stalled,
+        # and the control loop fell to a 17.7 Hz median (min 4.8). The collision monitor still checks the footprint.
+        consider_footprint: false
       critics:
         [
           "ConstraintCritic",
@@ -206,7 +209,7 @@ controller_server:
         cost_weight: 3.81
         near_collision_cost: 253
         critical_cost: 300.0
-        consider_footprint: false
+        consider_footprint: false  # see TrajectoryValidator
         collision_cost: 1000000.0
         near_goal_distance: 1.0
         trajectory_point_step: 2
@@ -262,8 +265,11 @@ local_costmap:
         lethal_override_cost: 200
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.70
+        # Padding for the mission maze with five boxes (1.85 x 2.2 m, 2026-12-02). 0.30 / 6.0 with footprint checks let
+        # the planner squeeze next to a box and the robot stalled there; 0.35 / 5.0 keeps it a little further out.
+        # Auto SLAM in the empty maze was verified with 0.7 / 3.0; pass inflation_radius:=0.7 cost_scaling:=3.0.
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.35
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
@@ -338,8 +344,8 @@ global_costmap:
         map_subscribe_transient_local: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.7
+        cost_scaling_factor: 5.0  # same as the local costmap (2026-12-02)
+        inflation_radius: 0.35
       always_send_full_costmap: true
       introspection_mode: "disabled"
 
