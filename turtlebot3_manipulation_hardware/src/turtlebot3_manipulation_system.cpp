@@ -14,6 +14,7 @@
 //
 // Author: Darby Lim
 
+#include <sstream>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -60,6 +61,21 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
   gripper_velocity_ = stoi(info_.hardware_parameters["dxl_gripper_profile_velocity"]);
 
   opencr_ = std::make_unique<OpenCR>(id_);
+  std::array<double, 4> joint_offsets{0.0, 0.0, 0.0, 0.0};
+  const auto offsets_param = info_.hardware_parameters.find("joint_position_offsets");
+  if (offsets_param != info_.hardware_parameters.end()) {
+    std::istringstream stream(offsets_param->second);
+    for (auto & offset : joint_offsets) {
+      if (!(stream >> offset)) {
+        RCLCPP_ERROR(logger, "joint_position_offsets needs 4 numbers: '%s'", offsets_param->second.c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    }
+  }
+  opencr_->set_joint_offsets(joint_offsets);
+  RCLCPP_INFO(
+    logger, "Joint offsets [rad]: %.4f %.4f %.4f %.4f",
+    joint_offsets[0], joint_offsets[1], joint_offsets[2], joint_offsets[3]);
   if (opencr_->open_port(usb_port_)) {
     RCLCPP_INFO(logger, "Succeeded to open port");
   } else {

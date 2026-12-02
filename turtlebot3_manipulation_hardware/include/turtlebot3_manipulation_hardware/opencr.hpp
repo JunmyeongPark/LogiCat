@@ -102,6 +102,8 @@ public:
   double get_gripper_velocity();
 
   bool set_joint_positions(const std::vector<double> & radians);
+  // Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Subtracted on read, added on write.
+  void set_joint_offsets(const std::array<double, 4> & offsets) {joint_offsets_ = offsets;}
   bool set_joint_profile_acceleration(
     const std::array<int32_t, 4> & acceleration);
   bool set_joint_profile_velocity(const std::array<int32_t, 4> & velocity);
@@ -126,6 +128,7 @@ public:
   uint8_t read_byte(const uint16_t & address);
 
 private:
+  std::array<double, 4> joint_offsets_{0.0, 0.0, 0.0, 0.0};
   bool set_joints_variables(
     const uint16_t & address,
     const std::array<int32_t, 4> & variables);

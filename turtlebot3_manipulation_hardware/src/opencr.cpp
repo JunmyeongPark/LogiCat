@@ -293,7 +293,7 @@ std::array<double, 4> OpenCR::get_joint_positions()
       opencr::joints::MAX_TICK,
       opencr::joints::MIN_TICK,
       opencr::joints::MAX_RADIAN,
-      opencr::joints::MIN_RADIAN);
+      opencr::joints::MIN_RADIAN) - joint_offsets_[i];
   }
 
   return positions;
@@ -378,7 +378,7 @@ bool OpenCR::set_joint_positions(const std::vector<double> & radians)
   std::array<int32_t, 4> tick = {0, 0, 0, 0};
   for (uint8_t i = 0; i < radians.size(); i++) {
     tick[i] = convert_radian_to_tick(
-      radians[i],
+      radians[i] + joint_offsets_[i],
       opencr::joints::MAX_TICK,
       opencr::joints::MIN_TICK,
       opencr::joints::MAX_RADIAN,

@@ -18,6 +18,8 @@
             <param name="dxl_joints_profile_velocity">500</param>
             <param name="dxl_gripper_profile_acceleration">20</param>
             <param name="dxl_gripper_profile_velocity">200</param>
+            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero; joint1 motor is mounted 90 deg rotated on LogiCat -->
+            <param name="joint_position_offsets">${pi*0.5 if floor_pick else 0.0} 0.0 0.0 0.0</param>
           </xacro:unless>
         </hardware>
         <xacro:wheel_interfaces prefix="${prefix}"/>
@@ -128,8 +130,8 @@
   <xacro:macro name="arm_interfaces" params="prefix floor_pick:=false wrist_lower:=${-pi*0.57}">
     <joint name="${prefix}joint1">
       <command_interface name="position">
-        <param name="min">${-pi*0.9}</param>
-        <param name="max">${pi*0.9}</param>
+        <param name="min">${-1.52 if floor_pick else -pi*0.9}</param>
+        <param name="max">${1.52 if floor_pick else pi*0.9}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">0.0</param>
@@ -141,7 +143,7 @@
     <joint name="${prefix}joint2">
       <command_interface name="position">
         <param name="min">${-pi*0.57}</param>
-        <param name="max">${1.12 if floor_pick else pi*0.5}</param>
+        <param name="max">${pi*0.5}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">0.0</param>
@@ -153,7 +155,7 @@
     <joint name="${prefix}joint3">
       <command_interface name="position">
         <param name="min">${-pi*0.3}</param>
-        <param name="max">${0.25 if floor_pick else pi*0.44}</param>
+        <param name="max">${pi*0.44}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">0.0</param>
@@ -165,7 +167,7 @@
     <joint name="${prefix}joint4">
       <command_interface name="position">
         <param name="min">${wrist_lower}</param>
-        <param name="max">${0.35 if floor_pick else pi*0.65}</param>
+        <param name="max">${1.35 if floor_pick else pi*0.65}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">0.0</param>

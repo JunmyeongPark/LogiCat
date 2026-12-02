@@ -68,7 +68,7 @@ class MaterialReader(Protocol):
 - **카메라 (2026-12-01):** URDF의 전면 D435를 손목으로 옮깁니다. 카메라는 손목 1대만 씁니다.
   - 지금은 `turtlebot3_manipulation.urdf.xacro`에서 `sensor_d435`가 `base_link`에 `camera_mount_xyz/rpy` 인자로 붙어 있습니다. 이를 팔 끝 링크 기준으로 옮깁니다.
   - (2026-12-02) waffle-mpx-lyrical `f6c5ee1`의 손목 마운트를 가져와 기본 URDF로 바꿨습니다. 실제 브라켓 메시와 장착 위치가 들어 있습니다: `link5` → `wrist_bracket` → D435 (`xyz 0.0325 0 0.0581`, pitch 30°). 장착 위치는 임시값이 아니므로, 랜덤화는 조립 오차 정도의 작은 범위만 두면 됩니다.
-  - 같은 변경으로 차체 Pi 카메라(`pi_camera_optical_frame`, Isaac 토픽 `/pi_camera/image_raw`)가 추가되고, joint3·joint4 상한이 바닥 집기용으로 줄었습니다(joint3 ≤ 0.25, joint4 −1.30~0.35 rad). teacher 궤적이 이 한계 안에 있어야 합니다.
+  - 같은 변경으로 차체 Pi 카메라(`pi_camera_optical_frame`, Isaac 토픽 `/pi_camera/image_raw`)가 추가되고, joint3·joint4 상한이 바닥 집기용으로 줄었습니다(joint3 ≤ 0.25, joint4 −1.30~0.35 rad). 이 값은 아래 실측으로 다시 정했습니다. teacher 궤적이 최종 한계 안에 있어야 합니다.
   - 기존 teacher 데이터(seed 601–606)는 전면 카메라 이미지라 SmolVLA 학습에 쓸 수 없습니다. 손목 카메라로 다시 생성합니다.
   - D435를 손목에 달면 팔 끝 질량이 늘어납니다(D435 약 72g, 브라켓 별도). 실물 단계에서 그리퍼 가반하중과 관절 토크 여유를 확인해야 합니다.
   - (2026-12-02) 실물 손목 장착 후 DYNAMIXEL Wizard에서 손으로 움직여 잰 관절 범위입니다(Present Position, 180° = 2048 = 0 rad). 모터의 Min/Max Position Limit 레지스터는 공장값(0~4095)이라 실제 범위를 막지 않습니다. rad 변환은 `(deg − 180)·π/180`이며, URDF 관절 부호와 같은 방향인지는 아직 확인하지 않았습니다.
@@ -83,7 +83,9 @@ class MaterialReader(Protocol):
 
     - 모터 구성: 바퀴 ID 1·2 XM430-W210, 팔 ID 11~15 XM430-W350, 모두 1 Mbps, 프로토콜 2.0.
     - 손목 쪽 커스텀 케이블의 핀 순서가 뒤집혀 DATA선이 묶이면서 바퀴까지 무응답이 됐었습니다. 평평하게 폈을 때 양 끝 커넥터의 걸쇠가 반대 면을 봐야 1-1 결선입니다.
-    - 관측 자세(nominal pose)는 손목 카메라 영상을 보면서 정합니다.
+    - **joint1 영점:** 실물에서 팔이 차체 정면을 볼 때 ID 11이 270°(+1.571 rad)입니다. 모터가 90° 돌아간 채 조립돼 있습니다. 실기 드라이버(`turtlebot3_manipulation_hardware`)가 `joint_position_offsets`(손목 구성 기본 `π/2 0 0 0`)를 읽을 때 빼고 명령할 때 더합니다. joint2~4의 방향(부호)은 아직 실물로 확인하지 않았습니다.
+    - **반영한 한계 (손목 구성, rad):** 원래 OpenMANIPULATOR-X 한계와 실측 범위가 겹치는 구간입니다. joint1 −1.52~1.52 (실측 0~180°에서 오프셋을 빼고 0.05 여유), joint2 −1.79~1.57, joint3 −0.94~1.38, joint4 −1.30~1.35. 이전 `floor_pick` 상한(joint2 1.12, joint3 0.25, joint4 0.35)은 실물에서 브라켓이 닿지 않아 풀었습니다. joint4 하한 −1.30은 그대로 둡니다.
+    - **추천 관측 자세 (주행 중 바닥 보기, 정지 후 파지 겸용):** joint2 −0.59, joint3 −0.68, joint4 +1.30, joint1 0. 팔을 거의 세워 카메라를 높이고(약 0.47 m) 중력 토크를 줄인 자세입니다. 카메라는 아래로 약 33°, 화면 중심이 차체 중심 앞 약 0.6 m 바닥입니다. 계산은 URDF 치수와 OpenMANIPULATOR-X 질량에 카메라 72 g, 브라켓 30 g을 더한 추정치이며, 실물에서 영상으로 확인해 조정합니다.
 
 ## 결정이 필요한 것
 
