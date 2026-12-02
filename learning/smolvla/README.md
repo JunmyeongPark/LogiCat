@@ -46,6 +46,12 @@ HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/probe_formats.py �
 HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/analyze_layers.py 이미지 "질문" --format smolvla_special --out 결과.json
 ```
 
+분기 vs 별도 SmolVLM2 비교 (fp32·bf16, 같은 입력이면 문장이 같아야 함):
+
+```bash
+HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/compare_separate.py 이미지 "질문"
+```
+
 연결 검증 테스트 (5개, 30초 안팎):
 
 ```bash
