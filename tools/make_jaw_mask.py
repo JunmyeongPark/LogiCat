@@ -1,8 +1,8 @@
 """Build the wrist-camera mask of the robot's own parts (gripper jaw, chassis edge) seen in the observation pose.
 
-The jaw is fixed to the camera (same link), so with the gripper kept OPEN it always covers the same pixels. The floor has
+The jaw is fixed to the camera (same link), so for a fixed gripper state it always covers the same pixels. The floor has
 no black, so the mask is: dark pixels (V < 40, or V < 80 with low saturation) connected to the bottom image border,
-closed and dilated. Run with the gripper open (ID 15 at 1024 ticks) and nothing dark touching the jaw.
+closed and dilated. Run with the gripper CLOSED (ID 15 at -573 ticks, the observation-pose state) and nothing dark touching the jaw.
 
     source ~/waffle_mpx/src/tools/lyrical_env.bash && ROS_DOMAIN_ID=42 python3 tools/make_jaw_mask.py
 
