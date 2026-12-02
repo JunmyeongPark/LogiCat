@@ -23,12 +23,17 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / "tools")]
 from common import ARM_DIM, SMOLVLM2_DIR, load_smolvla, tokenizer  # noqa: E402
 from floor_objects import find_objects  # noqa: E402
+from shape_fit import class_likelihood  # noqa: E402
 from live_wrist import A3  # noqa: E402
 from smolvla_branch import SmolVLABranch  # noqa: E402
 from wrist_deproject import Receiver  # noqa: E402
 
 CLASSES = ["can", "bottle", "carton"]
-QUESTION = "What is this object? Answer with one word: can, bottle, or carton."
+QUESTIONS = [  # probabilities of both are averaged (geometric mean); together they got 12/12 crops, incl. a crushed can
+    "What is this object? Answer with one word: can, bottle, or carton.",
+    "Is this an aluminum drink can (may be crushed), a plastic PET bottle, or a paper milk carton? "
+    "Answer with one word: can, bottle, or carton.",
+]
 
 
 def square_crop(color_bgr, bbox, margin, size):
@@ -61,7 +66,7 @@ def detector_args(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--question", default=QUESTION)
+    ap.add_argument("--question", action="append", help="override the questions (repeat for several)")
     ap.add_argument("--classes", nargs="+", default=CLASSES)
     ap.add_argument("--margin", type=float, default=0.15)
     ap.add_argument("--min-height", type=float, default=0.015)
@@ -78,7 +83,7 @@ def main():
     br = SmolVLABranch(p, SMOLVLM2_DIR, A3)
     tk = tokenizer()
     h, w = p.config.input_features[keys[0]].shape[1:]
-    q = tk([f"User: {a.question}<end_of_utterance>\nAssistant:"], return_tensors="pt")
+    qs = [tk([f"User: {t}<end_of_utterance>\nAssistant:"], return_tensors="pt") for t in (a.question or QUESTIONS)]
     cls_ids = class_token_ids(tk, a.classes)
 
     rclpy.init()
@@ -108,21 +113,28 @@ def main():
             crops = [square_crop(color, o["bbox"], a.margin, (w, h)) for o in objs]
             imgs = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float().div(255).cuda()
             B = len(objs)
-            batch = {OBS_LANGUAGE_TOKENS: q["input_ids"].expand(B, -1).cuda(),
-                     OBS_LANGUAGE_ATTENTION_MASK: q["attention_mask"].bool().expand(B, -1).cuda(),
-                     "observation.state": torch.zeros(B, ARM_DIM, device="cuda"), keys[0]: imgs}
             torch.cuda.synchronize()
             t = time.perf_counter()
-            logits = br.logits(batch).float()
+            logp = 0
+            for q in qs:
+                batch = {OBS_LANGUAGE_TOKENS: q["input_ids"].expand(B, -1).cuda(),
+                         OBS_LANGUAGE_ATTENTION_MASK: q["attention_mask"].bool().expand(B, -1).cuda(),
+                         "observation.state": torch.zeros(B, ARM_DIM, device="cuda"), keys[0]: imgs}
+                logits = br.logits(batch).float()
+                scores = torch.stack([logits[:, ids].max(1).values for ids in cls_ids], 1)  # B x C
+                logp = logp + scores.log_softmax(1)
             torch.cuda.synchronize()
             t_cls = time.perf_counter() - t
-            scores = torch.stack([logits[:, ids].max(1).values for ids in cls_ids], 1)  # B x C
-            probs = scores.softmax(1).cpu().numpy()
+            vlm = (logp / len(qs)).softmax(1).cpu().numpy()
+            shape_L = np.array([[class_likelihood(o.get("fit"), a.classes)[c] for c in a.classes] for o in objs])
+            probs = vlm * shape_L
+            probs = probs / probs.sum(1, keepdims=True)
             print(f"{B} object(s): detect {t_det*1000:.0f} ms, classify {t_cls*1000:.0f} ms (batch {B})")
             for i, (o, pr) in enumerate(zip(objs, probs)):
                 c = int(pr.argmax())
                 label = f"{a.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
                 print(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
+                      + "  (vlm " + " ".join(f"{v:.2f}" for v in vlm[i]) + ", shape " + " ".join(f"{v:.1f}" for v in shape_L[i]) + ")"
                       + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}")
                 cv2.imwrite(str(a.save_dir / f"{k:03d}_{i}_{a.classes[c]}.jpg"), cv2.cvtColor(crops[i], cv2.COLOR_RGB2BGR))
                 x1, y1, x2, y2 = o["bbox"]

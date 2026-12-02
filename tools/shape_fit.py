@@ -20,7 +20,7 @@ import numpy as np
 PRIORS = {
     "can": dict(shape="cylinder", r=(0.026, 0.031), length=(0.127, 0.137)),
     "bottle": dict(shape="cylinder", r=(0.024, 0.031), length=(0.10, 0.17)),  # body only; neck/cap may be cut off
-    "carton": dict(shape="box", dims=((0.034, 0.046), (0.048, 0.062), (0.088, 0.112))),  # sorted small..large (estimate)
+    "carton": dict(shape="box", dims=((0.034, 0.046), (0.050, 0.066), (0.110, 0.130))),  # sorted; measured 39 x 59-62 x 119-121 mm
 }
 CYL_R = (min(p["r"][0] for p in PRIORS.values() if p["shape"] == "cylinder"),
          max(p["r"][1] for p in PRIORS.values() if p["shape"] == "cylinder"))
@@ -237,6 +237,24 @@ def outline_points(f, floor, n=24):
                 pts.append(floor.to_camera(f["center_uv"] + a * s + b * f["r"] * np.cos(t), f["r"] + f["r"] * np.sin(t)))
         return np.array(pts)
     return None
+
+
+def class_likelihood(f, classes):
+    """Soft shape/size evidence per class, multiplied into the language-path probabilities. Deliberately mild: it only
+    breaks ties where the shape clearly says something; crushed or unknown shapes give no evidence (all 1)."""
+    L = {c: 1.0 for c in classes}
+    if f is None or f.get("shape") in (None, "unknown"):
+        return L
+    if f["shape"] == "cylinder":
+        if 0.12 <= f["length"] <= 0.145:
+            L.update(can=1.0, bottle=0.8, carton=0.2)
+        elif f["length"] > 0.145:
+            L.update(can=0.3, bottle=1.0, carton=0.2)
+    elif f["shape"] == "box" and f["score"] >= 0.95:  # flat faces fit cleanly: a real box, not a crushed can
+        dims = sorted(f["dims"])
+        if all(lo * 0.8 <= x <= hi * 1.15 for x, (lo, hi) in zip(dims, PRIORS["carton"]["dims"])):
+            L.update(can=0.4, bottle=0.4, carton=1.0)
+    return {c: L.get(c, 1.0) for c in classes}
 
 
 def describe(f):
