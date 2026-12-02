@@ -30,8 +30,9 @@
 | `tools/compare_vlm_weights.py` | 공유 가중치 값 비교 | 분기 1 |
 | `learning/smolvla/requirements.txt` | LeRobot 전용 venv 의존성 (Isaac venv와 분리) | 도입 1 |
 | `learning/smolvla/bench_memory.py` | 추론·학습 VRAM과 시간 측정 | 도입 1 |
-| `learning/smolvla/to_lerobot.py` | teacher 에피소드 → LeRobot 데이터셋 (팔 5차원) | 도입 2 |
-| `learning/smolvla/train.sh` | 파인튜닝 실행 (VLM 동결 설정을 명시적으로 고정) | 도입 3 |
+| `sim/can_teacher.py`, `sim/can_teacher_ik.py` | Isaac 손목 카메라 콜라 캔 집기 teacher 시연 (완료, [데이터셋 문서](can-dataset-isaac.md)) | 도입 2 |
+| `learning/smolvla/to_lerobot.py` | teacher 에피소드 → LeRobot 데이터셋 (팔 5차원, 완료) | 도입 2 |
+| `learning/smolvla/train.sh` | 파인튜닝 실행 (VLM 동결 설정을 명시적으로 고정, 작성 완료) | 도입 3 |
 | `learning/smolvla_branch.py` | 분기 모듈: hook, KV cache·position ids 연결, 생성 루프, 켜고 끄기 | 분기 2 |
 | `learning/smolvla/language.py` | 언어 경로 인터페이스와 두 구현 (분기 / 별도 모델), JSON 파싱, 과제 문장 변환 | 분기 2·5 |
 | `tests/test_branch_equivalence.py` | 원본 입력에서 분기 logits = 원본 logits | 분기 3 |
@@ -52,7 +53,7 @@ class MaterialReader(Protocol):
 
 ## 순서와 갈림길
 
-0. **손목 카메라 이전** — URDF는 완료(`c81fbcf`). 남은 일은 Isaac 장면에서 손목 시점 확인, 새 관절 한계에 맞춘 teacher 데이터 재생성입니다. 1과 병행할 수 있습니다.
+0. **손목 카메라 이전** — URDF는 완료(`c81fbcf`). (2026-12-02) Isaac 손목 시점 장면과 새 관절 한계로 콜라 캔 teacher 데이터를 만들었습니다([데이터셋 문서](can-dataset-isaac.md)). 페트병·종이팩 데이터는 남았습니다.
 1. **가중치 값 비교** (분기 1-B) — 다르면 분기 구조를 중단하고, 언어 경로는 별도 모델로만 만듭니다. 나머지 계획은 그대로입니다.
 2. **환경과 메모리 측정** (도입 1) — 학습이 8GB에 안 들어가면 gradient checkpointing·batch 축소 후 재측정합니다.
 3. **데이터 변환** (도입 2)

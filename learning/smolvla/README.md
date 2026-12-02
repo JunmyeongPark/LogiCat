@@ -70,7 +70,15 @@ VRAM·지연 측정:
 HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/bench_memory.py --out learning/smolvla/bench-memory.json
 ```
 
-## 3. 코드에서 설정 바꾸기
+## 3. Isaac 데이터셋과 파인튜닝
+
+손목 카메라로 콜라 캔을 집는 Isaac teacher 시연 생성, LeRobot 변환, 학습 명령은 [데이터셋 문서](../../docs/can-dataset-isaac.md)에 있습니다.
+
+```bash
+learning/smolvla/train.sh ~/waffle_mpx/learning_runs/logicat-data/can-v1-lerobot 출력폴더 --steps=20000 --batch_size=8
+```
+
+## 4. 코드에서 설정 바꾸기
 
 앞쪽 설정은 `learning/smolvla_branch.py`의 `FrontConfig`로 정합니다.
 
