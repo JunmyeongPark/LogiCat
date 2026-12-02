@@ -54,8 +54,8 @@ def class_token_ids(tk, classes):
 
 
 def detector_args(a):
-    return argparse.Namespace(min_height=a.min_height, max_range=1.5, ignore_bottom=a.ignore_bottom, step=4, group=25,
-                              min_pixels=300, edge_min_pixels=1500)
+    return argparse.Namespace(min_height=a.min_height, max_range=1.5, ignore_bottom=a.ignore_bottom, step=4, edge_dz=0.02, group_m=0.03,
+                              min_piece=30, min_pixels=300, edge_min_pixels=1500)
 
 
 def main():
@@ -101,6 +101,11 @@ def main():
         objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a))
         t_det = time.perf_counter() - t
         img = color.copy()
+        for o in [o for o in objs if o["touches_edge"]]:  # cut off by the image border: approach first, then look again
+            print(f"  (edge) bbox {o['bbox']} xyz {o['xyz']} -- not classified, approach and look again")
+            x1, y1, x2, y2 = o["bbox"]
+            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255), 1)
+        objs = [o for o in objs if not o["touches_edge"]]
         if not objs:
             print(f"no objects (floor inliers {ratio:.0%}, camera {d:.2f} m above floor)")
         else:

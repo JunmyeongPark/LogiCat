@@ -65,18 +65,41 @@ def find_objects(color, depth_mm, K, a):
     height = P @ n + d  # metres above the floor (camera side positive)
     mask = (valid & (height > a.min_height)).astype(np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    # group nearby pieces (straw, transparent parts) by dilating before labeling, then keep only real mask pixels
-    k, lab, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask, np.ones((a.group, a.group), np.uint8)))
-    lab[mask == 0] = 0
-    objs = []
+    # cut the mask at depth jumps so objects that overlap in the image but not in 3D stay apart
+    Z = P[..., 2]
+    jump = np.zeros_like(mask, bool)
+    jump[:, :-1] |= np.abs(np.diff(Z, axis=1)) > a.edge_dz
+    jump[:-1, :] |= np.abs(np.diff(Z, axis=0)) > a.edge_dz
+    mask[jump] = 0
+    k, lab = cv2.connectedComponents(mask)
+    Pf, Hf = P.reshape(-1, 3), height.ravel()
     idx = np.flatnonzero(lab)
     labels = lab.ravel()[idx]
-    Pf, Hf = P.reshape(-1, 3), height.ravel()
     order = np.argsort(labels, kind="stable")
     idx, labels = idx[order], labels[order]
     starts = np.searchsorted(labels, np.arange(1, k + 1))
-    for i in range(1, k):
-        sel = idx[starts[i - 1]:starts[i]]
+    pieces = [idx[starts[i - 1]:starts[i]] for i in range(1, k)]
+    pieces = [q for q in pieces if len(q) >= a.min_piece]
+    # merge pieces whose closest 3D points are within group_m (straw + cup, transparent parts split by holes)
+    rng = np.random.default_rng(0)
+    pts = [Pf[q if len(q) <= 300 else rng.choice(q, 300, replace=False)] for q in pieces]
+    parent = list(range(len(pieces)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i in range(len(pieces)):
+        for j in range(i + 1, len(pieces)):
+            if root(i) != root(j) and np.min(np.linalg.norm(pts[i][:, None] - pts[j][None], axis=2)) < a.group_m:
+                parent[root(j)] = root(i)
+    groups = {}
+    for i, q in enumerate(pieces):
+        groups.setdefault(root(i), []).append(q)
+    objs = []
+    for qs in groups.values():
+        sel = np.concatenate(qs)
         if len(sel) < a.min_pixels:
             continue
         ys, xs = np.divmod(sel, w)
@@ -85,7 +108,7 @@ def find_objects(color, depth_mm, K, a):
         if touches and len(sel) < a.edge_min_pixels:  # cut-off scraps at the image border
             continue
         objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(sel), xyz=np.median(Pf[sel], axis=0).round(3).tolist(),
-                         height=float(np.percentile(Hf[sel], 95).round(3))))
+                         height=float(np.percentile(Hf[sel], 95).round(3)), touches_edge=touches))
     objs.sort(key=lambda o: -o["pixels"])
     return objs, (n, d, ratio), mask
 
@@ -108,7 +131,9 @@ def main():
     ap.add_argument("--min-height", type=float, default=0.015, help="m above the floor to count as object")
     ap.add_argument("--max-range", type=float, default=1.5, help="m; farther depth is ignored")
     ap.add_argument("--ignore-bottom", type=float, default=0.2, help="fraction of image rows at the bottom to drop")
-    ap.add_argument("--group", type=int, default=25, help="px; pieces closer than this become one object")
+    ap.add_argument("--edge-dz", type=float, default=0.02, help="m; depth jump between neighbours that splits objects")
+    ap.add_argument("--group-m", type=float, default=0.03, help="m; pieces whose closest points are nearer merge")
+    ap.add_argument("--min-piece", type=int, default=30, help="px; smaller pieces are dropped before merging")
     ap.add_argument("--min-pixels", type=int, default=300)
     ap.add_argument("--edge-min-pixels", type=int, default=1500, help="objects touching the image border need this many pixels")
     ap.add_argument("--step", type=int, default=4)
