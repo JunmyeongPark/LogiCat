@@ -101,11 +101,6 @@ def main():
         objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a), rx.mask)
         t_det = time.perf_counter() - t
         img = color.copy()
-        for o in [o for o in objs if o["touches_edge"]]:  # cut off by the image border: approach first, then look again
-            print(f"  (edge) bbox {o['bbox']} xyz {o['xyz']} -- cut off by image border or robot mask: not classified, approach and look again")
-            x1, y1, x2, y2 = o["bbox"]
-            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255), 1)
-        objs = [o for o in objs if not o["touches_edge"]]
         if not objs:
             print(f"no objects (floor inliers {ratio:.0%}, camera {d:.2f} m above floor)")
         else:
@@ -125,12 +120,12 @@ def main():
             print(f"{B} object(s): detect {t_det*1000:.0f} ms, classify {t_cls*1000:.0f} ms (batch {B})")
             for i, (o, pr) in enumerate(zip(objs, probs)):
                 c = int(pr.argmax())
-                label = f"{a.classes[c]} {pr[c]:.2f}"
-                print(f"  [{i}] {label:<14} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
+                label = f"{a.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
+                print(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
                       + f"  bbox {o['bbox']} xyz {o['xyz']} h {o['height']:.2f} m")
                 cv2.imwrite(str(a.save_dir / f"{k:03d}_{i}_{a.classes[c]}.jpg"), cv2.cvtColor(crops[i], cv2.COLOR_RGB2BGR))
                 x1, y1, x2, y2 = o["bbox"]
-                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)
                 cv2.putText(img, f"[{i}] {label}", (x1, max(15, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         cv2.imwrite(str(a.save_dir / f"{k:03d}_scene.jpg"), img)
         print(f"  saved {a.save_dir}/{k:03d}_*.jpg", flush=True)
