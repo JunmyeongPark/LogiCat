@@ -3,6 +3,8 @@
 # map->odom->base_link, a blank 10x10 m /map, the real-robot Nav2 profile, and one goal 1 m ahead.
 # Nothing subscribes to the hardware, so nothing moves. The robot pose never changes, so the controller
 # runs until the progress checker gives up; that is enough to see whether MPPI keeps its rate on the Pi 4.
+# BOXES=1 puts five 0.3 x 0.2 m boxes around the robot and the goal (two of them 0.44 m apart across the path),
+# so the costmaps have obstacles near the trajectories and the MPPI footprint checks actually run.
 # Run on the Pi with bringup OFF:  ssh windforce08@windforce08-rbp4.local 'bash -s' < pi_nav2_load.sh
 W=/tmp/logicat_navload; rm -rf $W; mkdir -p $W
 source /opt/ros/lyrical/setup.bash; source ~/LogiCat/install/setup.bash
@@ -11,7 +13,8 @@ unset ROS_STATIC_PEERS
 # Bringup (domain 31) may stay up: this test's Nav2 lives in domain 77 with localhost-only discovery, so its
 # commands cannot reach the wheels, and the measured load then includes the hardware loop.
 pgrep -f "[r]os2_control_node" >/dev/null && echo "(bringup running in its own domain: load includes it)"
-RES=${RES:-0.02}   # blank map resolution [m]; match nav2.yaml
+RES=${RES:-0.03}   # blank map resolution [m]; match nav2.yaml (3 cm since 2026-12-01)
+BOXES=${BOXES:-0}
 
 cat > $W/blank_map.py <<EOF
 RES = $RES
@@ -24,6 +27,13 @@ m = OccupancyGrid(); m.header.frame_id = 'map'; m.info.resolution = RES
 m.info.width = m.info.height = int(round(6.0 / RES))   # 6 x 6 m, about the maze
 m.info.origin.position.x = m.info.origin.position.y = -3.0; m.info.origin.orientation.w = 1.0
 m.data = [0] * (m.info.width * m.info.height)
+if $BOXES:
+    W = m.info.width
+    for cx, cy, sx, sy in ((0.55, 0.32, 0.30, 0.20), (0.55, -0.32, 0.30, 0.20), (0.0, 0.50, 0.20, 0.30),
+                           (-0.45, -0.30, 0.30, 0.20), (1.25, 0.35, 0.20, 0.30)):
+        for j in range(int((cy - sy / 2 + 3.0) / RES), int((cy + sy / 2 + 3.0) / RES)):
+            for i in range(int((cx - sx / 2 + 3.0) / RES), int((cx + sx / 2 + 3.0) / RES)):
+                m.data[j * W + i] = 100
 def pub():
     m.header.stamp = n.get_clock().now().to_msg(); p.publish(m)
 pub(); n.create_timer(2.0, pub); rclpy.spin(n)
