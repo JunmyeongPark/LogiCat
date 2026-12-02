@@ -22,7 +22,7 @@ import numpy as np
 import rclpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shape_fit import Floor, describe, fit_objects  # noqa: E402
+from shape_fit import Floor, describe, fit_objects, outline_points  # noqa: E402
 from wrist_deproject import Receiver  # noqa: E402
 
 
@@ -117,6 +117,12 @@ def find_objects(color, depth_mm, K, a, robot_mask=None):
                 continue
             ys, xs = np.divmod(pix, w)
             x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+            ol = outline_points(f, floor) if f["shape"] != "unknown" else None
+            if ol is not None:  # the fitted solid, projected: covers parts without depth (bottom of a carton etc.)
+                pu = K[0] * ol[:, 0] / ol[:, 2] + K[2]
+                pv = K[4] * ol[:, 1] / ol[:, 2] + K[5]
+                x1, y1 = max(0, min(x1, int(pu.min()))), max(0, min(y1, int(pv.min())))
+                x2, y2 = min(w, max(x2, int(pu.max()) + 1)), min(h, max(y2, int(pv.max()) + 1))
             touches = x1 == 0 or y1 == 0 or x2 == w or (near_robot is not None and bool(near_robot[pix].any()))
             if touches and len(pix) < a.edge_min_pixels * (len(pix) / len(sel)) and len(fits) == 1 and len(sel) < a.edge_min_pixels:
                 continue  # small scrap cut off at the image border

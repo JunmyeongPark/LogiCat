@@ -82,8 +82,10 @@ def fit_standing_cylinder(uv, h, tol, rng, iters=300):
     k, ctr, r, inl = best
     if not (CYL_L[0] <= top <= CYL_L[1]):
         return None
+    dist = np.linalg.norm(uv - ctr, axis=1)
+    res = np.where(h > top - 0.01, np.maximum(dist - r, 0), np.abs(dist - r))
     return dict(shape="cylinder", pose="standing", center_uv=ctr, center_h=top / 2, r=r, length=top,
-                axis_uv=None, inliers=inl)
+                axis_uv=None, inliers=inl, residual=float(np.mean(np.minimum(res, 3 * tol))))
 
 
 def fit_lying_cylinder(uv, h, tol):
@@ -101,6 +103,7 @@ def fit_lying_cylinder(uv, h, tol):
                     best = (k, a, b, r, c, inl)
     k, a, b, r, c, inl = best
     s = uv @ a
+    res = np.abs(np.sqrt((uv @ b - c) ** 2 + (h - r) ** 2) - r)
     if inl.sum() < 10:
         return None
     s0, s1 = np.percentile(s[inl], [2, 98])
@@ -108,14 +111,16 @@ def fit_lying_cylinder(uv, h, tol):
         return None
     ctr = a * (s0 + s1) / 2 + b * c
     return dict(shape="cylinder", pose="lying", center_uv=ctr, center_h=r, r=r, length=s1 - s0, axis_uv=a,
-                inliers=inl)
+                inliers=inl, residual=float(np.mean(np.minimum(res, 3 * tol))))
 
 
 def fit_box(uv, h, tol):
     import cv2
 
     top = np.percentile(h, 95)
-    (cx, cy), (w, l), ang = cv2.minAreaRect(uv.astype(np.float32))
+    # a box rests on a face, so its top face has the footprint's size; edge depth spray would inflate a rect of all points
+    on_top_face = np.abs(h - top) < 1.5 * tol
+    (cx, cy), (w, l), ang = cv2.minAreaRect(uv[on_top_face if on_top_face.sum() >= 30 else slice(None)].astype(np.float32))
     dims = sorted([w, l, top])
     prior = PRIORS["carton"]["dims"]
     if not all(lo * 0.6 <= x <= hi * 1.15 for x, (lo, hi) in zip(dims, prior)):  # partial views make sides look short
@@ -127,8 +132,10 @@ def fit_box(uv, h, tol):
     on_top = (np.abs(h - top) < tol) & np.all(np.abs(q) < half + tol, axis=1)
     on_side = (np.min(np.abs(np.abs(q) - half), axis=1) < tol) & np.all(np.abs(q) < half + tol, axis=1) & (h < top + tol)
     inl = on_top | on_side
+    res = np.minimum(np.abs(h - top), np.min(np.abs(np.abs(q) - half), axis=1))
     return dict(shape="box", pose="flat", center_uv=np.array([cx, cy]), center_h=top / 2, dims=(w, l, top),
-                axis_uv=R[:, 1] if l >= w else R[:, 0], inliers=inl)
+                axis_uv=R[:, 1] if l >= w else R[:, 0], angle=th, inliers=inl,
+                residual=float(np.mean(np.minimum(res, 3 * tol))))
 
 
 def fit_one(uv, h, tol, rng):
@@ -137,7 +144,34 @@ def fit_one(uv, h, tol, rng):
         return None
     for f in cands:
         f["score"] = f["inliers"].mean()
-    return max(cands, key=lambda f: f["score"])
+    best = max(f["score"] for f in cands)
+    near = [f for f in cands if f["score"] >= best - 0.05]  # a partial view often fits several shapes
+    shapes = {(f["shape"], f["pose"]) for f in near}
+    if ("box", "flat") in shapes and ("cylinder", "standing") in shapes:
+        # both explain the points: look at the top face. Its convex hull fills ~1 of its min-area rect for a box,
+        # pi/4 ~ 0.79 for a circle.
+        # A non-square top (our carton: ~58 x 40 mm) is a box; for a square-ish top use how full the rect is.
+        top = top_face_stats(uv, h, tol)
+        if top is not None:
+            fill, aspect = top
+            want = "box" if aspect > 1.2 or fill > 0.9 else "cylinder"
+            near = [f for f in near if f["shape"] == want] or near
+    return min(near, key=lambda f: f["residual"])
+
+
+def top_face_stats(uv, h, tol):
+    """(hull area / min-area-rect area, rect long/short side) of the top-face points, or None."""
+    import cv2
+
+    top = np.percentile(h, 95)
+    pts = uv[np.abs(h - top) < 1.5 * tol].astype(np.float32)
+    if len(pts) < 30:
+        return None
+    hull = cv2.contourArea(cv2.convexHull(pts))
+    (_, _), (w, l), _ = cv2.minAreaRect(pts)
+    if min(w, l) <= 0:
+        return None
+    return hull / (w * l), max(w, l) / min(w, l)
 
 
 def fit_objects(P, floor, tol=0.008, min_inliers=0.6, min_points=60, max_objects=4, rng=None):
@@ -161,6 +195,30 @@ def fit_objects(P, floor, tol=0.008, min_inliers=0.6, min_points=60, max_objects
         out.append(dict(shape="unknown", pose=None, score=0.0, center=np.median(P[keep] if keep.any() else P, 0),
                         point_idx=idx))
     return out
+
+
+def outline_points(f, floor, n=24):
+    """3D camera points on the fitted solid's outline (for projecting a full bbox, floor contact included)."""
+    if f["shape"] == "box":
+        w, l, top = f["dims"]
+        th = f["angle"]
+        R = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+        corners = [f["center_uv"] + R @ np.array([sx * w / 2, sy * l / 2]) for sx in (-1, 1) for sy in (-1, 1)]
+        return np.array([floor.to_camera(c, hh) for c in corners for hh in (0.0, top)])
+    if f["shape"] == "cylinder" and f["pose"] == "standing":
+        ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+        ring = [f["center_uv"] + f["r"] * np.array([np.cos(t), np.sin(t)]) for t in ang]
+        return np.array([floor.to_camera(c, hh) for c in ring for hh in (0.0, f["length"])])
+    if f["shape"] == "cylinder":
+        a = f["axis_uv"]
+        b = np.array([-a[1], a[0]])
+        ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+        pts = []
+        for s in (-f["length"] / 2, f["length"] / 2):
+            for t in ang:
+                pts.append(floor.to_camera(f["center_uv"] + a * s + b * f["r"] * np.cos(t), f["r"] + f["r"] * np.sin(t)))
+        return np.array(pts)
+    return None
 
 
 def describe(f):
