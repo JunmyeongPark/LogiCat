@@ -4,6 +4,8 @@ Each scene: aligned depth (mm), color intrinsics K, robot (jaw) mask. Expected s
   lying : lying Coca-Cola can, lying Choco Emong carton (left edge), lying Pokemon soda PET bottle
   bstand: standing crushed Sol-ui-nun can, standing PET bottle
   pair  : standing Coca-Cola can touching a standing Choco Emong carton
+  mix   : lying crushed Sol-ui-nun can (fits a box), flat carton, standing PET bottle; a lying Coca-Cola can mostly
+          hidden behind the bottle and the jaw is NOT found (known limitation, not asserted)
 
     /usr/bin/python3 -m pytest tests/test_floor_shapes.py -q     (ROS env sourced: floor_objects imports rclpy)
 """
@@ -23,6 +25,7 @@ EXPECTED = {
     "lying": [("box", None), ("cylinder", "lying"), ("cylinder", "lying")],
     "bstand": [("cylinder", "standing"), ("cylinder", "standing")],
     "pair": [("box", None), ("cylinder", "standing")],
+    "mix": [("box", None), ("box", None), ("cylinder", "standing")],
 }
 ARGS = argparse.Namespace(min_height=0.015, max_range=1.5, ignore_bottom=0.0, step=4, edge_dz=0.02, group_m=0.03,
                           min_piece=30, min_pixels=300, edge_min_pixels=1500, min_range=0.35, fit=True)

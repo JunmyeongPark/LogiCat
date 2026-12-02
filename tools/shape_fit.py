@@ -247,6 +247,16 @@ def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects
     if not out:
         out.append(dict(shape="unknown", pose=None, score=0.0, center=np.median(P[keep] if keep.any() else P, 0),
                         point_idx=idx))
+    else:
+        # A sizeable leftover that fits no shape (an item mostly hidden behind another or the jaw) is kept as unknown,
+        # without the scraps that still hug an accepted shape.
+        if len(idx):
+            near = np.zeros(len(idx), bool)
+            for f in out:
+                near |= occupied(f, uv[idx], h[idx], margin=0.03)
+            idx = idx[~near]
+        if len(idx) >= max(min_points, 0.1 * keep.sum()):
+            out.append(dict(shape="unknown", pose=None, score=0.0, center=np.median(P[idx], 0), point_idx=idx))
     return out
 
 
