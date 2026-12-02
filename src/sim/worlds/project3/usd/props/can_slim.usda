@@ -1,0 +1,58 @@
+#usda 1.0
+(
+    defaultPrim = "CanSlim"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "CanSlim" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    doc = "Empty slim can, 250 mL class: diameter 53 mm, height 134 mm, about 11 g. Origin: bottom centre."
+    kind = "component"
+)
+{
+    float physics:mass = 0.011
+
+    def "Looks"
+    {
+        def Material "CanPhysics" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.4
+            float physics:restitution = 0
+            float physics:staticFriction = 0.5
+        }
+
+        def Material "Aluminium"
+        {
+            token outputs:surface.connect = </CanSlim/Looks/Aluminium/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.75, 0.77, 0.8)
+                float inputs:metallic = 0.8
+                float inputs:roughness = 0.3
+                token outputs:surface
+            }
+        }
+    }
+
+    def Cylinder "Body" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        double height = 0.134
+        rel material:binding = </CanSlim/Looks/Aluminium>
+        rel material:binding:physics = </CanSlim/Looks/CanPhysics> (
+            bindMaterialAs = "weakerThanDescendants"
+        )
+        double radius = 0.0265
+        double3 xformOp:translate = (0, 0, 0.067)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+

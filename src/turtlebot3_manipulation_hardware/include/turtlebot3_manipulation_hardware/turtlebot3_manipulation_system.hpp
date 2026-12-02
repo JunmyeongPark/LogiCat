@@ -17,6 +17,7 @@
 #ifndef TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 #define TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -102,12 +103,29 @@ private:
   // motor instead of the right). Wheel commands and encoder feedback are negated to compensate.
   bool wheels_reversed_{false};
 
+  // write() sends only what is due: every OpenCR transaction waits one firmware loop (about 10 ms with
+  // torque off, about 20 ms with torque on), and sending heartbeat + wheels + arm + gripper every cycle
+  // (6 transactions) held the 50 Hz loop to about 7 Hz.
+  void forget_sent_commands();
+  double heartbeat_period_{0.1};    // s; the firmware drops the ROS connection after 0.5 s without one
+  double arm_refresh_period_{1.0};  // s; resend unchanged arm and gripper goals this often
+  std::chrono::steady_clock::time_point last_heartbeat_{};
+  std::chrono::steady_clock::time_point last_arm_write_{};
+  std::chrono::steady_clock::time_point last_gripper_write_{};
+  std::vector<double> sent_joint_commands_;
+  double sent_gripper_command_{0.0};
+  bool gripper_sent_{false};
+
   std::vector<double> dxl_wheel_commands_;
   std::vector<double> dxl_joint_commands_;
   std::vector<double> dxl_gripper_commands_;
 
   std::vector<double> dxl_positions_;
   std::vector<double> dxl_velocities_;
+
+  // OpenCR wheel encoders may accumulate while ROS is inactive. Subtract the
+  // activation sample so ros2_control starts wheel odometry at zero.
+  std::array<double, 2> wheel_position_offsets_{};
 
   std::vector<double> opencr_sensor_states_;
 };

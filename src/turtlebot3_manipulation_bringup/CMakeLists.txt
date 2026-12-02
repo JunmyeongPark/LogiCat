@@ -20,5 +20,5 @@ install(
 ################################################################################
 # Macro for ament package
 ################################################################################
-install(PROGRAMS scripts/teleop DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/teleop scripts/robot_diagnostics DESTINATION lib/${PROJECT_NAME})
 ament_package()

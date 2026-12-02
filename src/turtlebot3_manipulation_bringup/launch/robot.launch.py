@@ -1,4 +1,4 @@
-"""Start the Waffle MPX controllers on the real hardware or on mock_components."""
+"""Start the Waffle MPX controllers and the hardware for the selected backend."""
 from pathlib import Path
 
 import xacro
@@ -16,29 +16,40 @@ def start(context):
         return LaunchConfiguration(name).perform(context)
 
     mode = arg('mode')
+    simulated = mode == 'isaac'
     description = Path(share('turtlebot3_manipulation_description'))
     model = xacro.process_file(str(description / 'urdf/turtlebot3_manipulation.urdf.xacro'), mappings={
+        'use_sim': str(simulated).lower(),
         'use_fake_hardware': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port'),
         'camera_mount_xyz': arg('camera_mount_xyz'),
         'camera_mount_rpy': arg('camera_mount_rpy'),
     }).toxml()
+    clock = {'use_sim_time': simulated}
+    # Controller manager rate. On the robot one read+write cycle takes about 40 ms (60 ms with a heartbeat,
+    # 80-100 ms with an arm refresh) because each OpenCR transaction waits one firmware loop. A cycle that
+    # overruns the period waits for the next period slot, so a fine 50 Hz grid gives the most cycles
+    # (measured 21 Hz) while 20 Hz gave 14.8 Hz. Overrun warnings at 50 Hz are throttled by ros2_control.
+    rate = {'update_rate': int(arg('hardware_update_rate')) if mode == 'hardware' else 50}
     config = str(Path(share('turtlebot3_manipulation_bringup')) / 'config/hardware_controller_manager.yaml')
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller']
     nodes = [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
-             parameters=[{'robot_description': ParameterValue(model, value_type=str)}]),
+             parameters=[clock, {'robot_description': ParameterValue(model, value_type=str)}]),
         # On the real robot, shutdown folds the arm (about 5 s) before releasing torque. Give it time
         # before launch escalates Ctrl+C to SIGTERM/SIGKILL.
-        Node(package='controller_manager', executable='ros2_control_node', parameters=[config],
+        Node(package='controller_manager', executable='ros2_control_node', parameters=[clock, config, rate],
              sigterm_timeout='20', sigkill_timeout='10'),
     ]
     if mode == 'hardware':
         controllers.append('imu_broadcaster')
+        nodes.append(Node(package='coin_d4_driver', executable='single_coin_d4_node',
+                          parameters=[str(Path(share('coin_d4_driver')) / 'params/single_lidar_node.yaml'),
+                                      {'port': arg('lidar_port'), 'frame_id': 'base_scan'}]))
+    # D435 off by default: it is detached until the gripper mount (2026-12-01). Without a device the node still
+    # runs all session and polls for one every 6 s.
+    if mode == 'hardware' and arg('camera').lower() == 'true':
         nodes.extend([
-            Node(package='coin_d4_driver', executable='single_coin_d4_node',
-                 parameters=[str(Path(share('coin_d4_driver')) / 'params/single_lidar_node.yaml'),
-                             {'port': arg('lidar_port'), 'frame_id': 'base_scan'}]),
             IncludeLaunchDescription(PythonLaunchDescriptionSource(
                 str(Path(share('realsense2_camera')) / 'launch/rs_launch.py')), launch_arguments={
                     'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'enable_sync': 'true',
@@ -52,13 +63,22 @@ def start(context):
                       arguments=[*controllers, '--param-file', config, '--activate-as-group', '--switch-timeout', '120',
                                  '--controller-ros-args',
                                  '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom -r /imu_broadcaster/imu:=/imu']))
+    if mode == 'hardware':
+        # /battery_state (sensor_msgs/BatteryState: voltage and OpenCR's percentage). Separate spawner: if the broadcaster
+        # plugin is missing or fails, the driving and arm controllers above still come up.
+        nodes.append(Node(package='controller_manager', executable='spawner',
+                          arguments=['battery_state_broadcaster', '--param-file', config, '--switch-timeout', '120',
+                                     '--controller-ros-args',
+                                     '-r /battery_state_broadcaster/battery_state:=/battery_state']))
     return nodes
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock']),
+        DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock', 'isaac']),
+        DeclareLaunchArgument('camera', default_value='false', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
+        DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('camera_mount_xyz', default_value='0.1061547 0 0.065'),

@@ -2,6 +2,8 @@
 <!-- TurtleBot3 Manipulation -->
 <robot name="turtlebot3_manipulation" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="prefix" default="" />
+  <xacro:arg name="use_sim" default="false" />
+
   <xacro:arg name="use_fake_hardware" default="false" />
   <xacro:arg name="fake_sensor_commands" default="false" />
 
@@ -10,7 +12,7 @@
   <xacro:arg name="camera_mount_rpy" default="0 0 0"/>
   <xacro:include filename="d435.urdf.xacro"/>
   <xacro:sensor_d435 parent="$(arg prefix)base_link" name="$(arg prefix)camera"
-      use_nominal_extrinsics="${'$(arg use_fake_hardware)' == 'true'}">
+      use_nominal_extrinsics="${'$(arg use_sim)' == 'true' or '$(arg use_fake_hardware)' == 'true'}">
     <origin xyz="$(arg camera_mount_xyz)" rpy="$(arg camera_mount_rpy)"/>
   </xacro:sensor_d435>
   <joint name="$(arg prefix)mount_joint" type="fixed">
@@ -49,7 +51,7 @@
   <xacro:open_manipulator_x prefix="$(arg prefix)" />
 
   <xacro:turtlebot3_manipulation_system
-    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)"
+    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)"
     use_fake_hardware="$(arg use_fake_hardware)"
     fake_sensor_commands="$(arg fake_sensor_commands)"/>
 

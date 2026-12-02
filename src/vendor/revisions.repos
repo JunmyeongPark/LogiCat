@@ -1,9 +1,41 @@
+# Upstream sources copied into src/vendor/ (no .git inside; the copies are what gets built).
+# Local changes are listed per entry and kept as patches in src/vendor/patches/, so a fresh checkout of
+# the pinned version can be brought back to what LogiCat builds:
+#   patch -p1 -d src/vendor/<dir> < src/vendor/patches/<dir>.patch
+# Checked 2026-12-02 by diffing each copy against a fresh checkout of the version below: applying the
+# patches (plus the extra files noted) reproduces the copies exactly.
 repositories:
+  # Copied as src/vendor/dynamixel_sdk = the repo's ros/dynamixel_sdk/ plus the repo-root LICENSE.
+  # No source changes.
   dynamixel_sdk_source:
     type: git
     url: https://github.com/ROBOTIS-GIT/DynamixelSDK.git
     version: ac08a51d0cb22a8bede7d65f1e4706fc75dbf1d1
+  # LOCAL CHANGES (patches/coin_d4_driver.patch), both in src/coin_d4_base_handler.cpp:
+  #  1. Scan range config: min_range 0.10 -> 0.05 m, max_range 100.0 -> 12.0 m. Inherited from the
+  #     waffle-mpx-lyrical vendor copy; present since LogiCat's first commit (aa182bb).
+  #  2. 2026-12-01: publish the returns oldest first, stamped with the time of the first return (the SDK's
+  #     CLOCK_MONOTONIC scan start converted to ROS time); angle_increment becomes negative. Upstream
+  #     published newest first, stamped at publish time, so Cartographer's per-point motion compensation
+  #     ran backwards while turning (doubled walls). Only the reverse:=false path; adds an include of
+  #     coin_d4_driver/lidar_sdk/timer.hpp.
   coin_d4_driver:
     type: git
     url: https://github.com/ROBOTIS-GIT/coin_d4_driver.git
     version: 798a8f020e83f54e635377bb52576091f30f07dd
+  # Isaac mode (robot.launch.py mode:=isaac); copied from the waffle-mpx-lyrical vendor copy.
+  # No changes (identical to this version).
+  topic_based_ros2_control:
+    type: git
+    url: https://github.com/PickNikRobotics/topic_based_ros2_control.git
+    version: aa9f9ef9525a60f8becea322537dd1d6d1bf9123
+  # explore_lite + explore_lite_msgs only.
+  # LOCAL CHANGES:
+  #  1. Added an empty map_merge/COLCON_IGNORE (multi-robot map merging, not used).
+  #  2. 2026-12-01 (patches/m-explore-ros2.patch): explore/src/explore.cpp goalOnBlacklist() matches a
+  #     blacklisted frontier within 0.25 m instead of 5 cells (only 0.10 m on a 0.02 m map, so a failed
+  #     frontier whose centroid drifted came back as a new goal).
+  m-explore-ros2:
+    type: git
+    url: https://github.com/robo-friends/m-explore-ros2.git
+    version: 326cf8a0b487c34246bb8f3326afbcd69576dc60

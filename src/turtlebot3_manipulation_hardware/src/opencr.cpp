@@ -18,6 +18,7 @@
 
 #include <unistd.h>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -210,12 +211,14 @@ bool OpenCR::set_wheel_velocities(const std::vector<double> & velocities)
   double angular_velocity_z =
     (right_wheel_velocity - left_wheel_velocity) / opencr::wheels::SEPERATION;
 
-  data.dword[0] = static_cast<int32_t>(linear_velocity_x * 100);
+  // The firmware takes 0.01 m/s and 0.01 rad/s units. Round to the nearest unit: truncation lost up to
+  // 0.01 (0.078 m/s -> 0.07) and biased every command towards zero (2026-12-02 speed sweep).
+  data.dword[0] = static_cast<int32_t>(std::lround(linear_velocity_x * 100));
   data.dword[1] = 0;
   data.dword[2] = 0;
   data.dword[3] = 0;
   data.dword[4] = 0;
-  data.dword[5] = static_cast<int32_t>(angular_velocity_z * 100);
+  data.dword[5] = static_cast<int32_t>(std::lround(angular_velocity_z * 100));
 
   uint8_t * p_data = &data.byte[0];
   bool comm_result = dxl_sdk_wrapper_->write(

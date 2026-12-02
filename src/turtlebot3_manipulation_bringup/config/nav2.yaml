@@ -108,7 +108,7 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.5
-      movement_time_allowance: 10.0
+      movement_time_allowance: 20.0  # s; was 10: at 0.08 m/s and 0.4 rad/s a 180 deg turn (~8 s) plus 0.5 m (~6 s) exceeded it and every explore goal aborted (real robot, 2026-12-01)
     # Goal checker parameters
     #precise_goal_checker:
     #  plugin: "nav2_controller::SimpleGoalChecker"
@@ -154,7 +154,9 @@ controller_server:
       iteration_count: 1
       temperature: 0.3
       gamma: 0.015
-      visualize: true
+      # Off: drawing every sampled trajectory each cycle costs CPU on the Pi 4 and Wi-Fi bandwidth to RViz.
+      # The chosen trajectory is still published (publish_optimal_trajectory).
+      visualize: false
       publish_optimal_trajectory: true
       regenerate_noises: true
       motion_model: "diff_drive"
@@ -246,9 +248,11 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
-      resolution: 0.05
+      resolution: 0.03  # same as Cartographer's /map (turtlebot3_2d.lua, cartographer.launch.py)
       footprint: "[[-0.205,-0.16],[0.125,-0.16],[0.125,0.16],[-0.205,0.16]]"
-      plugins: ["voxel_layer", "inflation_layer"]
+      # 2D obstacle layer: the only obstacle sensor is the planar LDS-03 scan, so a voxel grid adds work
+      # (a 16-level 3D grid, also published) without any height information to store.
+      plugins: ["obstacle_layer", "inflation_layer"]
       filters: ["keepout_filter"]
       keepout_filter:
         plugin: "nav2_costmap_2d::KeepoutFilter"
@@ -260,15 +264,9 @@ local_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
         inflation_radius: 0.70
-      voxel_layer:
-        plugin: "nav2_costmap_2d::VoxelLayer"
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        publish_voxel_map: true
-        origin_z: 0.0
-        z_resolution: 0.05
-        z_voxels: 16
-        max_obstacle_height: 2.0
-        mark_threshold: 0
         observation_sources: scan
         scan:
           # A relative topic will be appended to the parent of the local_costmap namespace.
@@ -300,7 +298,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       footprint: "[[-0.205,-0.16],[0.125,-0.16],[0.125,0.16],[-0.205,0.16]]"
-      resolution: 0.05
+      resolution: 0.03  # same as Cartographer's /map; the static layer resizes to the map anyway
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       filters: ["keepout_filter", "speed_filter"]
@@ -513,7 +511,12 @@ collision_monitor:
     state_topic: "collision_monitor_state"
     transform_tolerance: 0.2
     source_timeout: 1.0
-    base_shift_correction: true
+    # false: use each scan with the TF at the scan's own time. With true the monitor also looks up
+    # odom -> base_footprint at the current time, which on the real robot (odom TF from the ~21 Hz
+    # hardware loop) is always "in the future": the lookup failed nearly every cycle while driving
+    # (39 errors in 2 s, 2026-12-01), so the scan and the robot_body exclusion zone were skipped and the
+    # monitor saw nothing. Skipping the correction costs about 1 cm at 0.1 m/s.
+    base_shift_correction: false
     stop_pub_timeout: 2.0
     # Polygons represent zone around the robot for "stop", "slowdown" and "limit" action types,
     # and robot footprint for "approach" action type.
@@ -530,10 +533,25 @@ collision_monitor:
     observation_sources: ["scan"]
     scan:
       type: "scan"
+      # The real LDS-03 sees the arm mount behind it: 21-23 returns per scan at 0.054-0.117 m, bearing
+      # 157-194 deg, i.e. x -0.141..-0.074 m, y -0.03..+0.05 m in base_link (2026-12-01, 40 scans), all
+      # inside the footprint. With min_points 6 they made the monitor treat the robot as already in
+      # collision and zero every command, so the robot never moved. robot_body masks them; it lies
+      # wholly inside the footprint, so no obstacle outside the robot is ignored. (The scan source in
+      # Lyrical has no min_range; min_height/max_height below are not read for scan sources either.)
+      exclusion_zones: ["robot_body"]
       topic: "scan"
       min_height: 0.15
       max_height: 2.0
       enabled: true
+    robot_body:
+      enabled: true
+      type: "polygon"
+      frame_id: "base_link"
+      points: "[[-0.04, 0.08], [-0.04, -0.08], [-0.17, -0.08], [-0.17, 0.08]]"
+      min_height: -1.0
+      max_height: 2.0
+      visualize: true
 
 docking_server:
   ros__parameters:

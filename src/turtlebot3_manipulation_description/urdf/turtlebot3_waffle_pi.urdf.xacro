@@ -36,8 +36,12 @@ https://github.com/ROBOTIS-GIT/turtlebot3/blob/kinetic-devel/turtlebot3_descript
       </geometry>
     </collision>
 
+    <!-- Mass centre at the middle of the base box (same as the collision box), not on the wheel axle.
+         Upstream put it at the axle (0 0 0); with the arm and front camera the whole-robot centre then
+         sat ahead of the axle and the simulated base tipped about 8.5 deg onto its front edge.
+         Inertials are used only by the simulator (not by the hardware driver or MoveIt). -->
     <inertial>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="-0.064 0 0.047" rpy="0 0 0"/>
       <mass value="1.3729096e+00"/>
       <inertia ixx="8.7002718e-03" ixy="-4.7576583e-05" ixz="1.1160499e-04"
                iyy="8.6195418e-03" iyz="-3.5422299e-06"
