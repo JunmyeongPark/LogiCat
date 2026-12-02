@@ -55,7 +55,8 @@ def fit_plane(pts, iters=200, tol=0.01, n_score=3000, rng=np.random.default_rng(
     return nb, db, len(inl) / len(pts)
 
 
-def find_objects(color, depth_mm, K, a):
+def find_objects(color, depth_mm, K, a, robot_mask=None):
+    """robot_mask: pixels removed as robot (gripper jaw); objects touching it are flagged like the image border."""
     h, w = depth_mm.shape
     P = points_from_depth(depth_mm, K)
     valid = (depth_mm > 0) & (P[..., 2] < a.max_range)
@@ -97,6 +98,7 @@ def find_objects(color, depth_mm, K, a):
     groups = {}
     for i, q in enumerate(pieces):
         groups.setdefault(root(i), []).append(q)
+    near_robot = cv2.dilate(robot_mask.astype(np.uint8), np.ones((9, 9), np.uint8)).ravel() > 0 if robot_mask is not None else None
     objs = []
     for qs in groups.values():
         sel = np.concatenate(qs)
@@ -104,7 +106,7 @@ def find_objects(color, depth_mm, K, a):
             continue
         ys, xs = np.divmod(sel, w)
         x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        touches = x1 == 0 or y1 == 0 or x2 == w
+        touches = x1 == 0 or y1 == 0 or x2 == w or (near_robot is not None and bool(near_robot[sel].any()))
         if touches and len(sel) < a.edge_min_pixels:  # cut-off scraps at the image border
             continue
         objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(sel), xyz=np.median(Pf[sel], axis=0).round(3).tolist(),
@@ -130,7 +132,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--min-height", type=float, default=0.015, help="m above the floor to count as object")
     ap.add_argument("--max-range", type=float, default=1.5, help="m; farther depth is ignored")
-    ap.add_argument("--ignore-bottom", type=float, default=0.2, help="fraction of image rows at the bottom to drop")
+    ap.add_argument("--ignore-bottom", type=float, default=0.0, help="fraction of image rows at the bottom to drop")
     ap.add_argument("--edge-dz", type=float, default=0.02, help="m; depth jump between neighbours that splits objects")
     ap.add_argument("--group-m", type=float, default=0.03, help="m; pieces whose closest points are nearer merge")
     ap.add_argument("--min-piece", type=int, default=30, help="px; smaller pieces are dropped before merging")
@@ -149,7 +151,7 @@ def main():
     while True:
         color, depth, K = rx.latest()
         t = time.perf_counter()
-        objs, (n, d, ratio), mask = find_objects(color, depth, K, a)
+        objs, (n, d, ratio), mask = find_objects(color, depth, K, a, rx.mask)
         dt = time.perf_counter() - t
         img = draw(color, objs, mask, a)
         if a.once:

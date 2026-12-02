@@ -12,6 +12,7 @@ import argparse
 import os
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import message_filters
@@ -50,8 +51,16 @@ def norm_to_px(un, vn, w, h):
     return min(w - 1, int(round(un / 1000 * w))), min(h - 1, int(round(vn / 1000 * h)))
 
 
+JAW_MASK = Path(__file__).resolve().parent / "wrist_jaw_mask.png"
+MASK_GRAY = 128
+
+
 class Receiver:
-    def __init__(self, node):
+    """Latest synced (color BGR, depth mm, K). Pixels in the robot mask (gripper jaw etc., tools/make_jaw_mask.py)
+    are removed from both images: color set to gray, depth set to 0 (invalid). Pass mask_path=None for raw frames."""
+
+    def __init__(self, node, mask_path=JAW_MASK):
+        self.mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE) > 0 if mask_path and Path(mask_path).exists() else None
         self.lock = threading.Lock()
         self.color = self.depth = self.K = None
         node.create_subscription(CameraInfo, f"{NS}/color/camera_info", self.on_info, qos_profile_sensor_data)
@@ -67,6 +76,9 @@ class Receiver:
 
     def on_pair(self, c, d):
         color, depth = decode_color(c), decode_depth(d)
+        if self.mask is not None and self.mask.shape == depth.shape:
+            color[self.mask] = MASK_GRAY
+            depth[self.mask] = 0
         with self.lock:
             self.color, self.depth = color, depth
 

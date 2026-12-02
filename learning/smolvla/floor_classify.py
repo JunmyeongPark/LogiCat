@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--classes", nargs="+", default=CLASSES)
     ap.add_argument("--margin", type=float, default=0.15)
     ap.add_argument("--min-height", type=float, default=0.015)
-    ap.add_argument("--ignore-bottom", type=float, default=0.2)
+    ap.add_argument("--ignore-bottom", type=float, default=0.0)
     ap.add_argument("--save-dir", type=Path, default=HERE / "runs" / "floor_classify")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args()
@@ -98,11 +98,11 @@ def main():
                 break
         color, depth, K = rx.latest()
         t = time.perf_counter()
-        objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a))
+        objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a), rx.mask)
         t_det = time.perf_counter() - t
         img = color.copy()
         for o in [o for o in objs if o["touches_edge"]]:  # cut off by the image border: approach first, then look again
-            print(f"  (edge) bbox {o['bbox']} xyz {o['xyz']} -- not classified, approach and look again")
+            print(f"  (edge) bbox {o['bbox']} xyz {o['xyz']} -- cut off by image border or robot mask: not classified, approach and look again")
             x1, y1, x2, y2 = o["bbox"]
             cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255), 1)
         objs = [o for o in objs if not o["touches_edge"]]
