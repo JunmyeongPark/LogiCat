@@ -31,6 +31,19 @@ FACES = {
 }
 
 
+# Matcha-emong (same carton): one photo per face (IMG_3400..3405), corners TL, TR, BR, BL in full-res px
+PHOTO_FACES = {
+    'front': (0, [(928, 832), (1828, 820), (1800, 3080), (960, 3080)], (W, H)),
+    'side_text': (1, [(1032, 628), (1850, 608), (1820, 3432), (1048, 3400)], (D, H)),
+    'back': (2, [(760, 600), (1968, 592), (1928, 3392), (820, 3392)], (W, H)),
+    'side_barcode': (3, [(948, 880), (1792, 828), (1832, 3740), (1048, 3720)], (D, H)),
+    'top': (4, [(1000, 1628), (1992, 1672), (1988, 3280), (840, 3200)], (D, W)),
+    'bottom': (5, [(1032, 1352), (2000, 1352), (2000, 2752), (1000, 2720)], (D, W)),
+}
+PAINT_HUE = (15, 35)   # hue range of the main paint next to the corner strip (yellow on chocoemon)
+STRIP_HUE = None       # matcha-emong: the strip is darker green than its white side panel; width = rightmost strip px
+
+
 def warp(img, quad, size):
     w, h = int(size[0] * PX_PER_CM), int(size[1] * PX_PER_CM)
     M = cv2.getPerspectiveTransform(np.float32(quad), np.float32([(0, 0), (w, 0), (w, h), (0, h)]))
@@ -67,7 +80,16 @@ def strip_width(tex_path):
     """brown strip width (cm) at the left edge of a side texture, per row (row 0 = top). Brown/red/white
     columns from the left until the yellow paint starts."""
     hsv = cv2.cvtColor(cv2.imread(str(tex_path)), cv2.COLOR_BGR2HSV)
-    yellow = (hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] > 150)
+    if STRIP_HUE is not None:
+        strip = (hsv[..., 0] >= STRIP_HUE[0]) & (hsv[..., 0] <= STRIP_HUE[1]) & (hsv[..., 1] > 80)
+        lim = int(1.2 * PX_PER_CM)
+        strip = cv2.morphologyEx(strip[:, :lim].astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 3), np.uint8)) > 0
+        last = np.array([lim - 1 - np.argmax(r[::-1]) if r.any() else 0 for r in strip])
+        last = cv2.medianBlur(last.astype(np.uint8).reshape(-1, 1), 15).ravel()
+        last = cv2.GaussianBlur(last.astype(np.float32).reshape(-1, 1), (1, 0), 4).ravel()
+        last = np.minimum(last, 1.6 * np.median(last))     # green top triangle is not strip
+        return (last + 1) / PX_PER_CM
+    yellow = (hsv[..., 0] >= PAINT_HUE[0]) & (hsv[..., 0] <= PAINT_HUE[1]) & (hsv[..., 1] > 150)
     h, w = yellow.shape
     run = np.ones((h, w), bool)
     for k in range(4):                                     # 4 yellow px in a row
@@ -84,12 +106,14 @@ def strip_texture(side_png, out_png, width_cm=0.6):
     img = cv2.imread(str(side_png))
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     lim = int(.8 * PX_PER_CM)
+    if STRIP_HUE is not None:                              # white panel next to the strip: search inside the strip
+        lim = int(np.median(strip_width(side_png)) * PX_PER_CM)
     white = (hsv[:, :lim, 1] < 70) & (hsv[:, :lim, 2] > 170)
     col = white[80:-80].sum(0).astype(float)
     tw = int(.2 * PX_PER_CM)                               # text column ~2 mm wide
     c0 = int(np.argmax(np.convolve(col, np.ones(tw), 'valid')))
     txt = img[:, max(0, c0 - 2):c0 + tw + 3].copy()
-    yellow = (hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] > 150)
+    yellow = (hsv[..., 0] >= PAINT_HUE[0]) & (hsv[..., 0] <= PAINT_HUE[1]) & (hsv[..., 1] > 150)
     brown = np.median(img[:, :lim][~white & ~yellow[:, :lim]], axis=0)
     w = int(width_cm * PX_PER_CM)
     out = np.empty((img.shape[0], w, 3), np.uint8)
@@ -264,11 +288,24 @@ def Xform "Carton" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('video', type=Path)
+    p.add_argument('video', type=Path, help='video, or the first of six face photos with --photos')
     p.add_argument('out', type=Path)
+    p.add_argument('--photos', action='store_true', help='six photos numbered on from VIDEO (PHOTO_FACES order)')
+    p.add_argument('--strip-hue', type=int, nargs=2, help='hue range of a strip darker than a white side panel')
+    p.add_argument('--paint-hue', type=int, nargs=2, default=PAINT_HUE, help='OpenCV hue range of the main paint')
     p.add_argument('--mass', type=float, default=0.21, help='kg (190 mL, full)')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    globals()['PAINT_HUE'] = tuple(a.paint_hue)
+    globals()['STRIP_HUE'] = tuple(a.strip_hue) if a.strip_hue else None
+    if a.photos:
+        stem, n0 = a.video.stem.rsplit('_', 1)
+        for k, (i, quad, size) in PHOTO_FACES.items():
+            src = a.video.with_name(f'{stem}_{int(n0) + i:0{len(n0)}d}{a.video.suffix}')
+            cv2.imwrite(str(a.out / f'{k}.png'), warp(cv2.imread(str(src)), quad, size))
+        write(a.out, a.mass)
+        print('wrote', *sorted(f.name for f in a.out.iterdir()))
+        return
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['ffmpeg', '-v', 'error', '-i', str(a.video), '-vf', 'fps=10', f'{tmp}/f_%03d.jpg'], check=True)
         for k, (fr, quad, size) in FACES.items():
