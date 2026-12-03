@@ -1,5 +1,10 @@
-"""스캔 장면을 Isaac Sim 창으로 연다. F8: 충돌 형상 표시 켜기/끄기, F9: 스캔 메시(보이는 면) 숨기기/보이기."""
+"""스캔(또는 --usd로 준) 장면을 Isaac Sim 창으로 연다. F8: 충돌 형상 표시 켜기/끄기, F9: 스캔 메시(보이는 면) 숨기기/보이기."""
+import argparse
 from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
+args = ap.parse_args()
 
 from isaacsim import SimulationApp
 app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
@@ -9,7 +14,7 @@ import omni.appwindow
 import omni.usd
 from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
 
-USD = Path(__file__).resolve().parent / 'assets/arena_scan/arena_scan.usdc'
+USD = args.usd
 COLLIDERS = '/persistent/physics/visualizationDisplayColliders'  # 0 끔, 2 전부
 
 ctx = omni.usd.get_context()
@@ -32,7 +37,7 @@ except Exception as e:
 
 settings = carb.settings.get_settings()
 settings.set(COLLIDERS, 0)
-mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena/Mesh'))
+mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena'))  # 숨기면 충돌 형상만 남는다
 
 
 def on_key(e):

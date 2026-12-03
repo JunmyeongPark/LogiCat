@@ -15,7 +15,7 @@ def Scope "Looks"
         def Shader "Shader"
         {
             uniform token info:id = "UsdPreviewSurface"
-            color3f inputs:diffuseColor = (0.42, 0.42, 0.44)
+            color3f inputs:diffuseColor = (0.58, 0.57, 0.54)
             float inputs:roughness = 0.95
             token outputs:surface
         }
@@ -26,7 +26,7 @@ def Scope "Looks"
         def Shader "Shader"
         {
             uniform token info:id = "UsdPreviewSurface"
-            color3f inputs:diffuseColor = (0.36, 0.4, 0.5)
+            color3f inputs:diffuseColor = (0.3, 0.33, 0.42)
             float inputs:roughness = 0.6
             token outputs:surface
         }

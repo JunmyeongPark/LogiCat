@@ -13,8 +13,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 
 MATERIALS = {
-    'Carpet': (0.42, 0.42, 0.44, 0.95),
-    'Panel': (0.36, 0.40, 0.50, 0.6),
+    'Carpet': (0.58, 0.57, 0.54, 0.95),
+    'Panel': (0.30, 0.33, 0.42, 0.6),
     'Post': (0.10, 0.25, 0.85, 0.4),
     'Tray': (0.93, 0.93, 0.92, 0.5),
     'Cardboard': (0.72, 0.55, 0.36, 0.85),
@@ -79,6 +79,43 @@ def build_usda(L):
     w, d = max(xs) - min(xs) + 2, max(ys) - min(ys) + 2
     parts.append(cube('Floor', ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2, -0.01),
                       (w, d, 0.02), 0, 'Carpet'))
+    ft = L.get('floor_texture')
+    if ft:  # 스캔에서 구운 바닥 사진을 위에 얇게 덮는다(충돌은 아래 Floor 상자가 맡음)
+        (x0, y0), (x1, y1) = ft['min'], ft['max']
+        parts.append(f'''    def Mesh "FloorPhoto" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [({x0}, {y0}, 0.001), ({x1}, {y0}, 0.001), ({x1}, {y1}, 0.001), ({x0}, {y1}, 0.001)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Arena/Looks/FloorPhoto>
+    }}''')
+        parts[2] = parts[2][:-1] + f'''    def Material "FloorPhoto"
+    {{
+        token outputs:surface.connect = </Arena/Looks/FloorPhoto/Shader.outputs:surface>
+        def Shader "Shader"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Arena/Looks/FloorPhoto/Tex.outputs:rgb>
+            float inputs:roughness = 0.95
+            token outputs:surface
+        }}
+        def Shader "St"
+        {{
+            uniform token info:id = "UsdPrimvarReader_float2"
+            token inputs:varname = "st"
+            float2 outputs:result
+        }}
+        def Shader "Tex"
+        {{
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @{ft['file']}@
+            float2 inputs:st.connect = </Arena/Looks/FloorPhoto/St.outputs:result>
+            float3 outputs:rgb
+        }}
+    }}
+}}'''
     parts.append('    def Xform "Walls"\n    {')
     posts = set()
     for i, (a, b) in enumerate(segments(L)):
