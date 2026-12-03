@@ -140,49 +140,104 @@ def disc_texture(path, guess):
     return crop
 
 
+CHAMFER = 0.5 / 2.65          # width of the small flat between two hexagon faces, in body apothems (0.5 cm)
+
+
+def hex_section(sub_main=8, sub_chamfer=2):
+    """Body cross-section: a hexagon (apothem 1, a face centred at angle 0) whose corners are pressed into small
+    flats -> 12 faces. Returns sample angles (exact corners + points along each face), the polar radius of the
+    section at each, and u = arc length / perimeter (so the label is not stretched across the flats)."""
+    faces = []
+    for k in range(6):
+        faces.append((math.radians(60 * k), 1.0))
+        faces.append((math.radians(60 * k + 30), 2 / math.sqrt(3) - CHAMFER / (2 * math.sqrt(3))))
+
+    def rad(t):
+        return min(a / math.cos(t - f) for f, a in faces if math.cos(t - f) > 1e-6)
+
+    def corner(f1, f2):
+        (p1, a1), (p2, a2) = f1, f2
+        det = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2)
+        x = (a1 * math.sin(p2) - a2 * math.sin(p1)) / det
+        y = (math.cos(p1) * a2 - math.cos(p2) * a1) / det
+        return math.atan2(y, x) % (2 * math.pi)
+
+    cs = [corner(faces[i - 1], faces[i]) for i in range(12)]          # corner before face i
+    ang = []
+    for i in range(12):
+        t0, t1 = cs[i], cs[(i + 1) % 12]
+        if t1 <= t0:
+            t1 += 2 * math.pi
+        m = sub_main if i % 2 == 0 else sub_chamfer
+        # points on a straight face: equal steps along the face, not in angle
+        p0 = np.array([rad(t0) * math.cos(t0), rad(t0) * math.sin(t0)])
+        p1 = np.array([rad(t1) * math.cos(t1), rad(t1) * math.sin(t1)])
+        for j in range(m):
+            q = p0 + (p1 - p0) * j / m
+            ang.append(math.atan2(q[1], q[0]))
+    # start at the centre of face 0 (label front faces a flat)
+    k0 = int(np.argmin([abs(math.remainder(t, 2 * math.pi)) for t in ang]))
+    ang = ang[k0:] + ang[:k0]
+    ang = [t % (2 * math.pi) for t in ang]
+    ang = [ang[0]] + [t if t > ang[0] else t + 2 * math.pi for t in ang[1:]]
+    ang.append(ang[0] + 2 * math.pi)
+    rr = [rad(t) for t in ang]
+    pts = np.array([[r * math.cos(t), r * math.sin(t)] for r, t in zip(rr, ang)])
+    seglen = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    u = np.concatenate([[0], np.cumsum(seglen)]) / seglen.sum()
+    return ang, rr, u
+
+
 def bottle_profile(R, H):
-    """Segments bottom -> top: (material, [(z, r, v)]). Written in the measured cm (height 17, body radius 2.65)
-    and scaled to H, R; body shape inside the label (slight waist near the base) from the photo silhouettes.
-    v is the label texture row (label segment only)."""
+    """Segments bottom -> top: (material, [(z, r, v, hexness)]). Measured in cm (height 17, body 5.3 across the
+    flats, label 0.3..10.6, red cap 2.5 high / 10 cm round, white top 1.5, clear cover radius 1.1 reaching 0.4 cm
+    down into the red cap) and scaled to H, R. hexness 1 = hexagonal body section (r is then the apothem),
+    0 = round; the shoulder blends from one to the other. Waist near the base from the photo silhouettes."""
     zc = lambda c: c / 17 * H
     rc = lambda c: c / 2.65 * R
     lab = lambda c: (c - 0.3) / 10.3
-    cap_r = 10 / math.pi / 2                     # red cap: 10 cm round
-    seg = [('clear', [(0, .62), (.05, .80), (.2, .93), (.3, .95)]),
-           ('label', [(.3, .95), (.8, .97), (1.4, .92), (2.4, .92), (3.1, .97), (3.8, .985), (6, 1), (8.5, 1),
-                      (9.4, .985), (10.0, .94), (10.6, .86)]),
-           ('clear', [(10.6, .86), (11.2, .72), (11.8, .58), (12.2, .53), (12.4, .53), (12.45, .62), (12.7, .62),
-                      (12.75, .55), (13.0, .55)]),
-           ('cap', [(13.0, .55), (13.1, cap_r / 2.65), (15.5, cap_r / 2.65), (15.5, .50)]),
-           ('dome', [(15.5, .47), (16.45, .47), (16.65, .42), (16.75, .30), (16.78, 0)]),      # white dome
-           ('cover', [(15.1, cap_r / 2.65 + .012), (16.7, .605), (16.88, .56), (16.97, .47), (17, .40)])]  # clear cover
-    out = []
-    for mat, prof in seg:
-        out.append((mat, [(zc(z), rc(k * 2.65), lab(z) if mat == 'label' else 0) for z, k in prof]))
-    return out
+    cap_r = 10 / math.pi / 2
+    B = 2.65
+    seg = [('clear', [(0, .62 * B, 1), (.05, .80 * B, 1), (.2, .93 * B, 1), (.3, .95 * B, 1)]),
+           ('label', [(.3, .95 * B, 1), (.8, .97 * B, 1), (1.4, .92 * B, 1), (2.4, .92 * B, 1), (3.1, .97 * B, 1),
+                      (3.8, .985 * B, 1), (6, B, 1), (8.5, B, 1), (9.4, .985 * B, 1), (10.0, .94 * B, 1),
+                      (10.6, .86 * B, 1)]),
+           ('clear', [(10.6, .86 * B, 1), (11.2, .72 * B, .5), (11.8, .58 * B, 0), (12.2, .53 * B, 0),
+                      (12.4, .53 * B, 0), (12.45, .62 * B, 0), (12.7, .62 * B, 0), (12.75, .55 * B, 0),
+                      (13.0, .55 * B, 0)]),
+           ('cap', [(13.0, .55 * B, 0), (13.1, cap_r, 0), (15.5, cap_r, 0), (15.5, 1.1, 0)]),
+           ('dome', [(15.5, 1.0, 0), (16.5, 1.0, 0), (16.68, .9, 0), (16.76, .6, 0), (16.78, 0, 0)]),   # white dome
+           ('cover', [(15.1, 1.1, 0), (16.75, 1.1, 0), (16.9, 1.03, 0), (16.98, .9, 0), (17, .75, 0)])]  # clear cover
+    return [(mat, [(zc(z), rc(r), lab(z) if mat == 'label' else 0, h) for z, r, h in prof]) for mat, prof in seg]
 
 
-def lathe(seg, n=72):
+def lathe(seg):
+    ang, shape, us = hex_section()
+    n = len(ang) - 1
     v, vt, groups = [], [], {}
+
+    def ring_xy(r, h):
+        return [((h * f + (1 - h)) * r * math.cos(t), (h * f + (1 - h)) * r * math.sin(t)) for t, f in zip(ang, shape)]
+
     for mat, prof in seg:
         base = len(v)
-        for z, r, tv in prof:
-            for i in range(n + 1):
-                a = 2 * math.pi * i / n
-                v.append((r * math.cos(a), r * math.sin(a), z))
-                vt.append((i / n, tv))
+        for z, r, tv, h in prof:
+            for (x, y), u in zip(ring_xy(r, h), us):
+                v.append((x, y, z))
+                vt.append((u, tv))
         for k in range(len(prof) - 1):
             for i in range(n):
                 p0 = base + k * (n + 1) + i + 1
                 groups.setdefault(mat, []).append(((p0, p0), (p0 + 1, p0 + 1), (p0 + n + 2, p0 + n + 2), (p0 + n + 1, p0 + n + 1)))
-    # caps: base disc (photo from below) and top of the dome (photo from above)
-    for mat, (z, r, _), flip in (('base', seg[0][1][0], True), ('top', seg[-1][1][-1], False)):
+    # caps: base (photo from below) and top of the clear cover (photo from above)
+    for mat, (z, r, _, h), flip in (('base', seg[0][1][0], True), ('top', seg[-1][1][-1], False)):
         c0 = len(v) + 1
         v.append((0, 0, z)); vt.append((.5, .5))
-        for i in range(n):
-            a = 2 * math.pi * i / n
-            v.append((r * math.cos(a), r * math.sin(a), z))
-            vt.append((.5 - .5 * math.cos(a) if flip else .5 + .5 * math.cos(a), .5 + .5 * math.sin(a)))
+        xy = ring_xy(r, h)[:n]
+        rmax = max(math.hypot(x, y) for x, y in xy)
+        for x, y in xy:
+            v.append((x, y, z))
+            vt.append((.5 - .5 * x / rmax if flip else .5 + .5 * x / rmax, .5 + .5 * y / rmax))
         for i in range(n):
             a_, b_ = c0 + 1 + i, c0 + 1 + (i + 1) % n
             tri = (c0, b_, a_) if flip else (c0, a_, b_)
@@ -281,7 +336,7 @@ def Xform "Bottle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI
     def Cylinder "CapCollision" (prepend apiSchemas = ["PhysicsCollisionAPI"])
     {{
         uniform token axis = "Z"
-        double radius = {radius * 1.59 / 2.65}
+        double radius = {radius * 10 / math.pi / 2 / 2.65}
         double height = {height * 4 / 17}
         uniform token purpose = "guide"
         double3 xformOp:translate = (0, 0, {height * 15 / 17})
