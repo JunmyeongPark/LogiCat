@@ -13,7 +13,7 @@ Steps:
 
 Example:
   python3 tools/can_asset_from_video.py ~/Downloads/IMG_3384.MOV sim/assets/cola_can \
-      --bottom 10:260,660,205 --top 34:368,632,180
+      --bottom 10:260,660,205 --top 34:368,632,180 --hero 94-102
 """
 import argparse
 import math
@@ -68,7 +68,14 @@ def even_brightness(tex, red_l=122, sigma=6, paint_ab=(203, 183)):
     ab = np.array(paint_ab, np.float32)                     # vivid can red (sRGB ~ 225, 10, 30)
     lab[..., 1:] = w * ab + (1 - w) * lab[..., 1:]
     lab[..., 0] = w[..., 0] * (0.35 * lab[..., 0] + 0.65 * red_l) + (1 - w[..., 0]) * lab[..., 0]
-    return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    # white lettering: low saturation and brighter than the paint -> pure white with a soft edge
+    wt = np.clip((lab[..., 0] - (red_l + 15)) / 50, 0, 1) * np.clip((90 - hsv[..., 1]) / 40, 0, 1)
+    wt = cv2.GaussianBlur(wt, (0, 0), 0.7)
+    lab[..., 0] = wt * 250 + (1 - wt) * lab[..., 0]
+    lab[..., 1:] = wt[..., None] * 128 + (1 - wt[..., None]) * lab[..., 1:]
+    out = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    blur = cv2.GaussianBlur(out, (0, 0), 1.5)
+    return cv2.addWeighted(out, 1.6, blur, -0.6, 0)            # unsharp mask
 
 
 def lid_brightness(img, target=185):
@@ -79,7 +86,7 @@ def lid_brightness(img, target=185):
     return cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
 
 
-def label_texture(frames):
+def label_texture(frames, hero=None):
     strips = [red_can_strip(cv2.imread(str(f))) for f in frames]
     valid = [i for i, s in enumerate(strips) if s is not None]
     print(f'upright can in {len(valid)}/{len(frames)} frames')
@@ -132,6 +139,28 @@ def label_texture(frames):
         off[i] = pred if r is None else r
         paste(i, off[i])
         prev = i
+    # hero frame: the main logo comes from one sharp frame facing the camera (central ~100 deg, feathered edges),
+    # not from slices of many frames that never line up perfectly
+    if hero:
+        cands = [i for i in valid if hero[0] <= i + 1 <= hero[1]]          # frame numbers are 1-based
+        if cands:
+            sharpness = lambda i: cv2.Laplacian(gray(strips[i])[40:-40, NS // 5:-NS // 5], cv2.CV_64F).var()
+            h = max(cands, key=sharpness)
+            print(f'hero frame {h + 1} for the logo')
+            c0, c1 = int(NS * .08), int(NS * .92)
+            alpha = np.clip(np.minimum(np.arange(NS) - c0, c1 - np.arange(NS)) / (NS * .08), 0, 1)[None, :, None]
+            # drop background (table) that the perspective lets in at the strip edges: per row, bright grey runs
+            # touching the left/right edge
+            hsv = cv2.cvtColor(strips[h], cv2.COLOR_BGR2HSV)
+            bg = (hsv[..., 1] < 70) & (hsv[..., 2] > 120)
+            keep = np.ones(bg.shape, np.float32)
+            for side in (slice(None), slice(None, None, -1)):
+                run = np.cumprod(bg[:, side], axis=1).astype(bool)
+                keep[:, side][run] = 0
+            keep = cv2.erode(keep, np.ones((1, 15), np.uint8))
+            alpha = alpha * cv2.GaussianBlur(keep, (0, 0), 4)[..., None]
+            t = np.round(np.arange(NS) - half + off[h]).astype(int) + A_OUT
+            pano[:, t] = (alpha * strips[h] + (1 - alpha) * pano[:, t]).astype(np.uint8)
     # one full turn: the high-texture panel (barcode) reappears
     g = gray(pano).astype(np.float32)
     xs = np.flatnonzero(pw > 0)
@@ -279,6 +308,8 @@ def main():
     p.add_argument('out', type=Path)
     p.add_argument('--bottom', required=True, help='FRAME:cx,cy,r  (15 fps frame number, lid circle guess in px)')
     p.add_argument('--top', required=True, help='FRAME:cx,cy,r')
+    p.add_argument('--hero', type=lambda v: tuple(map(int, v.split('-'))),
+                   help='FIRST-LAST frames where the main logo faces the camera (sharpest one is used)')
     p.add_argument('--radius', type=float, default=0.0265, help='m (250 ml slim can)')
     p.add_argument('--height', type=float, default=0.134, help='m')
     p.add_argument('--mass', type=float, default=0.012, help='kg (empty can)')
@@ -287,7 +318,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['ffmpeg', '-v', 'error', '-i', str(a.video), '-vf', 'fps=15', f'{tmp}/f_%03d.jpg'], check=True)
         frames = sorted(Path(tmp).glob('f_*.jpg'))
-        tex, pano = label_texture(frames)
+        tex, pano = label_texture(frames, a.hero)
         cv2.imwrite(str(a.out / 'label.png'), tex)
         cv2.imwrite(str(a.out / 'panorama.jpg'), pano)
         for name, spec in (('bottom', a.bottom), ('top', a.top)):
