@@ -1,10 +1,21 @@
-// pick: wait still, observe again, grasp check, then the swappable ExecutePick executor. docs 4.5.
-// Result: Event PickResult (stage Check/Execute, success, fault, reason).
+// pick: wait until the base stands still, look at the object again, check it can be picked, call the
+// ExecutePick server (SmolVLA or IK, docs 4.5), confirm with the gripper, move to the carry pose.
+// Result: Event PickResult
+//   stage Check:   reason NotFound / ClassUnknown / NotInReach (the object position is updated for C1)
+//   stage Execute: success, or the executor's fault (F20, F21, H01/H02); success with an empty gripper is F21
+// or Error (server missing, base never still, arm failed).
 #pragma once
 
-#include <vector>
+#include <map>
+#include <string>
 
+#include "logicat_interfaces/action/detect.hpp"
+#include "logicat_interfaces/action/execute_pick.hpp"
+#include "logicat_mission/planning/action_call.hpp"
+#include "logicat_mission/planning/robot_state.hpp"
+#include "logicat_mission/planning/target_planner.hpp"
 #include "logicat_mission/state/mission_types.hpp"
+#include "logicat_mission/tasks/arm_motion.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace logicat_mission
@@ -13,17 +24,48 @@ namespace logicat_mission
 class Pick
 {
 public:
-  Pick(rclcpp::Node & node, EventSink sink);
+  Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
 
-  // Start a request; the result comes back through the sink with the same request_id. TODO
   void start(uint64_t request_id, int32_t object_id);
-  // Cancel the running request; its result is then dropped (rule 9.2.2-2). TODO
   void cancel();
 
 private:
+  using Detect = logicat_interfaces::action::Detect;
+  using ExecutePick = logicat_interfaces::action::ExecutePick;
+  void wait_still();
+  void observe();
+  void check(const Detect::Result & r);
+  void execute(const FloorObject & o, double bx, double by, double byaw);
+  void report_check(CheckReason reason, const std::string & detail);
+  void report_execute(bool success, const FaultCode & fault);
+  void error(const std::string & detail);
+
   rclcpp::Node & node_;
   EventSink sink_;
+  RobotState & robot_;
+  ArmMotion & arm_;
+  TargetPlanner & targets_;
+  ActionCall<Detect> detect_;
+  ActionCall<ExecutePick> exec_;
+
+  double reach_x_min_{0.13};
+  double reach_x_max_{0.20};
+  double reach_y_{0.05};
+  double match_radius_{0.10};
+  double still_time_{0.5};
+  double still_timeout_{5.0};
+  double settle_{0.5};
+  int frames_{0};
+  double observe_joint1_{0.0};
+  double grasp_height_ratio_{0.7};
+  double exec_timeout_{0.0};
+  std::map<std::string, int64_t> goal_current_;
+
   uint64_t request_id_{0};
+  bool running_{false};
+  int32_t object_id_{-1};
+  rclcpp::Time wait_started_;
+  rclcpp::TimerBase::SharedPtr timer_;
 };
 
 }  // namespace logicat_mission

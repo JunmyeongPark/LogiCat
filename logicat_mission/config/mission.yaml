@@ -34,7 +34,8 @@ hardware_state_machine:
     # FAULT cancels every goal of these action servers (missing servers are skipped).
     cancel_actions: [/navigate_to_pose, /navigate_through_poses, /follow_path, /compute_path_to_pose,
                      /backup, /spin, /drive_on_heading,
-                     /arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory]
+                     /arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory,
+                     /detect, /execute_pick, /execute_place]
 
 planning_master:
   ros__parameters:
@@ -47,11 +48,69 @@ planning_master:
       grasp_retries: 3       # F21
       fine_approach: 2
       faults_per_mission: 3
+    timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
+      search: 60.0
+      plan: 2.0
+      unstick: 25.0          # up to two Nav2 Spin tries, then the plan request
+      track_min: 30.0        # track: max(track_min, track_factor * path length / track_speed)
+      track_factor: 3.0
+      track_speed: 0.08
+      retreat: 20.0
+      pick: 45.0             # still wait + re-observation + executor + carry pose
+      place: 40.0
+      recovery: 20.0
+    frames:
+      map: map
+      base: base_link
+    arm:                     # joint1..joint4 [rad]
+      drive_pose: [0.0, -1.0, 0.7, 0.3]
+      observe_pose: [0.0, -0.446, -1.072, 1.252]   # team wrist-camera tests (ID 11-14: 270/154.4/118.6/251.7 deg)
+      carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): drive pose for now
+      speed: 0.6             # rad/s of the joint that moves most
+      min_duration: 1.0
+    grip:                    # gripper_left_joint [m]: closed -0.010, open 0.019
+      joint: gripper_left_joint
+      closed: -0.010
+      empty_margin: 0.002    # <= closed + margin: nothing between the jaws (grip.lost, F21)
+      open_threshold: 0.015  # above: open, not holding
+      lost_time: 0.5         # empty this long while carrying -> grip.lost (G2)
+    perception:
+      detect_action: /detect                       # PC perception (logicat_interfaces/Detect)
+    search:
+      joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
+      narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
+      settle: 0.5            # s after each arm step before Detect
+      frames: 0              # depth frames per Detect, 0 = server default
+    pick:
+      action: /execute_pick                        # SmolVLA or IK executor (PC)
+      reach_x_min: 0.13      # object ahead of the wheel axle [m] (base_link)
+      reach_x_max: 0.20
+      reach_y: 0.05
+      match_radius: 0.10     # re-observation must find the object this close to the expected place
+      still_linear: 0.005    # base still: /odom below these for still_time
+      still_angular: 0.01
+      still_time: 0.5
+      still_timeout: 5.0
+      observe_joint1_deg: 0.0
+      grasp_height_ratio: 0.7                      # grasp at this fraction of the object height (VLA plan D8)
+      executor_timeout: 0.0                        # 0 = executor default
+      goal_current:                                # raw DYNAMIXEL units (VLA plan A1)
+        can: 90
+        bottle: 90
+        carton: 60
+    place:
+      action: /execute_place
+      executor_timeout: 0.0
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
+      bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
+      approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0]   # by attempt (P2, C4)
+      obstacle_radius: 0.05
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
+      # bin_classes: ["can", "plastic", "paper"]    # bins from the config file (docs 4.1), same rule for []
+      # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
@@ -63,6 +122,7 @@ planning_master:
     path_tracker:
       follow_path_action: "/follow_path"
       backup_action: "/backup"
+      spin_action: "/spin"                 # unstick (K6, P6)
       normal:                              # viewpoints, most of the way to objects and bins
         controller_id: "FollowPath"
         goal_checker_id: "general_goal_checker"
@@ -74,7 +134,9 @@ planning_master:
       approach_distance: 0.30
       retreat_distance: 0.20
       retreat_speed: 0.05                  # behavior_server backup.minimum_speed must be <= this
+      unstick_angle: 0.6                   # rad, toward the freer side, the other side if Spin refuses
       stuck:
         command_topic: "/cmd_vel_nav"      # controller_server output
         output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor
+        stamped: true                      # Nav2 enable_stamped_cmd_vel (Lyrical default)
         time: 2.0
