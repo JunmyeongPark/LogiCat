@@ -144,13 +144,17 @@ CHAMFER = 0.5 / 2.65          # width of the small flat between two hexagon face
 
 
 def hex_section(sub_main=8, sub_chamfer=2):
-    """Body cross-section: a hexagon (apothem 1, a face centred at angle 0) whose corners are pressed into small
-    flats -> 12 faces. Returns sample angles (exact corners + points along each face), the polar radius of the
+    """Body cross-section: a hexagon (a face centred at angle 0) whose corners are pressed into small flats ->
+    12 faces; the flats are at distance 1, on the circle of the round base, so blending circle -> section keeps
+    them fixed while the main faces sink in. Returns sample angles (exact corners + points along each face), the polar radius of the
     section at each, and u = arc length / perimeter (so the label is not stretched across the flats)."""
+    # the pressed flats lie on the round base's circle: their distance from the axis is 1 (= the circle radius),
+    # the six main faces sit inside it
+    main = (1 + CHAMFER / (2 * math.sqrt(3))) * math.sqrt(3) / 2
     faces = []
     for k in range(6):
-        faces.append((math.radians(60 * k), 1.0))
-        faces.append((math.radians(60 * k + 30), 2 / math.sqrt(3) - CHAMFER / (2 * math.sqrt(3))))
+        faces.append((math.radians(60 * k), main))
+        faces.append((math.radians(60 * k + 30), 1.0))
 
     def rad(t):
         return min(a / math.cos(t - f) for f, a in faces if math.cos(t - f) > 1e-6)
@@ -192,18 +196,17 @@ def bottle_profile(R, H):
     """Segments bottom -> top: (material, [(z, r, v, hexness)]). Measured in cm (height 17, body 5.3 across the
     flats, label 0.3..10.6, red cap 2.5 high / 10 cm round, white top 1.5, clear cover radius 1.1 reaching 0.4 cm
     down into the red cap) and scaled to H, R. hexness 1 = hexagonal body section (r is then the apothem),
+    r is the base-circle radius = distance to the pressed flats (5.3 cm dia);
     0 = round; round up to 1.5 cm from the base, then blends into the hexagon by ~2.7 cm; the shoulder
-    blends back to round. Waist near the base from the photo silhouettes."""
+    blends back to round. Diameter is constant from the base up to the shoulder."""
     zc = lambda c: c / 17 * H
     rc = lambda c: c / 2.65 * R
     lab = lambda c: (c - 0.3) / 10.3
     cap_r = 10 / math.pi / 2
     B = 2.65
-    seg = [('clear', [(0, .62 * B, 0), (.05, .80 * B, 0), (.2, .93 * B, 0), (.3, .95 * B, 0)]),
-           ('label', [(.3, .95 * B, 0), (.8, .97 * B, 0), (1.4, .92 * B, 0), (1.5, .92 * B, 0),     # round up to 1.5 cm
-                      (1.8, .92 * B, .25), (2.1, .92 * B, .6), (2.4, .92 * B, .88), (2.7, .935 * B, 1), (3.1, .97 * B, 1),
-                      (3.8, .985 * B, 1), (6, B, 1), (8.5, B, 1), (9.4, .985 * B, 1), (10.0, .94 * B, 1),
-                      (10.6, .86 * B, 1)]),
+    seg = [('clear', [(0, .88 * B, 0), (.08, .97 * B, 0), (.2, B, 0), (.3, B, 0)]),     # rounded bottom edge
+           ('label', [(.3, B, 0), (1.5, B, 0), (1.8, B, .25), (2.1, B, .6), (2.4, B, .88), (2.7, B, 1),  # round -> hex
+                      (9.6, B, 1), (10.0, .965 * B, 1), (10.3, .92 * B, 1), (10.6, .86 * B, 1)]),          # shoulder
            ('clear', [(10.6, .86 * B, 1), (11.2, .72 * B, .5), (11.8, .58 * B, 0), (12.2, .53 * B, 0),
                       (12.4, .53 * B, 0), (12.45, .62 * B, 0), (12.7, .62 * B, 0), (12.75, .55 * B, 0),
                       (13.0, .55 * B, 0)]),
