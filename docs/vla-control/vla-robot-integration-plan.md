@@ -28,6 +28,7 @@
 - ✅ **Pi를 `control/vla`로 전환** (2026-12-03): `feat/gripper-current`를 합침(`dec422a`), Pi에서 description·hardware·bringup 빌드. **결정:** bringup 시작 자세는 공식 home (0, −1, 0.7, 0.3)(B3 참고). VLA 데이터셋·실물의 관측 자세는 보정값 (0, −0.446, −1.072, 1.985)
 - ✅ **관측 자세 명령 이동**: joint3 하한을 −0.942(공장값) → **−1.08**로 넓힘(2026-12-03 사용자 결정, URDF·드라이버·`sim/can_teacher_ik.py` LIMITS). 실물 팔은 관측 자세(−1.072)와 `tools/calibrate_zero.py`의 −1.272까지 직접 간 적이 있다. SRDF `observe`로 RViz Plan·Execute 이동 확인(2026-12-03), 카메라 높이 FK 0.452 m / 56.6° vs depth 0.457 m / 58.1°
 - ✅ **A3** shadow 실행기 (2026-12-03, [보고서](2026-12-03-A3/report.md)): `live_ros.py --shadow`, 한계·NaN·cuMotion 충돌 검사와 기록. smolvla_base 50회: 지연 p95 147 ms, NaN 0, 한계 밖 96%·자기 충돌 80%(학습 전 모델이라 예상대로, 보내면 안 되는 값을 검사가 잡음). **정책 판정은 B2 체크포인트로 다시**
+- ▶ **B0 준비** (2026-12-03, [보고서](2026-12-03-sim-assets/report.md)): sim/assets 합침, 시뮬 그리퍼를 실물 폭에 맞춤, asset 5종 집기 25/25(회색 바닥, 임시 잡는 높이). 내려놓기·상대 위치·`observe` 시작 자세는 남음
 - ⏸ **B0** 시연 재생성 (D4, D9, 캔 D8, `sim/assets` 합치기)
 - ⏸ **B1 → B2** (B0)
 - ⏸ **C1~C5** (A3, A4, B2, D1)
