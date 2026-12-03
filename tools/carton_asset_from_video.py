@@ -70,14 +70,107 @@ def straw(n=24, r=.3, z0=3.0, z1=12.6, lean=.08):
     return rings
 
 
+GROOVE_DEPTH = 0.15          # cm: the two edges carrying the brown text strip are pressed in this much
+GROOVE_FALLOFF = 0.15        # cm: how far the press fades out past the strip / onto the neighbouring face
+STEP_U, STEP_V = 0.05, 0.2   # cm grid of the walls
+
+
+def strip_width(tex_path):
+    """brown strip width (cm) at the left edge of a side texture, per row (row 0 = top). Brown/red/white
+    columns from the left until the yellow paint starts."""
+    hsv = cv2.cvtColor(cv2.imread(str(tex_path)), cv2.COLOR_BGR2HSV)
+    yellow = (hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] > 150)
+    h, w = yellow.shape
+    run = np.ones((h, w), bool)
+    for k in range(4):                                     # 4 yellow px in a row
+        run &= np.roll(yellow, -k, axis=1)
+    lim = int(1.2 * PX_PER_CM)
+    first = np.array([np.argmax(r[:lim]) if r[:lim].any() else 0 for r in run])
+    first = cv2.medianBlur(first.astype(np.uint8).reshape(-1, 1), 15).ravel()
+    first = cv2.GaussianBlur(first.astype(np.float32).reshape(-1, 1), (1, 0), 4).ravel()
+    return first / PX_PER_CM
+
+
+def walls(out):
+    """the four walls as fine grids, counter-clockwise seen from above, each starting at a corner; returns
+    {name: (points[rows][cols], uvs)}. The side walls start at a grooved edge (brown strip at their left)."""
+    x, y = W / 2, D / 2
+    seq = [('front', (-x, -y), (x, -y), (0, -1)), ('side_text', (x, -y), (x, y), (1, 0)),
+           ('back', (x, y), (-x, y), (0, 1)), ('side_barcode', (-x, y), (-x, -y), (-1, 0))]
+    widths = {k: strip_width(out / f'{k}.png') for k in ('side_text', 'side_barcode')}
+    zs = np.linspace(0, H, int(round(H / STEP_V)) + 1)
+
+    def ramp(d):                                           # 1 at d <= 0 -> 0 at d >= falloff
+        return np.clip(1 - d / GROOVE_FALLOFF, 0, 1)
+
+    res = {}
+    for k, (name, p0, p1, n) in enumerate(seq):
+        L = W if name in ('front', 'back') else D
+        us = np.linspace(0, L, int(round(L / STEP_U)) + 1)
+        nxt = seq[(k + 1) % 4]
+        prv = seq[k - 1]
+        pts, uv = [], []
+        for z in zs:
+            row, rowuv = [], []
+            for sdist in us:
+                px = p0[0] + (p1[0] - p0[0]) * sdist / L
+                py = p0[1] + (p1[1] - p0[1]) * sdist / L
+                dx = dy = 0.0
+                if name in widths:                         # grooved edge at this wall's start
+                    wz = np.interp(H - z, np.linspace(0, H, len(widths[name])), widths[name])
+                    c = np.clip(wz / .1, 0, 1)
+                    own = 1.0 if sdist < wz else ramp(sdist - wz)
+                    side = GROOVE_DEPTH * c * own
+                    corner = GROOVE_DEPTH * c * ramp(sdist)
+                    dx -= n[0] * side + prv[3][0] * corner
+                    dy -= n[1] * side + prv[3][1] * corner
+                if nxt[0] in widths:                       # wall ending at a grooved edge
+                    wz = np.interp(H - z, np.linspace(0, H, len(widths[nxt[0]])), widths[nxt[0]])
+                    c = np.clip(wz / .1, 0, 1)
+                    t = GROOVE_DEPTH * c * ramp(L - sdist)
+                    dx -= (n[0] + nxt[3][0]) * t
+                    dy -= (n[1] + nxt[3][1]) * t
+                row.append((px + dx, py + dy, z))
+                rowuv.append((sdist / L, z / H))
+            pts.append(row)
+            uv.append(rowuv)
+        res[name] = (pts, uv)
+    return res
+
+
 def write(out, mass):
     s = .01                                   # cm -> m
     v, vt, groups = [], [], {}
-    for name, quad in box_faces().items():
+    wl = walls(out)
+    for name, (pts, uv) in wl.items():
+        R, C = len(pts), len(pts[0])
         b = len(v) + 1
-        v += [(a * s, c * s, d * s) for a, c, d in quad]
-        vt += UV[name]
-        groups[name] = [((b, b), (b + 1, b + 1), (b + 2, b + 2), (b + 3, b + 3))]
+        for r in range(R):
+            v += [(a * s, c * s, d * s) for a, c, d in pts[r]]
+            vt += uv[r]
+        f = []
+        for r in range(R - 1):
+            for c in range(C - 1):
+                p = b + r * C + c
+                f.append(((p, p), (p + 1, p + 1), (p + C + 1, p + C + 1), (p + C, p + C)))
+        groups[name] = f
+    # top / bottom: fans over the walls' top / bottom rim (so the pressed corners are notched there too)
+    for name, ri, up in (('top', -1, True), ('bottom', 0, False)):
+        rim = []
+        for wname in ('front', 'side_text', 'back', 'side_barcode'):
+            rim += wl[wname][0][ri][:-1]
+        b = len(v) + 1
+        z = rim[0][2]
+        v.append((0, 0, z * s)); vt.append((.5, .5))
+        for px, py, _ in rim:
+            v.append((px * s, py * s, z * s))
+            vt.append(((py + D / 2) / D, (W / 2 - px) / W))
+        n = len(rim)
+        f = []
+        for i in range(n):
+            a_, c_ = b + 1 + i, b + 1 + (i + 1) % n
+            f.append(((b, b), (a_, a_), (c_, c_)) if up else ((b, b), (c_, c_), (a_, a_)))
+        groups[name] = f
     rings = straw()
     n = len(rings[0])
     b = len(v) + 1
