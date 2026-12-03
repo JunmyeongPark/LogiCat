@@ -1,0 +1,54 @@
+"""스캔 장면을 Isaac Sim 창으로 연다. F8: 충돌 형상 표시 켜기/끄기, F9: 스캔 메시(보이는 면) 숨기기/보이기."""
+from pathlib import Path
+
+from isaacsim import SimulationApp
+app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
+import carb
+import carb.input
+import omni.appwindow
+import omni.usd
+from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
+
+USD = Path(__file__).resolve().parent / 'assets/arena_scan/arena_scan.usdc'
+COLLIDERS = '/persistent/physics/visualizationDisplayColliders'  # 0 끔, 2 전부
+
+ctx = omni.usd.get_context()
+ctx.new_stage()
+stage = ctx.get_stage()
+UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+UsdPhysics.Scene.Define(stage, '/physicsScene')
+stage.DefinePrim('/World/Arena').GetReferences().AddReference(str(USD))
+UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
+cam = UsdGeom.Camera.Define(stage, '/World/View')
+xf = UsdGeom.XformCommonAPI(cam)
+xf.SetTranslate(Gf.Vec3d(-2.2, -2.6, 1.8))
+xf.SetRotate(Gf.Vec3f(60, 0, -40))
+try:
+    from omni.kit.viewport.utility import get_active_viewport
+    get_active_viewport().camera_path = '/World/View'
+except Exception as e:
+    carb.log_warn(f'카메라 지정 실패: {e}')
+
+settings = carb.settings.get_settings()
+settings.set(COLLIDERS, 0)
+mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena/Mesh'))
+
+
+def on_key(e):
+    if e.type != carb.input.KeyboardEventType.KEY_PRESS:
+        return True
+    if e.input == carb.input.KeyboardInput.F8:
+        settings.set(COLLIDERS, 0 if settings.get(COLLIDERS) else 2)
+    elif e.input == carb.input.KeyboardInput.F9:
+        vis = mesh.ComputeVisibility()
+        (mesh.MakeVisible if vis == UsdGeom.Tokens.invisible else mesh.MakeInvisible)()
+    return True
+
+
+kb = omni.appwindow.get_default_app_window().get_keyboard()
+sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
+print('F8 충돌 형상, F9 스캔 메시 숨김')
+while app.is_running():
+    app.update()
+app.close()
