@@ -30,6 +30,8 @@
             <!-- Arm pose [rad, joint1..4] the driver moves to on activate, before controllers start.
                  Default = MoveIt SRDF "home" (0 -1 0.7 0.3) with joint1 turned -pi/2 (CCW as the user sees it; + went the wrong way;
                  user's choice, 2026-12-03). Needs the floor_pick joint1 limit +-1.62.
+                 Values are in the joint4-corrected frame (offset -0.733): kept as "home" on purpose (user, 2026-12-03), so the
+                 wrist stands 42 deg differently from the start pose used before that correction.
                  Disable: LOGICAT_HOME_POSE="" ros2 launch ... -->
             <param name="home_pose">$(optenv LOGICAT_HOME_POSE -1.5708 -1 0.7 0.3)</param>
             <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero; on LogiCat the joint1 motor is mounted 90 deg rotated and the joint4 horn one 8-bolt hole off (-42 deg, tools/calibrate_zero.py 2026-12-03) -->
