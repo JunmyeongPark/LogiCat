@@ -53,6 +53,21 @@ def check_chunk(chunk, lower, upper):
     return nan, out
 
 
+def gripper_ticks(meters, lower, upper, span):
+    """Driver mapping: closing ticks from fully open (0 = open, span = closed) before and after its clamp to
+    [lower, upper] m (opencr.cpp set_gripper_position)."""
+    raw = (upper - np.asarray(meters)) / (upper - lower) * span
+    return raw, np.clip(raw, 0, span)
+
+
+def driver_gripper_span(xacro=HERE.parents[1] / "turtlebot3_manipulation_description/ros2_control/"
+                        "turtlebot3_manipulation_system.ros2_control.xacro"):
+    """|closed - open| gripper ticks set for the driver (measured on this robot, docs/gripper-grasp-test)."""
+    text = Path(xacro).read_text()
+    tick = {k: int(text.split(f'name="dxl_gripper_{k}_tick">')[1].split("<")[0]) for k in ("open", "closed")}
+    return abs(tick["closed"] - tick["open"])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", default="pick up the can")
@@ -93,11 +108,12 @@ def main():
         sys.path.insert(0, str(HERE.parents[1] / "isaac_ros" / "cumotion_check"))
         from cumotion_check import CollisionChecker
         lower, upper = urdf_limits(URDF)
+        span = driver_gripper_span()
         cc = CollisionChecker()
         pred_pub = node.create_publisher(JointTrajectory, "/learning/predicted_action", 1)
         a.shadow.parent.mkdir(parents=True, exist_ok=True)
         log = a.shadow.open("a")
-        stats = {"steps": 0, "nan": 0, "out": 0, "self": 0, "floor": 0}
+        stats = {"steps": 0, "nan": 0, "out": 0, "self": 0, "floor": 0, "g_open": 0, "g_closed": 0}
     node.create_subscription(CompressedImage, a.image_topic, on_image, qos_profile_sensor_data)
     print(f"waiting for /joint_states and {a.image_topic} ...", flush=True)
     while rclpy.ok() and len(last) < 2:
@@ -139,17 +155,23 @@ def main():
                    "nan_steps": int(nan.sum()), "out_steps": int(out.any(axis=1).sum()),
                    "out_by_joint": out.sum(axis=0).tolist(), "self_steps": int(col["self"].sum()),
                    "floor_steps": int(col["floor"].sum()), "min_floor_dist": float(col["floor_dist"].min()),
-                   "first": act[0].tolist(), "min": act.min(0).tolist(), "max": act.max(0).tolist()}
+                   "first": act[0].tolist(), "min": act.min(0).tolist(), "max": act.max(0).tolist(),
+                   "gripper": act[:, 4].tolist()}
+            g_raw, _ = gripper_ticks(act[:, 4], lower[4], upper[4], span)
+            g_open, g_closed = int((g_raw < 0).sum()), int((g_raw > span).sum())
+            rec.update(gripper_raw_ticks_min=float(g_raw.min()), gripper_raw_ticks_max=float(g_raw.max()),
+                       gripper_clamped_open=g_open, gripper_clamped_closed=g_closed)
             log.write(json.dumps(rec) + "\n")
             log.flush()
             n = len(act)
             stats["steps"] += n
             for key, v in (("nan", nan.sum()), ("out", out.any(axis=1).sum()), ("self", col["self"].sum()),
-                           ("floor", col["floor"].sum())):
+                           ("floor", col["floor"].sum()), ("g_open", g_open), ("g_closed", g_closed)):
                 stats[key] += int(v)
             print(f"     shadow: out-of-limit {rec['out_steps']}/{n} (by joint {rec['out_by_joint']}), NaN "
                   f"{rec['nan_steps']}, self {rec['self_steps']}, floor {rec['floor_steps']}, "
-                  f"arm-floor min {rec['min_floor_dist']:+.3f} m", flush=True)
+                  f"arm-floor min {rec['min_floor_dist']:+.3f} m | gripper closing ticks {g_raw.min():.0f}..{g_raw.max():.0f}"
+                  f" (driver 0..{span}): clamped to open {g_open}, to closed {g_closed}", flush=True)
         print(f"[{k:02d}] state {np.round(state, 4).tolist()}  joint_states stamp {jm.header.stamp.sec}.{jm.header.stamp.nanosec:09d}"
               f" age {(now - tj) * 1000:.0f} ms | image {bgr.shape[1]}x{bgr.shape[0]} age {(now - ti) * 1000:.0f} ms"
               f" {fps:.1f} fps | infer {lat[-1] * 1000:.0f} ms, chunk {tuple(chunk.shape)} (not sent)", flush=True)
@@ -159,7 +181,9 @@ def main():
     if a.shadow:
         s = stats
         print(f"shadow: {s['steps']} steps, out-of-limit {s['out'] / s['steps']:.1%}, NaN {s['nan']}, "
-              f"self collision {s['self'] / s['steps']:.1%}, floor collision {s['floor'] / s['steps']:.1%} -> {a.shadow}")
+              f"self collision {s['self'] / s['steps']:.1%}, floor collision {s['floor'] / s['steps']:.1%}, gripper "
+              f"clamped to fully open {s['g_open'] / s['steps']:.1%} / fully closed {s['g_closed'] / s['steps']:.1%}"
+              f" -> {a.shadow}")
         log.close()
     node.destroy_node()
     rclpy.shutdown()

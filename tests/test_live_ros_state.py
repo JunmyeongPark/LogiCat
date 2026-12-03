@@ -43,3 +43,13 @@ def test_urdf_limits_reads_driver_limits(tmp_path):
         for i, j in enumerate(["joint1", "joint2", "joint3", "joint4", "gripper_left_joint"])) + "</robot>")
     lo, hi = urdf_limits(f)
     assert lo.tolist() == [-1, -2, -3, -4, -5] and hi.tolist() == [1, 2, 3, 4, 5]
+
+
+def test_gripper_ticks_follow_driver_mapping():
+    from live_ros import driver_gripper_span, gripper_ticks
+    span = driver_gripper_span()
+    assert span == 3223 - 1586  # this robot, docs/gripper-grasp-test
+    raw, clamped = gripper_ticks([0.019, -0.010, 0.0045, 1.0, -0.5], -0.010, 0.019, span)
+    np.testing.assert_allclose(raw[:3], [0, span, span / 2])
+    assert raw[3] < 0 and clamped[3] == 0      # beyond open -> driver opens fully
+    assert raw[4] > span and clamped[4] == span  # beyond closed -> driver closes fully
