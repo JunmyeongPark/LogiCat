@@ -60,8 +60,8 @@ newmtl top
 Kd 1.000 1.000 1.000
 Ks 1 1 1
 Ns 400
-d 0.8
-Pr 0.15
+d 1.0
+Pr 0.3
 Pm 0.0
 map_Kd top.png
 

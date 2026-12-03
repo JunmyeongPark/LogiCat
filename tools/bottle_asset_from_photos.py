@@ -140,6 +140,35 @@ def disc_texture(path, guess):
     return crop
 
 
+def spout_texture(top_disc, white_r_px=112):
+    """Top of the white insert seen from above: centre the crop on the red spout (the small red disc inside the
+    white) and keep only the white insert around it."""
+    hsv = cv2.cvtColor(top_disc, cv2.COLOR_BGR2HSV)
+    red = (((hsv[..., 0] < 10) | (hsv[..., 0] > 165)) & (hsv[..., 1] > 90)).astype(np.uint8)
+    n, lab, st, cen = cv2.connectedComponentsWithStats(red)
+    best = None
+    for k in range(1, n):
+        x, y, w, h, area = st[k]
+        fill = area / max(w * h, 1)
+        if 300 < area < 20000 and .6 < w / h < 1.6 and fill > .6:           # small solid round blob
+            if best is None or area > st[best][4]:
+                best = k
+    if best is None:
+        print('red spout not found; keeping the plain top')
+        return top_disc
+    cx, cy = cen[best]
+    print(f'red spout at ({cx:.0f}, {cy:.0f}) in top.png')
+    r = white_r_px
+    pad = cv2.copyMakeBorder(top_disc, r, r, r, r, cv2.BORDER_REPLICATE)
+    crop = pad[int(cy):int(cy) + 2 * r, int(cx):int(cx) + 2 * r]
+    crop = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_CUBIC)
+    m = np.zeros((512, 512), np.uint8)
+    cv2.circle(m, (256, 256), 230, 255, -1)
+    white = np.median(crop[m > 0][np.argsort(crop[m > 0].sum(1))[-2000:]], axis=0)   # brightest = insert white
+    crop[m == 0] = white
+    return crop
+
+
 CHAMFER = 0.5 / 2.65          # width of the small flat between two hexagon faces, in body apothems (0.5 cm)
 
 
@@ -214,7 +243,7 @@ def bottle_profile(R, H):
            ('cap', [(12.95, 1.40, 0), (13.0, cap_r, 0), (13.5, cap_r, 0), (13.5, cap_r - .07, 0),     # tamper band
                     (13.56, cap_r - .07, 0), (13.56, cap_r, -.025), (15.05, cap_r, -.025),          # groove, ribbed cap
                     (15.05, 1.30, 0), (15.5, 1.30, 0), (15.5, 1.1, 0)]),                            # toothed collar
-           ('dome', [(15.5, 1.0, 0), (16.7, 1.0, 0), (16.74, .96, 0), (16.75, 0, 0)]),              # white insert
+           ('dome', [(15.5, 1.0, 0), (16.7, 1.0, 0), (16.75, .95, 0)]),                             # white insert
            ('cover', [(15.1, 1.1, 0), (16.96, 1.1, 0), (17.0, 1.06, 0)])]                          # clear cap
     return [(mat, [(zc(z), rc(r), lab(z) if mat == 'label' else 0, h) for z, r, h in prof]) for mat, prof in seg]
 
@@ -247,7 +276,10 @@ def lathe(seg):
                 p0 = base + k * (n + 1) + i + 1
                 groups.setdefault(mat, []).append(((p0, p0), (p0 + 1, p0 + 1), (p0 + n + 2, p0 + n + 2), (p0 + n + 1, p0 + n + 1)))
     # caps: base (photo from below) and top of the clear cover (photo from above)
-    for mat, (z, r, _, h), flip in (('base', seg[0][1][0], True), ('top', seg[-1][1][-1], False)):
+    dome = next(prof for mat, prof in seg if mat == 'dome')
+    # base (photo from below), top of the white insert (red spout centred), plain clear top of the cover
+    for mat, (z, r, _, h), flip in (('base', seg[0][1][0], True), ('top', dome[-1], False),
+                                    ('cover', seg[-1][1][-1], False)):
         c0 = len(v) + 1
         v.append((0, 0, z)); vt.append((.5, .5))
         n = len(ang) - 1 if h > 0 else n_round
@@ -266,7 +298,7 @@ def lathe(seg):
 # name: (texture or None, rgb, opacity, roughness, metallic)
 MATERIALS = {'label': ('label.png', None, 1.0, .25, 0.), 'clear': (None, (.92, .96, 1.0), .25, .05, 0.),
              'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.96, .96, .96), 1.0, .3, 0.), 'ring': (None, (.97, .97, .96), 1.0, .4, 0.), 'cover': (None, (.95, .97, 1.0), .2, .03, 0.),
-             'base': ('base.png', None, .45, .05, 0.), 'top': ('top.png', None, .8, .15, 0.)}
+             'base': ('base.png', None, .45, .05, 0.), 'top': ('top.png', None, 1.0, .3, 0.)}
 
 
 def write_obj(out, v, vt, groups):
@@ -386,7 +418,8 @@ def main():
     cv2.imwrite(str(a.out / 'label.png'), label_texture(a.photos, rows))
     for name, spec in (('top', a.top), ('base', a.base)):
         num, g = spec.split(':')
-        cv2.imwrite(str(a.out / f'{name}.png'), disc_texture(a.photos / f'IMG_{num}.jpg', [float(x) for x in g.split(',')]))
+        d = disc_texture(a.photos / f'IMG_{num}.jpg', [float(x) for x in g.split(',')])
+        cv2.imwrite(str(a.out / f'{name}.png'), spout_texture(d) if name == 'top' else d)
     v, vt, groups = lathe(bottle_profile(a.radius, a.height))
     write_obj(a.out, v, vt, groups)
     write_usda(a.out, a.radius, a.height, a.mass, v, vt, groups)
