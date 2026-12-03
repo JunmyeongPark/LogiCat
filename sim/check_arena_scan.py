@@ -39,7 +39,7 @@ print(f'BOX_Z {z:.3f}  (바닥 위에 멈추면 약 0.05)')
 
 args.out.mkdir(parents=True, exist_ok=True)
 for name, eye, target in [('top', (0, 0, 4.0), (0, 0.01, 0)), ('robot', (-0.7, -0.8, 0.25), (0.3, 0.4, 0.1))]:
-    cam = rep.create.camera(position=eye, look_at=target)
+    cam = rep.create.camera(position=eye, look_at=target, clipping_range=(0.01, 100))
     rp = rep.create.render_product(cam, (960, 720))
     ann = rep.AnnotatorRegistry.get_annotator('rgb')
     ann.attach(rp)

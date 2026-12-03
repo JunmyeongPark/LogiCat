@@ -1,4 +1,4 @@
-"""주행 구역 장면을 Isaac Sim 창으로 열고 로봇·콜라 캔을 무작위로 놓는다.
+"""주행 구역 장면을 Isaac Sim 창으로 열고 로봇과 소품(말차에몽·초코에몽·플라스틱 병)을 무작위로 놓는다.
 F8: 충돌 형상 표시 켜기/끄기, F9: 장면(보이는 면) 숨기기/보이기, F10: 다시 무작위 배치."""
 import argparse
 from pathlib import Path
@@ -7,8 +7,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
 ap.add_argument('--layout', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/layout.yaml')
 ap.add_argument('--robot', type=Path, default=Path.home() / 'waffle_mpx/simulation/waffle.usda')
-ap.add_argument('--can', type=Path, default=Path(__file__).resolve().parent / 'assets/cola_can/can.usda')
-ap.add_argument('--cans', type=int, default=5)
+PROPS = Path(__file__).resolve().parent / 'assets/props'
+ap.add_argument('--props', type=Path, nargs='+', default=[PROPS / 'matcha_emong/matcha_emong.usda',
+                                                          PROPS / 'choco_emong/choco_emong.usda',
+                                                          PROPS / 'pet_bottle/pet_bottle.usda'])
+ap.add_argument('--count', type=int, default=6)
 ap.add_argument('--seed', type=int, default=None)
 args = ap.parse_args()
 
@@ -40,22 +43,24 @@ def place(prim_path, pose):
 
 
 UsdGeom.Xform.Define(stage, '/World/Robot').GetPrim().GetReferences().AddReference(str(args.robot))
-for i in range(args.cans):
-    UsdGeom.Xform.Define(stage, f'/World/Can_{i}').GetPrim().GetReferences().AddReference(str(args.can))
+for i in range(args.count):  # 소품 종류를 돌아가며 쓴다
+    UsdGeom.Xform.Define(stage, f'/World/Prop_{i}').GetPrim().GetReferences().AddReference(
+        str(args.props[i % len(args.props)]))
 seed = [args.seed]
 
 
 def shuffle():
-    robot, cans = sample_poses(args.layout, args.cans, seed=seed[0])
+    robot, props = sample_poses(args.layout, args.count, object_radius=0.035, seed=seed[0])
     seed[0] = None if seed[0] is None else seed[0] + 1
     place('/World/Robot', robot)
-    for i, c in enumerate(cans):
-        place(f'/World/Can_{i}', c)
+    for i, c in enumerate(props):
+        place(f'/World/Prop_{i}', c)
 
 
 shuffle()
 UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
 cam = UsdGeom.Camera.Define(stage, '/World/View')
+cam.CreateClippingRangeAttr(Gf.Vec2f(0.01, 100))  # 기본 1 m면 가까운 소품이 잘린다
 xf = UsdGeom.XformCommonAPI(cam)
 xf.SetTranslate(Gf.Vec3d(-2.2, -2.6, 1.8))
 xf.SetRotate(Gf.Vec3f(60, 0, -40))
