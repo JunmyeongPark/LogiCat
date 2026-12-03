@@ -13,8 +13,9 @@ Per event:
   t_stop       odom speed (pose difference) below 0.005 m/s for 0.3 s
   travel       odom distance from t_obs to t_stop; clearance at t_stop and the minimum after t_obs
   monitor      collision monitor actions seen (0 none, 1 stop, 2 slowdown, 3 approach, 4 limit)
-Usage:  python3 obstacle_stop_eval.py BAG [--out fig.png] [--jump 0.10] [--near 0.60] [--front 0.125]
-        [--half 0.17] [--at EPOCH ...]   (--at: analyse these times instead of detecting jumps)
+Usage:  python3 obstacle_stop_eval.py BAG [--out fig.png] [--jump 0.10] [--near 0.60] [--front 0.100]
+        [--half 0.168] [--at EPOCH ...]   (--at: analyse these times instead of detecting jumps)
+        Recordings before 2026-12-03 used the old footprint: --front 0.125 --half 0.17.
 """
 import argparse
 import math
@@ -82,8 +83,8 @@ def main():
     ap.add_argument('--out')
     ap.add_argument('--jump', type=float, default=0.10)
     ap.add_argument('--near', type=float, default=0.60)
-    ap.add_argument('--front', type=float, default=0.125)
-    ap.add_argument('--half', type=float, default=0.17)
+    ap.add_argument('--front', type=float, default=0.100)
+    ap.add_argument('--half', type=float, default=0.168)
     ap.add_argument('--at', type=float, nargs='*')
     a = ap.parse_args()
     d, have = read(a.bag)

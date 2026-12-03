@@ -31,7 +31,7 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState, LaserScan
 
-FRONT, REAR, HALF_WIDTH, SCAN_X = 0.125, -0.205, 0.16, -0.024
+FRONT, REAR, HALF_WIDTH, SCAN_X = 0.100, -0.210, 0.158, -0.024  # Nav2 footprint (nav2.yaml)
 BATTERY_WINDOW_S = 10.0
 STAMP = re.compile(r'\[(17\d{8}\.\d+)\]')
 EVENTS = {

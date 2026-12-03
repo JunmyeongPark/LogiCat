@@ -14,7 +14,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
-FRONT, REAR, HALF_WIDTH = 0.125, -0.205, 0.16
+FRONT, REAR, HALF_WIDTH = 0.100, -0.210, 0.158  # Nav2 footprint (nav2.yaml)
 SECTORS = [('앞', -20, 20), ('앞-왼쪽', 20, 70), ('왼쪽', 70, 110), ('뒤-왼쪽', 110, 160),
            ('뒤', 160, 200), ('뒤-오른쪽', -160, -110), ('오른쪽', -110, -70), ('앞-오른쪽', -70, -20)]
 

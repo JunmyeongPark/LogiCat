@@ -252,7 +252,10 @@ local_costmap:
       width: 3
       height: 3
       resolution: 0.03  # same as Cartographer's /map (turtlebot3_2d.lua, cartographer.launch.py)
-      footprint: "[[-0.205,-0.16],[0.125,-0.16],[0.125,0.16],[-0.205,0.16]]"
+      # Driving pose (arm_ready) outline from the URDF (2026-12-03, wrist D435): front = gripper fingers +0.090
+      # (Pi camera +0.085, chassis +0.077), rear = arm elbow -0.205 (chassis -0.197), sides = wheels +-0.153;
+      # +1 cm front, +0.5 cm rear/sides. All heights count: costmaps and the collision monitor are 2D.
+      footprint: "[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]"
       # 2D obstacle layer: the only obstacle sensor is the planar LDS-03 scan, so a voxel grid adds work
       # (a 16-level 3D grid, also published) without any height information to store.
       plugins: ["obstacle_layer", "inflation_layer"]
@@ -311,7 +314,7 @@ global_costmap:
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
-      footprint: "[[-0.205,-0.16],[0.125,-0.16],[0.125,0.16],[-0.205,0.16]]"
+      footprint: "[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]"  # see local_costmap
       resolution: 0.03  # same as Cartographer's /map; the static layer resizes to the map anyway
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]

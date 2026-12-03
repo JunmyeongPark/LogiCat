@@ -21,7 +21,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
-FRONT, REAR, HALF_WIDTH, SCAN_X = 0.125, -0.205, 0.16, -0.024
+FRONT, REAR, HALF_WIDTH, SCAN_X = 0.100, -0.210, 0.158, -0.024  # Nav2 footprint (nav2.yaml)
 
 
 def yaw_of(q):

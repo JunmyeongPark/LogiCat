@@ -51,8 +51,8 @@ def nav2_params(context):
     stop = float(arg('stop_distance'))
     if stop > 0.0:
         cm = p['collision_monitor']['ros__parameters']
-        front = 0.125   # footprint front edge in base_footprint (local_costmap footprint)
-        half = 0.17     # footprint half width 0.16 + 1 cm
+        front = 0.100   # footprint front edge in base_footprint (local_costmap footprint)
+        half = 0.168    # footprint half width 0.158 + 1 cm
         cm['polygons'] = ['PolygonStop'] + [n for n in cm['polygons'] if n != 'PolygonStop']
         cm['PolygonStop'] = {
             'type': 'polygon', 'action_type': 'stop', 'min_points': 6, 'visualize': True,
@@ -60,10 +60,10 @@ def nav2_params(context):
             'points': f'[[{front + stop:.3f}, {half}], [{front + stop:.3f}, {-half}], [{front}, {-half}], [{front}, {half}]]'}
     # Obstacle padding override. nav2.yaml has 0.35 m / 5.0 for the maze with five boxes; Auto SLAM in
     # the empty maze was verified with 0.7 / 3.0. It must stay above the footprint's circumscribed radius
-    # (0.26 m: corner -0.205, +-0.16), or MPPI and the planner lose the "possibly in collision" band.
+    # (0.263 m: corner -0.210, +-0.158), or MPPI and the planner lose the "possibly in collision" band.
     infl, scale = arg('inflation_radius').strip(), arg('cost_scaling').strip()
     if infl and float(infl) < 0.27:
-        raise RuntimeError(f'inflation_radius {infl} m is below the robot circumscribed radius 0.26 m')
+        raise RuntimeError(f'inflation_radius {infl} m is below the robot circumscribed radius 0.263 m (+ margin)')
     for costmap in ('local_costmap', 'global_costmap'):
         layer = p[costmap][costmap]['ros__parameters']['inflation_layer']
         if infl:
