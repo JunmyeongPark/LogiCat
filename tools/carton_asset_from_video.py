@@ -87,8 +87,8 @@ def strip_width(tex_path):
         last = np.array([lim - 1 - np.argmax(r[::-1]) if r.any() else 0 for r in strip])
         last = cv2.medianBlur(last.astype(np.uint8).reshape(-1, 1), 15).ravel()
         last = cv2.GaussianBlur(last.astype(np.float32).reshape(-1, 1), (1, 0), 4).ravel()
-        last = np.minimum(last, 1.6 * np.median(last))     # green top triangle is not strip
-        return (last + 1) / PX_PER_CM
+        # the strip edge on a white panel is noisy row to row (text, glare): use one width for the whole height
+        return np.full(len(last), (np.median(last) + 1) / PX_PER_CM)
     yellow = (hsv[..., 0] >= PAINT_HUE[0]) & (hsv[..., 0] <= PAINT_HUE[1]) & (hsv[..., 1] > 150)
     h, w = yellow.shape
     run = np.ones((h, w), bool)
