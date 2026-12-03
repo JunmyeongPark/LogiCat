@@ -17,6 +17,7 @@ def Scope "Looks"
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.58, 0.57, 0.54)
             float inputs:roughness = 0.95
+            float inputs:opacity = 1.0
             token outputs:surface
         }
     }
@@ -28,6 +29,7 @@ def Scope "Looks"
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.3, 0.33, 0.42)
             float inputs:roughness = 0.6
+            float inputs:opacity = 0.45
             token outputs:surface
         }
     }
@@ -39,6 +41,7 @@ def Scope "Looks"
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.1, 0.25, 0.85)
             float inputs:roughness = 0.4
+            float inputs:opacity = 1.0
             token outputs:surface
         }
     }
@@ -50,6 +53,7 @@ def Scope "Looks"
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.93, 0.93, 0.92)
             float inputs:roughness = 0.5
+            float inputs:opacity = 1.0
             token outputs:surface
         }
     }
@@ -61,6 +65,7 @@ def Scope "Looks"
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.72, 0.55, 0.36)
             float inputs:roughness = 0.85
+            float inputs:opacity = 1.0
             token outputs:surface
         }
     }

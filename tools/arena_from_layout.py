@@ -19,6 +19,7 @@ MATERIALS = {
     'Tray': (0.93, 0.93, 0.92, 0.5),
     'Cardboard': (0.72, 0.55, 0.36, 0.85),
 }
+OPACITY = {'Panel': 0.45}  # 칸막이는 비치는 망사 천
 
 
 def material_block():
@@ -32,6 +33,7 @@ def material_block():
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = ({r}, {g}, {b})
             float inputs:roughness = {rough}
+            float inputs:opacity = {OPACITY.get(name, 1.0)}
             token outputs:surface
         }}
     }}''')
