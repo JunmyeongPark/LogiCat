@@ -10,9 +10,17 @@
   <xacro:arg name="opencr_port" default="/dev/ttyACM0"/>
   <xacro:arg name="camera_mount_xyz" default="0.1061547 0 0.065"/>
   <xacro:arg name="camera_mount_rpy" default="0 0 0"/>
+  <!-- moving gripper crank / rods (need gripper_linkage_state.py); kept rigid for Isaac (use_sim) -->
+  <xacro:arg name="gripper_linkage" default="true"/>
+  <!-- D435 위치: true = 손목 (link5 브라켓, 프로젝트 3, 12-02 부터), false = 예전 차체 앞 -->
+  <xacro:arg name="wrist_d435" default="true"/>
   <xacro:include filename="d435.urdf.xacro"/>
-  <xacro:arg name="project3_cameras" default="true"/>
-  <xacro:unless value="$(arg project3_cameras)">
+  <xacro:if value="$(arg wrist_d435)">
+    <xacro:include filename="wrist_d435.xacro"/>
+    <xacro:wrist_d435 prefix="$(arg prefix)"
+        nominal="${'$(arg use_sim)' == 'true' or '$(arg use_fake_hardware)' == 'true'}"/>
+  </xacro:if>
+  <xacro:unless value="$(arg wrist_d435)">
   <xacro:sensor_d435 parent="$(arg prefix)base_link" name="$(arg prefix)camera"
       use_nominal_extrinsics="${'$(arg use_sim)' == 'true' or '$(arg use_fake_hardware)' == 'true'}">
     <origin xyz="$(arg camera_mount_xyz)" rpy="$(arg camera_mount_rpy)"/>
@@ -27,12 +35,8 @@
     <collision><geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/mount/D435_A1_PLA.stl" scale="0.001 0.001 0.001"/></geometry></collision>
     <inertial><origin xyz="-0.040 0 0.025"/><mass value="0.040"/><inertia ixx="0.00010" ixy="0" ixz="0" iyy="0.00003" iyz="0" izz="0.00012"/></inertial>
   </link>
-
   </xacro:unless>
-  <xacro:if value="$(arg project3_cameras)">
-    <xacro:include filename="project3_cameras.xacro"/>
-    <xacro:project3_cameras prefix="$(arg prefix)" nominal="${'$(arg use_sim)' == 'true' or '$(arg use_fake_hardware)' == 'true'}"/>
-  </xacro:if>
+
   <xacro:include filename="$(find turtlebot3_manipulation_description)/gazebo/materials.xacro" />
 
   <!-- Include TurtleBot3 Waffle Pi urdf macro -->
@@ -55,12 +59,17 @@
     <origin xyz="-0.092 0.0 0.091" rpy="0 0 0"/>
   </joint>
 
-  <xacro:property name="floor_pick" value="${'$(arg project3_cameras)'.lower() == 'true'}"/>
-  <xacro:property name="wrist_lower" value="${-0.567 if '$(arg project3_cameras)'.lower() == 'true' else -pi*0.57}"/>
-  <xacro:open_manipulator_x prefix="$(arg prefix)" project3_cameras="$(arg project3_cameras)" wrist_lower="${wrist_lower}" floor_pick="${floor_pick}"/>
+  <!-- 손목 D435 가 있으면 joint4 (손목 위로 젖힘) 하한을 -1.30 rad 로: 우리 모델로 계산한 브라켓-link4 간격이
+    -1.30 에서 10.4 mm, -1.45 에서 5.5 mm, -1.60 에서 닿음 (12-02). 출력 오차·케이블 여유로 10 mm 남김.
+    URDF limit 과 ros2_control min 둘 다 (직접 궤적을 보내는 스크립트도 막히게). 없으면 원래 OMX 값. -->
+  <xacro:property name="joint4_lower"
+    value="${-1.30 if '$(arg wrist_d435)'.lower() in ('true', '1') else -pi*0.57}"/>
+
+  <xacro:open_manipulator_x prefix="$(arg prefix)" joint4_lower="${joint4_lower}"
+    gripper_linkage="${'$(arg gripper_linkage)' == 'true' and '$(arg use_sim)' != 'true'}" />
 
   <xacro:turtlebot3_manipulation_system
-    name="TurtleBot3ManipulationSystem" wrist_lower="${wrist_lower}" floor_pick="${floor_pick}" prefix="$(arg prefix)" use_sim="$(arg use_sim)"
+    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)" joint4_lower="${joint4_lower}"
     use_fake_hardware="$(arg use_fake_hardware)"
     fake_sensor_commands="$(arg fake_sensor_commands)"/>
 
