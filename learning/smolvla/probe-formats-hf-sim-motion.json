@@ -1,0 +1,27 @@
+{
+ "image": "learning/hf-sim-motion.png",
+ "question": "Describe this image in one sentence.",
+ "outputs": {
+  "original/orig": " The image shows a graph comparing the performance of two different algorithms in a simulation of hugging face policy in the context of",
+  "original/rope10k": " The image presents a graph illustrating the hugging face policy in the context of Isaac Sim 6.1. It shows",
+  "original/+scale": " (OE)))))))))))))))))))))",
+  "original/+smolvla_attn": " (ororororororororororororororororororororororor",
+  "original/+state": "odododododododododododododododododododododododod",
+  "original/rope10k+attn": " Image Textual Image Textual Image Textual Textual Textual Textual Textual Textual Textual Textual Text",
+  "original/rope10k+attn+state": " Image Text Image Text Image Text Image Text Image Text Image Text Image Text Image Text Image Text Image Text Image Text Image Text",
+  "smolvla_special/orig": " A graph showing the performance of a hugging face policy in a simulation.",
+  "smolvla_special/rope10k": " A graph showing the performance of a hugging face policy in a simulation.",
+  "smolvla_special/+scale": " Lucancingancingancingancingancingancing Sim, and and and and and and and and anduld,,dd",
+  "smolvla_special/+smolvla_attn": ":::::::ancingancingPeer 3333333333333",
+  "smolvla_special/+state": "ig,,oriageageageageageageageageageageageageageageageageageageageage",
+  "smolvla_special/rope10k+attn": " () () () () () () () () ( ) ) () () () () ()",
+  "smolvla_special/rope10k+attn+state": "iriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiri",
+  "smolvla/orig": "AssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAssAss",
+  "smolvla/rope10k": " In One Sentence: In One Sentence: In One Sentence: In One Sentence: In One Sentence: In One Sentence:",
+  "smolvla/+scale": ":::::: swiftlyededededededededededededededededed",
+  "smolvla/+smolvla_attn": "::::: 333333333333333333",
+  "smolvla/+state": "ig,,zi    Hutch::::::::: himself himself himself himself himself himself himself",
+  "smolvla/rope10k+attn": " () () () () () () ( ) ) () () () () () () () () ()",
+  "smolvla/rope10k+attn+state": "iriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiriiri"
+ }
+}

@@ -1,0 +1,198 @@
+{
+ "question": "Describe this image in one sentence.",
+ "max_new_tokens": 24,
+ "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+ "smolvla_weights_gb": 1.1267499923706055,
+ "action_chunk_ms_smolvla_only": 199.64962200901937,
+ "weight_shared_added_gb": 0.3882465362548828,
+ "action_chunk_ms_with_weight_shared": 207.2386420040857,
+ "separate_added_gb": 0.9642806053161621,
+ "images": [
+  {
+   "image": "/usr/share/backgrounds/Blue_flower_by_Elena_Stravoravdi.jpg",
+   "weight_shared_A3": {
+    "text": " A close-up of a yellow flower with a butterfly on it, set against a dark background.",
+    "ms": 607.2455219982658,
+    "peak_gb": 1.6306805610656738
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A close-up of a yellow flower with a black insect on it.",
+    "ms": 1078.65341300203,
+    "peak_gb": 2.112149238586426
+   },
+   "D_smolvla_as_is": {
+    "text": "ddnnnnnnnnnnnnnnnnnnnnnn",
+    "ms": 709.4324359932216,
+    "peak_gb": 1.6305618286132812
+   },
+   "separate_smolvlm2": {
+    "text": " A close-up of a yellow flower with a black insect on it.",
+    "ms": 665.9560639964184,
+    "peak_gb": 3.932079315185547
+   },
+   "A3_origfmt_equals_separate": true
+  },
+  {
+   "image": "/usr/share/backgrounds/Cherry_Tree_in_Lakones_by_elenastravoravdi.jpg",
+   "weight_shared_A3": {
+    "text": " A close-up of a white cherry blossom tree branch with a cluster of blossoms in the center.",
+    "ms": 565.9443949989509,
+    "peak_gb": 1.630025863647461
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A close-up of a white flower with yellow stamens and a green leaf.",
+    "ms": 1121.4877199963666,
+    "peak_gb": 2.1134538650512695
+   },
+   "D_smolvla_as_is": {
+    "text": "phy White White White white white white white white white white white white white white white white white white white white white white white",
+    "ms": 669.7150969994254,
+    "peak_gb": 1.629913330078125
+   },
+   "separate_smolvlm2": {
+    "text": " A close up of a cluster of white flowers with yellow stamens on a branch.",
+    "ms": 677.158917998895,
+    "peak_gb": 3.9311161041259766
+   },
+   "A3_origfmt_equals_separate": false
+  },
+  {
+   "image": "/usr/share/backgrounds/Monument_valley_by_orbitelambda.jpg",
+   "weight_shared_A3": {
+    "text": " A surreal landscape featuring a large red rock formation in the center, surrounded by a desert landscape with cacti and other desert plants",
+    "ms": 697.7299740101444,
+    "peak_gb": 1.6308579444885254
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A colorful illustration of a desert landscape with red rock formations and cacti.",
+    "ms": 1061.7373929999303,
+    "peak_gb": 2.114102363586426
+   },
+   "D_smolvla_as_is": {
+    "text": "rs,,,ryry,ryrylowlowSouthSarzf & & & & & & &",
+    "ms": 671.378964005271,
+    "peak_gb": 1.6305618286132812
+   },
+   "separate_smolvlm2": {
+    "text": " A colorful illustration of a desert landscape with a large red rock formation in the background.",
+    "ms": 666.5715379931498,
+    "peak_gb": 3.9311161041259766
+   },
+   "A3_origfmt_equals_separate": false
+  },
+  {
+   "image": "/usr/share/backgrounds/Fuji_san_by_amaral.png",
+   "weight_shared_A3": {
+    "text": " A majestic Mount Fuji, with its peak illuminated by a soft glow, is captured in a serene landscape.",
+    "ms": 598.4902740019606,
+    "peak_gb": 1.6301031112670898
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A majestic mountain with a bright, glowing peak at sunset.",
+    "ms": 1004.7914469905663,
+    "peak_gb": 2.1134538650512695
+   },
+   "D_smolvla_as_is": {
+    "text": "f R Rf R F F F F F F F F F F F F F F F F F F F",
+    "ms": 705.2528790081851,
+    "peak_gb": 1.629913330078125
+   },
+   "separate_smolvlm2": {
+    "text": " A large mountain with a bright peak is reflected in a body of water, with a forest in the background.",
+    "ms": 821.8469909916166,
+    "peak_gb": 3.9311161041259766
+   },
+   "A3_origfmt_equals_separate": false
+  },
+  {
+   "image": "/usr/share/backgrounds/Little_numbat_boy_by_azskalt.png",
+   "weight_shared_A3": {
+    "text": " A cartoon illustration of a mouse with a striped pattern on its back, sitting on a grassy field, looking up at a",
+    "ms": 691.7642289918149,
+    "peak_gb": 1.6308579444885254
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A stylized illustration of a dolphin in a pink sky with rays of light.",
+    "ms": 1058.9316620025784,
+    "peak_gb": 2.114102363586426
+   },
+   "D_smolvla_as_is": {
+    "text": " fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire fire",
+    "ms": 657.9655170062324,
+    "peak_gb": 1.6305618286132812
+   },
+   "separate_smolvlm2": {
+    "text": " A stylized illustration of a dolphin in a field, with a tree and butterflies in the background.",
+    "ms": 743.5102140007075,
+    "peak_gb": 3.931117057800293
+   },
+   "A3_origfmt_equals_separate": false
+  },
+  {
+   "image": "learning/hf-sim-motion.png",
+   "weight_shared_A3": {
+    "text": " A graph showing the performance of a hugging face policy in a simulation.",
+    "ms": 457.45890399848577,
+    "peak_gb": 1.6483302116394043
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " The image presents a graph illustrating the hugging face policy in the context of Isaac Sim 6.1. It shows",
+    "ms": 1506.002766007441,
+    "peak_gb": 2.289942741394043
+   },
+   "D_smolvla_as_is": {
+    "text": "ig,,oriageageageageageageageageageageageageageageageageageageageage",
+    "ms": 482.2795899963239,
+    "peak_gb": 1.6484699249267578
+   },
+   "separate_smolvlm2": {
+    "text": " The image displays graphs showing the performance of a hugging face policy in a simulation of Isaac Sim 6.1.",
+    "ms": 980.9875960054342,
+    "peak_gb": 4.471163749694824
+   },
+   "A3_origfmt_equals_separate": false
+  },
+  {
+   "image": "/home/pa19/waffle_mpx/learning_runs/color-eval-origcom-162108/00-red/start.png",
+   "weight_shared_A3": {
+    "text": " A gray cube is sitting on a gray floor, with a green object in front of it.",
+    "ms": 387.32052700652275,
+    "peak_gb": 1.6306052207946777
+   },
+   "weight_shared_A3_origfmt": {
+    "text": " A gray cube is placed on a gray surface, with a green object in front of it.",
+    "ms": 1032.6593150093686,
+    "peak_gb": 2.113125801086426
+   },
+   "D_smolvla_as_is": {
+    "text": "gggggggggggggggggggggggg",
+    "ms": 475.24803700798657,
+    "peak_gb": 1.6305618286132812
+   },
+   "separate_smolvlm2": {
+    "text": " A gray block and a green object are on a gray floor, with a gray wall in the background.",
+    "ms": 788.6402610020014,
+    "peak_gb": 3.9320974349975586
+   },
+   "A3_origfmt_equals_separate": false
+  }
+ ],
+ "summary": {
+  "weight_shared_A3": {
+   "median_ms": 598.4902740019606,
+   "max_peak_gb": 1.6483302116394043
+  },
+  "weight_shared_A3_origfmt": {
+   "median_ms": 1061.7373929999303,
+   "max_peak_gb": 2.289942741394043
+  },
+  "D_smolvla_as_is": {
+   "median_ms": 669.7150969994254,
+   "max_peak_gb": 1.6484699249267578
+  },
+  "separate_smolvlm2": {
+   "median_ms": 743.5102140007075,
+   "max_peak_gb": 4.471163749694824
+  }
+ }
+}
