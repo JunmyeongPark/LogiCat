@@ -1,0 +1,31 @@
+# mission_node against `robot.launch.py mode:=mock` (no LiDAR, no battery broadcaster, no Cartographer).
+hardware_state_machine:
+  ros__parameters:
+    watch: ["/odom:nav_msgs/msg/Odometry", "/joint_states:sensor_msgs/msg/JointState"]
+    watch_timeout: 0.5
+    battery:
+      enabled: false
+    controllers:
+      required: [joint_state_broadcaster, diff_drive_controller, arm_controller, gripper_controller]
+      drive: diff_drive_controller
+      drive_topics: [/odom]           # published by the drive controller (silent while it is off)
+    localization:
+      enabled: true                  # the test publishes map -> odom itself
+    cancel_actions: [/arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory]
+
+planning_master:
+  ros__parameters:
+    rate: 10.0
+    objects_goal: 3
+    limits:                  # docs 9.4; a counter below its limit allows one more try
+      plan_attempts: 3       # approach directions per object/bin (0, +30, -30 deg)
+      track_replans: 2
+      reobserve: 2
+      grasp_retries: 3       # F21
+      fine_approach: 2
+      faults_per_mission: 3
+    target_planner:
+      reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
+      merge_distance: 0.05
+      # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
+      # no type in ROS parameters (the node would not start), so leave it out until there are values.

@@ -1,0 +1,673 @@
+// Unit tests of the mission state machine: one test per row of docs/state-machine-design.md 9.2.3
+// (test names start with the row ID), plus policies D5/D8, stale results and a full 3-object run.
+#include <gtest/gtest.h>
+
+#include <set>
+#include <string>
+
+#include "logicat_mission/state/mission_state_machine.hpp"
+
+using namespace logicat_mission;
+using MS = MissionState;
+
+namespace
+{
+
+struct FakeQueries : MissionQueries
+{
+  bool pickable{false};
+  int32_t next_id{7};
+  bool bin_known{true};
+  bool from_config{false};
+  size_t viewpoints{2};
+  bool gripper{false};
+  std::set<int32_t> unreachable, detected, picked, placed, forgotten;
+
+  bool has_pickable_object() const override {return pickable;}
+  Task next_object_task() const override {return object_task(next_id);}
+  Task object_task(int32_t id) const override
+  {
+    Task t;
+    t.kind = TaskKind::Object;
+    t.target_id = id;
+    return t;
+  }
+  bool knows_bin_for_held_object() const override {return bin_known;}
+  Task bin_task() const override
+  {
+    Task t;
+    t.kind = TaskKind::Bin;
+    t.target_id = 1;
+    return t;
+  }
+  bool bin_from_config(int32_t) const override {return from_config;}
+  bool viewpoints_left(size_t i) const override {return i < viewpoints;}
+  Task viewpoint_task(size_t i) const override
+  {
+    Task t;
+    t.kind = TaskKind::SearchViewpoint;
+    t.target_id = static_cast<int32_t>(i);
+    return t;
+  }
+  bool gripper_holds_object() const override {return gripper;}
+  void mark_unreachable(int32_t id, const std::string &) override {unreachable.insert(id);}
+  void mark_detected(int32_t id) override {detected.insert(id);}
+  void mark_picked(int32_t id) override {picked.insert(id);}
+  void mark_placed(int32_t id) override {placed.insert(id);}
+  void forget_bin(int32_t i) override {forgotten.insert(i);}
+};
+
+class MissionSM : public ::testing::Test
+{
+protected:
+  FakeQueries q;
+  MissionStateMachine sm{q};
+
+  Event ev(EventType t, Module m = Module::None)
+  {
+    Event e;
+    e.type = t;
+    e.module = m;
+    e.request_id = sm.context().request_id;
+    return e;
+  }
+  Event search(const std::string & code = "", int32_t object = -1)
+  {
+    auto e = ev(EventType::SearchResult, Module::Search);
+    e.fault.code = code;
+    e.object_id = object;
+    return e;
+  }
+  Event plan(bool found, uint16_t nav2 = 0)
+  {
+    auto e = ev(EventType::PlanResult, Module::Plan);
+    e.path_found = found;
+    e.nav2_error = nav2;
+    return e;
+  }
+  Event track(TrackOutcome o)
+  {
+    auto e = ev(EventType::TrackResult, Module::Track);
+    e.track = o;
+    return e;
+  }
+  Event pick_check(CheckReason r)
+  {
+    auto e = ev(EventType::PickResult, Module::Pick);
+    e.stage = CheckStage::Check;
+    e.reason = r;
+    return e;
+  }
+  Event pick_exec(bool ok, const std::string & code = "")
+  {
+    auto e = ev(EventType::PickResult, Module::Pick);
+    e.stage = CheckStage::Execute;
+    e.success = ok;
+    e.fault.code = code;
+    return e;
+  }
+  Event place_exec(bool ok, const std::string & code = "")
+  {
+    auto e = ev(EventType::PlaceResult, Module::Place);
+    e.stage = CheckStage::Execute;
+    e.success = ok;
+    e.fault.code = code;
+    return e;
+  }
+  Event recovery(bool ok)
+  {
+    auto e = ev(EventType::RecoveryResult, Module::Recovery);
+    e.success = ok;
+    return e;
+  }
+
+  // Applies the event, checks the row and the new state.
+  void expect(const Event & e, const std::string & row, uint8_t state)
+  {
+    auto t = sm.handle(e);
+    ASSERT_TRUE(t.has_value()) << "expected row " << row;
+    EXPECT_EQ(t->row, row);
+    EXPECT_EQ(sm.state(), state) << "row " << row << " led to " << mission_state_name(sm.state());
+  }
+
+  // Shortcuts to reach a state.
+  void to_search() {expect(ev(EventType::HwRun), "W3", MS::SEARCH);}
+  void to_planning_object()
+  {
+    to_search();
+    q.pickable = true;
+    expect(search(), "S1", MS::PATH_PLANNING);
+  }
+  void to_tracking_object()
+  {
+    to_planning_object();
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+  }
+  void to_pick()
+  {
+    to_tracking_object();
+    expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  }
+  void to_retreat_holding()
+  {
+    to_pick();
+    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
+  }
+  void to_place()
+  {
+    to_retreat_holding();
+    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
+  }
+  void to_fault_f41()
+  {
+    to_tracking_object();
+    for (int i = 0; i < 2; ++i) {
+      expect(ev(EventType::TrackStuck, Module::Track), "K6", MS::PATH_PLANNING);
+      expect(plan(true), "P1", MS::PATH_TRACKING);
+    }
+    expect(ev(EventType::TrackStuck, Module::Track), "K9", MS::FAULT);
+  }
+};
+
+}  // namespace
+
+// ---- global and WAIT ----
+
+TEST_F(MissionSM, G1_hardware_leaves_run_keeps_context)
+{
+  to_retreat_holding();
+  auto t = sm.handle(ev(EventType::HwNotRun));
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->row, "G1");
+  EXPECT_TRUE(t->cancel_requests);
+  EXPECT_EQ(sm.state(), MS::WAIT);
+  EXPECT_TRUE(sm.context().holding);
+}
+
+TEST_F(MissionSM, G2_drop_while_carrying)
+{
+  to_retreat_holding();
+  expect(ev(EventType::GripLost), "G2", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F22_DROPPED);
+  EXPECT_FALSE(sm.context().holding);
+  EXPECT_TRUE(q.detected.count(7));
+}
+
+TEST_F(MissionSM, G3_reset_from_any_state_clears_context)
+{
+  to_pick();
+  expect(ev(EventType::MissionReset), "G3", MS::WAIT);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::None);
+  EXPECT_EQ(sm.context().objects_goal, 3);
+}
+
+TEST_F(MissionSM, W1_goal_already_reached)
+{
+  sm.context().objects_placed = 3;
+  expect(ev(EventType::HwRun), "W1", MS::DONE);
+}
+
+TEST_F(MissionSM, W2_resume_holding_measured_gripper)
+{
+  q.gripper = true;  // D7: measured, the context says not holding
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  EXPECT_TRUE(sm.context().holding);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+TEST_F(MissionSM, W2_holding_but_bin_unknown_searches_bins)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::SEARCH);
+  EXPECT_TRUE(sm.context().search_bins);
+}
+
+TEST_F(MissionSM, W3_start)
+{
+  to_search();
+}
+
+// ---- SEARCH ----
+
+TEST_F(MissionSM, S1_object_found) {to_planning_object();}
+
+TEST_F(MissionSM, S2_holding_and_bin_known)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::SEARCH);
+  q.bin_known = true;
+  expect(search(), "S2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+TEST_F(MissionSM, S3_unclear_look_closer_then_S4_skip)
+{
+  to_search();
+  for (int i = 0; i < 2; ++i) {
+    expect(search(FaultCode::F11_CLASS_UNCLEAR, 5), "S3", MS::PATH_PLANNING);
+    EXPECT_TRUE(sm.context().task.reobserve);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K1", MS::SEARCH);
+  }
+  expect(search(FaultCode::F11_CLASS_UNCLEAR, 5), "S5", MS::PATH_PLANNING);  // S4 then nothing usable
+  EXPECT_TRUE(q.unreachable.count(5));
+}
+
+TEST_F(MissionSM, S5_nothing_found_next_viewpoint)
+{
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+  EXPECT_EQ(sm.context().viewpoint_index, 1u);
+}
+
+TEST_F(MissionSM, S6_no_viewpoint_left_done)
+{
+  q.viewpoints = 0;
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S6", MS::DONE);
+}
+
+TEST_F(MissionSM, S7_camera_pose_invalid)
+{
+  to_search();
+  expect(search(FaultCode::F12_CAMERA_POSE_INVALID), "S7", MS::FAULT);
+  EXPECT_EQ(sm.context().fault_count, 1);
+}
+
+TEST_F(MissionSM, S8_timeout)
+{
+  to_search();
+  expect(ev(EventType::Timeout, Module::Search), "S8", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F12_CAMERA_POSE_INVALID);
+}
+
+TEST_F(MissionSM, S9_error_is_F90)
+{
+  to_search();
+  expect(ev(EventType::Error, Module::Search), "S9", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F90_MODULE_ERROR);
+}
+
+TEST_F(MissionSM, stale_result_is_dropped)
+{
+  to_search();
+  auto e = search();
+  e.request_id = sm.context().request_id + 1;
+  EXPECT_FALSE(sm.handle(e).has_value());
+  EXPECT_EQ(sm.state(), MS::SEARCH);
+}
+
+// ---- PATH_PLANNING ----
+
+TEST_F(MissionSM, P1_path) {to_tracking_object();}
+
+TEST_F(MissionSM, P2_then_P3_object_unreachable)
+{
+  to_planning_object();
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.attempt, 2);
+  q.pickable = false;
+  expect(plan(false), "P3", MS::SEARCH);
+  EXPECT_TRUE(q.unreachable.count(7));
+}
+
+TEST_F(MissionSM, P2_footprint_collision_counts_as_failure)
+{
+  to_planning_object();
+  auto e = plan(true);
+  e.footprint_ok = false;
+  expect(e, "P2", MS::PATH_PLANNING);
+}
+
+TEST_F(MissionSM, P4_viewpoint_unreachable_skipped)
+{
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  expect(plan(false), "P4", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().viewpoint_index, 2u);
+  expect(plan(false), "P4", MS::DONE);
+}
+
+TEST_F(MissionSM, P5_no_path_to_bin)
+{
+  to_retreat_holding();
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P5", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F40_NO_PATH);
+}
+
+TEST_F(MissionSM, P6_start_occupied_unstick_once)
+{
+  to_planning_object();
+  expect(plan(false, kNav2StartOccupied), "P6", MS::PATH_PLANNING);
+  EXPECT_TRUE(sm.context().unstick);
+  EXPECT_EQ(sm.context().task.attempt, 0);
+  expect(plan(false, kNav2StartOccupied), "P2", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  EXPECT_FALSE(sm.context().unstick);
+}
+
+TEST_F(MissionSM, P7_timeout_like_no_path)
+{
+  to_planning_object();
+  expect(ev(EventType::Timeout, Module::Plan), "P7", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.attempt, 1);
+}
+
+TEST_F(MissionSM, P8_error)
+{
+  to_planning_object();
+  expect(ev(EventType::Error, Module::Plan), "P8", MS::FAULT);
+}
+
+// ---- PATH_TRACKING ----
+
+TEST_F(MissionSM, K2_to_pick) {to_pick();}
+
+TEST_F(MissionSM, K3_to_place) {to_place();}
+
+TEST_F(MissionSM, K4_viewpoint_to_search)
+{
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
+}
+
+TEST_F(MissionSM, K5_retreat_then_bin_or_bin_search)
+{
+  to_retreat_holding();
+  q.bin_known = false;
+  expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+  EXPECT_TRUE(sm.context().search_bins);
+}
+
+TEST_F(MissionSM, K6_K7_K8_replan_and_K9_exhausted)
+{
+  to_tracking_object();
+  auto t = sm.handle(ev(EventType::TrackStuck, Module::Track));
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->row, "K6");
+  EXPECT_TRUE(t->cancel_requests);
+  EXPECT_TRUE(sm.context().unstick);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Nav2Failed), "K7", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(ev(EventType::Timeout, Module::Track), "K9", MS::FAULT);  // replans used up (2)
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F41_TRACKING_FAILED);
+}
+
+TEST_F(MissionSM, K8_timeout_replans)
+{
+  to_tracking_object();
+  expect(ev(EventType::Timeout, Module::Track), "K8", MS::PATH_PLANNING);
+}
+
+TEST_F(MissionSM, K10_retreat_failure_skipped)
+{
+  to_retreat_holding();
+  expect(track(TrackOutcome::BackupFailed), "K10", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+TEST_F(MissionSM, K11_error)
+{
+  to_tracking_object();
+  expect(ev(EventType::Error, Module::Track), "K11", MS::FAULT);
+}
+
+TEST_F(MissionSM, replans_survive_replanning_of_the_same_task)
+{
+  to_fault_f41();  // would loop forever if P1 reset the counter
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F41_TRACKING_FAILED);
+}
+
+// ---- PICK ----
+
+TEST_F(MissionSM, C1_out_of_reach_then_C2)
+{
+  to_pick();
+  for (int i = 0; i < 2; ++i) {
+    expect(pick_check(CheckReason::NotInReach), "C1", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  }
+  expect(pick_check(CheckReason::NotInReach), "C2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.attempt, 1);
+}
+
+TEST_F(MissionSM, C3_not_found)
+{
+  to_pick();
+  expect(pick_check(CheckReason::NotFound), "C3", MS::SEARCH);
+  EXPECT_TRUE(q.detected.count(7));
+}
+
+TEST_F(MissionSM, C4_then_C5_cannot_grasp)
+{
+  to_pick();
+  expect(pick_check(CheckReason::CannotGrasp), "C4", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  expect(pick_check(CheckReason::CannotGrasp), "C4", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  q.pickable = false;
+  expect(pick_check(CheckReason::CannotGrasp), "C5", MS::SEARCH);
+  EXPECT_TRUE(q.unreachable.count(7));
+}
+
+TEST_F(MissionSM, C6_class_unknown_look_again)
+{
+  to_pick();
+  expect(pick_check(CheckReason::ClassUnknown), "C6", MS::PATH_PLANNING);
+  EXPECT_TRUE(sm.context().task.reobserve);
+}
+
+TEST_F(MissionSM, C7_picked_retreat_to_bin)
+{
+  to_retreat_holding();
+  EXPECT_TRUE(sm.context().holding);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Retreat);
+  EXPECT_TRUE(q.picked.count(7));
+}
+
+TEST_F(MissionSM, C7_success_wins_over_fault_code_D5)
+{
+  to_pick();
+  expect(pick_exec(true, FaultCode::F21_GRASP_MISSED), "C7", MS::PATH_TRACKING);
+}
+
+TEST_F(MissionSM, C8_three_retries_then_C9)
+{
+  to_pick();
+  for (int i = 0; i < 3; ++i) {
+    expect(pick_exec(false, FaultCode::F21_GRASP_MISSED), "C8", MS::PICK);
+  }
+  expect(pick_exec(false, FaultCode::F21_GRASP_MISSED), "C9", MS::SEARCH);
+  EXPECT_TRUE(q.unreachable.count(7));
+}
+
+TEST_F(MissionSM, C10_hardware_code)
+{
+  to_pick();
+  expect(pick_exec(false, FaultCode::H01_MOTOR_NO_RESPONSE), "C10", MS::FAULT);
+}
+
+TEST_F(MissionSM, C11_timeout_is_F90_D6)
+{
+  to_pick();
+  expect(ev(EventType::Timeout, Module::Pick), "C11", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F90_MODULE_ERROR);
+}
+
+TEST_F(MissionSM, C12_failure_without_code_is_F90_D4)
+{
+  to_pick();
+  expect(pick_exec(false, ""), "C12", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F90_MODULE_ERROR);
+}
+
+// ---- PLACE ----
+
+TEST_F(MissionSM, L1_detected_bin_not_seen)
+{
+  to_place();
+  auto e = ev(EventType::PlaceResult, Module::Place);
+  e.stage = CheckStage::Check;
+  e.reason = CheckReason::BinNotSeen;
+  expect(e, "L1", MS::SEARCH);
+  EXPECT_TRUE(q.forgotten.count(1));
+  EXPECT_TRUE(sm.context().search_bins);
+}
+
+TEST_F(MissionSM, L2_configured_bin_wrong)
+{
+  q.from_config = true;
+  to_place();
+  auto e = ev(EventType::PlaceResult, Module::Place);
+  e.stage = CheckStage::Check;
+  e.reason = CheckReason::ClassMismatch;
+  expect(e, "L2", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+}
+
+TEST_F(MissionSM, L3_placed_retreat_next)
+{
+  to_place();
+  expect(place_exec(true), "L3", MS::PATH_TRACKING);
+  EXPECT_EQ(sm.context().objects_placed, 1);
+  EXPECT_FALSE(sm.context().holding);
+  EXPECT_TRUE(q.placed.count(7));
+}
+
+TEST_F(MissionSM, L4_last_object_then_done)
+{
+  sm.context().objects_placed = 2;
+  to_place();
+  expect(place_exec(true), "L4", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K5", MS::DONE);
+}
+
+TEST_F(MissionSM, L5_fell_outside)
+{
+  to_place();
+  expect(place_exec(false, FaultCode::F31_PLACE_MISSED), "L5", MS::SEARCH);
+  EXPECT_TRUE(q.detected.count(7));
+}
+
+TEST_F(MissionSM, L6_dropped_before_bin)
+{
+  to_place();
+  expect(place_exec(false, FaultCode::F22_DROPPED), "L6", MS::FAULT);
+}
+
+TEST_F(MissionSM, L7_L8_L9)
+{
+  to_place();
+  expect(place_exec(false, FaultCode::H02_MOTOR_OVERLOAD), "L7", MS::FAULT);
+  sm.handle(ev(EventType::MissionReset));
+  to_place();
+  expect(ev(EventType::Timeout, Module::Place), "L8", MS::FAULT);
+  sm.handle(ev(EventType::MissionReset));
+  to_place();
+  expect(ev(EventType::Error, Module::Place), "L9", MS::FAULT);
+}
+
+// ---- FAULT ----
+
+TEST_F(MissionSM, R1_recovered_search)
+{
+  to_fault_f41();
+  expect(recovery(true), "R1", MS::SEARCH);
+}
+
+TEST_F(MissionSM, R1_recovered_holding_goes_to_bin)
+{
+  to_retreat_holding();
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(ev(EventType::Error, Module::Plan), "P8", MS::FAULT);
+  expect(recovery(true), "R1", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+TEST_F(MissionSM, R2_hardware_code_not_recoverable)
+{
+  to_pick();
+  expect(pick_exec(false, FaultCode::H01_MOTOR_NO_RESPONSE), "C10", MS::FAULT);
+  auto t = sm.handle(recovery(true));
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->row, "R2");
+  EXPECT_FALSE(t->run_entry);
+  EXPECT_FALSE(sm.context().recoverable);
+}
+
+TEST_F(MissionSM, R2_fault_budget)
+{
+  for (int i = 0; i < 3; ++i) {
+    if (i == 0) {
+      to_search();
+    }
+    expect(search(FaultCode::F12_CAMERA_POSE_INVALID), "S7", MS::FAULT);
+    expect(recovery(true), "R1", MS::SEARCH);
+  }
+  expect(search(FaultCode::F12_CAMERA_POSE_INVALID), "S7", MS::FAULT);
+  expect(recovery(true), "R2", MS::FAULT);
+}
+
+TEST_F(MissionSM, R3_R4_recovery_failed)
+{
+  to_fault_f41();
+  expect(recovery(false), "R3", MS::FAULT);
+  EXPECT_FALSE(sm.context().recoverable);
+  sm.handle(ev(EventType::MissionReset));
+  to_fault_f41();
+  expect(ev(EventType::Timeout, Module::Recovery), "R4", MS::FAULT);
+}
+
+// ---- DONE and a full run ----
+
+TEST_F(MissionSM, D8_done_ignores_hardware_until_reset)
+{
+  q.viewpoints = 0;
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S6", MS::DONE);
+  EXPECT_FALSE(sm.handle(ev(EventType::HwNotRun)).has_value());
+  EXPECT_FALSE(sm.handle(ev(EventType::HwRun)).has_value());
+  expect(ev(EventType::MissionReset), "G3", MS::WAIT);
+}
+
+TEST_F(MissionSM, full_run_three_objects)
+{
+  to_search();
+  q.pickable = true;
+  for (int n = 1; n <= 3; ++n) {
+    q.next_id = 10 + n;
+    expect(search(), "S1", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
+    expect(place_exec(true), n < 3 ? "L3" : "L4", MS::PATH_TRACKING);
+    if (n < 3) {
+      q.pickable = false;
+      expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+      q.pickable = true;
+    } else {
+      expect(track(TrackOutcome::Arrived), "K5", MS::DONE);
+    }
+  }
+  EXPECT_EQ(sm.context().objects_placed, 3);
+  EXPECT_EQ(q.placed.size(), 3u);
+  EXPECT_EQ(sm.context().fault_count, 0);
+}

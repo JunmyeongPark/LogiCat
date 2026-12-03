@@ -1,0 +1,488 @@
+#include "logicat_mission/state/mission_state_machine.hpp"
+
+namespace logicat_mission
+{
+
+MissionStateMachine::MissionStateMachine(MissionQueries & queries, MissionLimits limits)
+: q_(queries), limits_(limits)
+{
+}
+
+// ---- helpers ------------------------------------------------------------------------------------------
+
+std::optional<Transition> MissionStateMachine::go(
+  uint8_t to, const std::string & row, const std::string & reason, bool cancel)
+{
+  Transition t;
+  t.from = state_;
+  t.to = to;
+  t.row = row;
+  t.reason = reason;
+  t.cancel_requests = cancel;
+  if (to == MissionState::FAULT && state_ != MissionState::FAULT) {
+    ++ctx_.fault_count;  // FAULT entry (9.2.3)
+  }
+  state_ = to;
+  return t;
+}
+
+std::optional<Transition> MissionStateMachine::fault(
+  const std::string & code, const std::string & detail, const std::string & row, bool cancel)
+{
+  ctx_.fault = make_fault(code, detail);
+  return go(MissionState::FAULT, row, code + " " + detail, cancel);
+}
+
+// attempt and replans restart only when the task itself changes (9.1).
+void MissionStateMachine::set_task(const Task & t)
+{
+  const bool same = t.kind == ctx_.task.kind && t.target_id == ctx_.task.target_id;
+  Task next = t;
+  if (same) {
+    next.attempt = ctx_.task.attempt;
+    next.replans = ctx_.task.replans;
+    next.start_occupied_retried = ctx_.task.start_occupied_retried;
+  } else {
+    next.attempt = 0;
+    next.replans = 0;
+    next.start_occupied_retried = false;
+  }
+  ctx_.task = next;
+}
+
+void MissionStateMachine::set_retreat(AfterRetreat after)
+{
+  Task t;
+  t.kind = TaskKind::Retreat;
+  t.target_id = ctx_.task.target_id;
+  set_task(t);
+  ctx_.after_retreat = after;
+}
+
+// Common rule: a BIN task whose bin is unknown becomes a SEARCH for bins.
+std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::string & row, const std::string & reason)
+{
+  if (q_.knows_bin_for_held_object()) {
+    set_task(q_.bin_task());
+    ctx_.search_bins = false;
+    return go(MissionState::PATH_PLANNING, row, reason + ", to the bin");
+  }
+  ctx_.search_bins = true;
+  return go(MissionState::SEARCH, row, reason + ", bin unknown: search for bins");
+}
+
+std::optional<Transition> MissionStateMachine::next_object_or_search(
+  const std::string & row, const std::string & reason)
+{
+  if (q_.has_pickable_object()) {
+    set_task(q_.next_object_task());
+    return go(MissionState::PATH_PLANNING, row, reason + ", next object");
+  }
+  return go(MissionState::SEARCH, row, reason + ", search");
+}
+
+std::optional<Transition> MissionStateMachine::next_viewpoint_or_done(
+  const std::string & row, const std::string & reason)
+{
+  if (q_.viewpoints_left(ctx_.viewpoint_index)) {
+    set_task(q_.viewpoint_task(ctx_.viewpoint_index));
+    ++ctx_.viewpoint_index;
+    return go(MissionState::PATH_PLANNING, row, reason + ", next viewpoint");
+  }
+  return go(MissionState::DONE, row, reason + ", no viewpoint left");
+}
+
+// After a scan: S1 / S2 if there is something to do, else S5 / S6.
+std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
+{
+  if (!ctx_.holding && q_.has_pickable_object()) {
+    set_task(q_.next_object_task());
+    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S1", "object to pick");
+  }
+  if (ctx_.holding && q_.knows_bin_for_held_object()) {
+    set_task(q_.bin_task());
+    ctx_.search_bins = false;
+    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S2", "bin for the held object");
+  }
+  return next_viewpoint_or_done(q_.viewpoints_left(ctx_.viewpoint_index) ? "S5" : "S6", "nothing usable here");
+}
+
+// P2-P5 (also P7 by D1)
+std::optional<Transition> MissionStateMachine::plan_failed(const std::string & row, const std::string & why)
+{
+  auto & t = ctx_.task;
+  if ((t.kind == TaskKind::Object || t.kind == TaskKind::Bin) && t.attempt + 1 < limits_.plan_attempts) {
+    ++t.attempt;
+    return go(MissionState::PATH_PLANNING, row == "P7" ? row : "P2", why + ", next approach direction");
+  }
+  switch (t.kind) {
+    case TaskKind::Object:
+      q_.mark_unreachable(t.target_id, "no path");
+      return next_object_or_search(row == "P7" ? row : "P3", why + ", object unreachable");
+    case TaskKind::SearchViewpoint:
+      return next_viewpoint_or_done(row == "P7" ? row : "P4", why + ", viewpoint skipped");
+    case TaskKind::Bin:
+      return fault(FaultCode::F40_NO_PATH, "no path to the bin: " + why, row == "P7" ? row : "P5");
+    default:
+      return fault(FaultCode::F40_NO_PATH, why, row);
+  }
+}
+
+// C4 / C5 (and C2 when fine approach is used up)
+std::optional<Transition> MissionStateMachine::cannot_grasp(const std::string & row, const std::string & why)
+{
+  auto & t = ctx_.task;
+  if (t.attempt + 1 < limits_.plan_attempts) {
+    ++t.attempt;
+    return go(MissionState::PATH_PLANNING, row == "C2" ? row : "C4", why + ", approach from another direction");
+  }
+  q_.mark_unreachable(t.target_id, why);
+  return next_object_or_search(row == "C2" ? row : "C5", why + ", object unreachable");
+}
+
+// S3 / S4 and C6: look again from closer, or give up on the object.
+std::optional<Transition> MissionStateMachine::unclear_object(int32_t object_id, const std::string & row)
+{
+  auto & n = ctx_.reobserve_count[object_id];
+  if (n < limits_.reobserve) {
+    ++n;
+    set_task(q_.object_task(object_id));
+    ctx_.task.reobserve = true;
+    return go(MissionState::PATH_PLANNING, row == "C6" ? row : "S3", "class unclear, look again from closer");
+  }
+  q_.mark_unreachable(object_id, "class unclear");
+  if (row == "C6") {
+    return next_object_or_search(row, "class unclear, object skipped");
+  }
+  return usable_target_or_viewpoint("S4");
+}
+
+// K5 / K10
+std::optional<Transition> MissionStateMachine::after_retreat(const std::string & row)
+{
+  switch (ctx_.after_retreat) {
+    case AfterRetreat::Bin: return to_bin_or_search(row, "retreated");
+    case AfterRetreat::Done: return go(MissionState::DONE, row, "retreated, goal reached");
+    default: return next_object_or_search(row, "retreated");
+  }
+}
+
+// ---- dispatch -----------------------------------------------------------------------------------------
+
+std::optional<Transition> MissionStateMachine::handle(const Event & e)
+{
+  // Rule 9.2.2-1: module results of an older request are dropped.
+  if (e.module != Module::None && e.request_id != ctx_.request_id) {
+    return std::nullopt;
+  }
+  if (auto t = handle_global(e)) {
+    return t;
+  }
+  switch (state_) {
+    case MissionState::WAIT: return handle_wait(e);
+    case MissionState::SEARCH: return handle_search(e);
+    case MissionState::PATH_PLANNING: return handle_planning(e);
+    case MissionState::PATH_TRACKING: return handle_tracking(e);
+    case MissionState::PICK: return handle_pick(e);
+    case MissionState::PLACE: return handle_place(e);
+    case MissionState::FAULT: return handle_fault(e);
+    default: return std::nullopt;  // DONE ignores everything but G3 (D8)
+  }
+}
+
+std::optional<Transition> MissionStateMachine::handle_global(const Event & e)
+{
+  if (e.type == EventType::MissionReset) {  // G3, any state
+    const auto goal = ctx_.objects_goal;
+    ctx_ = MissionContext();
+    ctx_.objects_goal = goal;
+    return go(MissionState::WAIT, "G3", "mission reset", true);
+  }
+  if (state_ == MissionState::WAIT || state_ == MissionState::DONE) {
+    return std::nullopt;
+  }
+  if (e.type == EventType::HwNotRun) {  // G1, context kept
+    return go(MissionState::WAIT, "G1", "hardware left RUN", true);
+  }
+  if (e.type == EventType::GripLost && ctx_.holding &&
+    (state_ == MissionState::PATH_PLANNING || state_ == MissionState::PATH_TRACKING))
+  {  // G2
+    ctx_.holding = false;
+    q_.mark_detected(ctx_.held_object_id);
+    return fault(FaultCode::F22_DROPPED, "gripper empty while carrying", "G2");
+  }
+  return std::nullopt;
+}
+
+std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
+{
+  if (e.type != EventType::HwRun) {
+    return std::nullopt;
+  }
+  ctx_.fault = FaultCode();
+  ctx_.recoverable = true;
+  if (ctx_.objects_placed >= ctx_.objects_goal) {  // W1
+    return go(MissionState::DONE, "W1", "goal already reached");
+  }
+  if (q_.gripper_holds_object()) {  // W2, measured gripper wins over the context (D7)
+    ctx_.holding = true;
+    return to_bin_or_search("W2", "resume holding an object");
+  }
+  ctx_.holding = false;  // W3
+  return go(MissionState::SEARCH, "W3", "start or resume");
+}
+
+std::optional<Transition> MissionStateMachine::handle_search(const Event & e)
+{
+  if (e.module != Module::Search) {
+    return std::nullopt;
+  }
+  if (e.type == EventType::Timeout) {  // S8
+    return fault(FaultCode::F12_CAMERA_POSE_INVALID, "search timeout", "S8");
+  }
+  if (e.type == EventType::Error) {  // S9
+    return fault(FaultCode::F90_MODULE_ERROR, "search: " + e.detail, "S9");
+  }
+  if (e.type != EventType::SearchResult) {
+    return std::nullopt;
+  }
+  const auto & code = e.fault.code;
+  if (code == FaultCode::F12_CAMERA_POSE_INVALID) {  // S7
+    return fault(code, e.fault.detail, "S7", false);
+  }
+  if (code == FaultCode::F11_CLASS_UNCLEAR) {  // S3 / S4
+    return unclear_object(e.object_id, "S3");
+  }
+  if (code == FaultCode::F10_NOTHING_FOUND) {  // S5 / S6
+    return next_viewpoint_or_done(q_.viewpoints_left(ctx_.viewpoint_index) ? "S5" : "S6", "nothing found");
+  }
+  if (!code.empty()) {
+    return fault(FaultCode::F90_MODULE_ERROR, "search returned " + code, "S9");
+  }
+  return usable_target_or_viewpoint("S1");  // S1 / S2 / S5 / S6
+}
+
+std::optional<Transition> MissionStateMachine::handle_planning(const Event & e)
+{
+  if (e.module != Module::Plan) {
+    return std::nullopt;
+  }
+  if (e.type == EventType::Timeout) {  // P7 (D1: like no path)
+    return plan_failed("P7", "planning timeout");
+  }
+  if (e.type == EventType::Error) {  // P8
+    return fault(FaultCode::F90_MODULE_ERROR, "planner: " + e.detail, "P8");
+  }
+  if (e.type != EventType::PlanResult) {
+    return std::nullopt;
+  }
+  if (e.path_found && e.footprint_ok) {  // P1
+    ctx_.unstick = false;
+    return go(MissionState::PATH_TRACKING, "P1", "path found");
+  }
+  if (e.nav2_error == kNav2StartOccupied && !ctx_.task.start_occupied_retried) {  // P6 (D3)
+    ctx_.task.start_occupied_retried = true;
+    ctx_.unstick = true;
+    return go(MissionState::PATH_PLANNING, "P6", "robot on an occupied cell, unstick and plan again");
+  }
+  return plan_failed("P2", e.path_found ? "path collides with the footprint" : "no path");
+}
+
+std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
+{
+  if (e.module != Module::Track) {
+    return std::nullopt;
+  }
+  const bool retreat = ctx_.task.kind == TaskKind::Retreat;
+  if (e.type == EventType::Error) {  // K11
+    return fault(FaultCode::F90_MODULE_ERROR, "tracker: " + e.detail, "K11");
+  }
+  if (e.type == EventType::TrackResult && e.track == TrackOutcome::Arrived) {
+    switch (ctx_.task.kind) {
+      case TaskKind::Object:
+        if (ctx_.task.reobserve) {  // K1
+          ctx_.task.reobserve = false;
+          return go(MissionState::SEARCH, "K1", "arrived to look again");
+        }
+        return go(MissionState::PICK, "K2", "arrived at the object");  // K2
+      case TaskKind::Bin: return go(MissionState::PLACE, "K3", "arrived at the bin");
+      case TaskKind::SearchViewpoint: return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");
+      case TaskKind::Retreat: return after_retreat("K5");
+      default: return std::nullopt;
+    }
+  }
+  if (retreat) {  // K10: a failed retreat is skipped
+    if ((e.type == EventType::TrackResult && e.track == TrackOutcome::BackupFailed) ||
+      e.type == EventType::Timeout)
+    {
+      return after_retreat("K10");
+    }
+    return std::nullopt;
+  }
+  const bool stuck = e.type == EventType::TrackStuck;
+  const bool nav2_failed = e.type == EventType::TrackResult && e.track == TrackOutcome::Nav2Failed;
+  const bool timeout = e.type == EventType::Timeout;  // D2: like stuck
+  if (!stuck && !nav2_failed && !timeout) {
+    return std::nullopt;
+  }
+  if (ctx_.task.replans < limits_.track_replans) {  // K6 / K7 / K8
+    ++ctx_.task.replans;
+    if (stuck) {
+      ctx_.unstick = true;
+      return go(MissionState::PATH_PLANNING, "K6", "stuck, unstick and replan", true);
+    }
+    if (nav2_failed) {
+      return go(MissionState::PATH_PLANNING, "K7", "Nav2 failed, replan");
+    }
+    return go(MissionState::PATH_PLANNING, "K8", "tracking timeout, replan", true);
+  }
+  return fault(
+    FaultCode::F41_TRACKING_FAILED, stuck ? "stuck" : nav2_failed ? "Nav2 failed" : "timeout", "K9",
+    stuck || timeout);
+}
+
+std::optional<Transition> MissionStateMachine::handle_pick(const Event & e)
+{
+  if (e.module != Module::Pick) {
+    return std::nullopt;
+  }
+  const int32_t id = ctx_.task.target_id;
+  if (e.type == EventType::Timeout) {  // C11 (D6)
+    return fault(FaultCode::F90_MODULE_ERROR, "pick timeout", "C11");
+  }
+  if (e.type == EventType::Error) {  // C12
+    return fault(FaultCode::F90_MODULE_ERROR, "pick: " + e.detail, "C12");
+  }
+  if (e.type != EventType::PickResult) {
+    return std::nullopt;
+  }
+  if (is_hardware_code(e.fault.code)) {  // C10
+    ctx_.fault = e.fault;
+    return go(MissionState::FAULT, "C10", e.fault.code + " " + e.fault.detail);
+  }
+  if (e.stage == CheckStage::Check) {
+    switch (e.reason) {
+      case CheckReason::NotInReach: {
+        auto & n = ctx_.fine_approach[id];
+        if (n < limits_.fine_approach) {  // C1
+          ++n;
+          set_task(q_.object_task(id));
+          return go(MissionState::PATH_PLANNING, "C1", "out of reach, approach again");
+        }
+        return cannot_grasp("C2", "out of reach after fine approaches");  // C2
+      }
+      case CheckReason::NotFound:  // C3
+        q_.mark_detected(id);
+        return go(MissionState::SEARCH, "C3", "object not where expected");
+      case CheckReason::ClassUnknown:  // C6
+        return unclear_object(id, "C6");
+      case CheckReason::CannotGrasp:  // C4 / C5
+        return cannot_grasp("C4", "cannot grasp");
+      default:
+        return fault(FaultCode::F90_MODULE_ERROR, "pick check without a reason", "C12");
+    }
+  }
+  if (e.success) {  // C7 (D5: success wins over a fault code)
+    ctx_.holding = true;
+    ctx_.held_object_id = id;
+    q_.mark_picked(id);
+    set_retreat(AfterRetreat::Bin);
+    return go(MissionState::PATH_TRACKING, "C7", "picked, retreat");
+  }
+  if (e.fault.code == FaultCode::F21_GRASP_MISSED) {
+    auto & n = ctx_.grasp_attempts[id];
+    if (n < limits_.grasp_retries) {  // C8
+      ++n;
+      return go(MissionState::PICK, "C8", "missed, try again");
+    }
+    q_.mark_unreachable(id, "grasp failed");  // C9
+    return go(MissionState::SEARCH, "C9", "missed too often, object skipped");
+  }
+  if (e.fault.code == FaultCode::F20_CANNOT_GRASP) {
+    return cannot_grasp("C4", "cannot grasp");
+  }
+  return fault(  // D4: failure without a usable code
+    FaultCode::F90_MODULE_ERROR, "pick failed with code '" + e.fault.code + "'", "C12");
+}
+
+std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
+{
+  if (e.module != Module::Place) {
+    return std::nullopt;
+  }
+  if (e.type == EventType::Timeout) {  // L8 (D6)
+    return fault(FaultCode::F90_MODULE_ERROR, "place timeout", "L8");
+  }
+  if (e.type == EventType::Error) {  // L9
+    return fault(FaultCode::F90_MODULE_ERROR, "place: " + e.detail, "L9");
+  }
+  if (e.type != EventType::PlaceResult) {
+    return std::nullopt;
+  }
+  if (is_hardware_code(e.fault.code)) {  // L7
+    ctx_.fault = e.fault;
+    return go(MissionState::FAULT, "L7", e.fault.code + " " + e.fault.detail);
+  }
+  const int32_t bin = ctx_.task.target_id;
+  if (e.stage == CheckStage::Check) {
+    if (q_.bin_from_config(bin)) {  // L2
+      return fault(FaultCode::F30_CANNOT_PLACE, "configured bin not found or wrong class", "L2");
+    }
+    q_.forget_bin(bin);  // L1
+    ctx_.search_bins = true;
+    return go(MissionState::SEARCH, "L1", "detected bin not confirmed, search for bins");
+  }
+  if (e.success) {  // L3 / L4
+    ctx_.holding = false;
+    q_.mark_placed(ctx_.held_object_id);
+    ++ctx_.objects_placed;
+    const bool done = ctx_.objects_placed >= ctx_.objects_goal;
+    set_retreat(done ? AfterRetreat::Done : AfterRetreat::Next);
+    return go(MissionState::PATH_TRACKING, done ? "L4" : "L3", "placed, retreat");
+  }
+  if (e.fault.code == FaultCode::F31_PLACE_MISSED) {  // L5
+    ctx_.holding = false;
+    q_.mark_detected(ctx_.held_object_id);
+    return go(MissionState::SEARCH, "L5", "fell outside the bin");
+  }
+  if (e.fault.code == FaultCode::F22_DROPPED) {  // L6
+    ctx_.holding = false;
+    q_.mark_detected(ctx_.held_object_id);
+    return fault(FaultCode::F22_DROPPED, "dropped before the bin", "L6");
+  }
+  return fault(FaultCode::F90_MODULE_ERROR, "place failed with code '" + e.fault.code + "'", "L9");
+}
+
+std::optional<Transition> MissionStateMachine::handle_fault(const Event & e)
+{
+  if (e.module != Module::Recovery) {
+    return std::nullopt;
+  }
+  if (e.type == EventType::Timeout || e.type == EventType::Error ||
+    (e.type == EventType::RecoveryResult && !e.success))
+  {  // R3 / R4
+    ctx_.recoverable = false;
+    auto t = go(MissionState::FAULT, e.type == EventType::RecoveryResult ? "R3" : "R4", "recovery failed");
+    t->run_entry = false;
+    return t;
+  }
+  if (e.type != EventType::RecoveryResult) {
+    return std::nullopt;
+  }
+  const auto & code = ctx_.fault.code;
+  if (is_hardware_code(code) || code == FaultCode::F30_CANNOT_PLACE ||
+    ctx_.fault_count > limits_.faults_per_mission)
+  {  // R2
+    ctx_.recoverable = false;
+    auto t = go(MissionState::FAULT, "R2", "not recoverable (" + code + ", fault " +
+      std::to_string(ctx_.fault_count) + ")");
+    t->run_entry = false;
+    return t;
+  }
+  if (ctx_.holding) {  // R1
+    return to_bin_or_search("R1", "recovered while holding");
+  }
+  return go(MissionState::SEARCH, "R1", "recovered");
+}
+
+}  // namespace logicat_mission

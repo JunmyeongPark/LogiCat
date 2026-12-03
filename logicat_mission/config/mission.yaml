@@ -1,0 +1,54 @@
+# mission_node on the real robot (Pi). Values from real-robot measurements, docs/state-machine-design.md 2, 9.3.
+hardware_state_machine:
+  ros__parameters:
+    rate: 10.0
+    # name:type, any message resets the timer. /scan 10 Hz, /odom and /joint_states ~21 Hz (OpenCR loop).
+    watch: ["/scan:sensor_msgs/msg/LaserScan", "/odom:nav_msgs/msg/Odometry", "/joint_states:sensor_msgs/msg/JointState"]
+    watch_timeout: 0.5
+    battery:
+      enabled: true
+      topic: /battery_state          # battery_state_broadcaster, ~22 Hz
+      fault_v: 11.0                  # provisional until a full discharge curve is measured
+      warn_v: 11.2
+      window: 10.0                   # median over this many seconds
+      timeout: 1.0
+    controllers:
+      manager: /controller_manager
+      required: [joint_state_broadcaster, diff_drive_controller, arm_controller, gripper_controller]
+      drive: diff_drive_controller   # deactivated in FAULT (halts the wheels), re-activated by /hw/reset
+      drive_topics: [/odom]           # published by the drive controller (silent while it is off)
+      period: 1.0
+    localization:                    # checked for /hw/start and in RUN only (Cartographer runs on the PC)
+      enabled: true
+      parent: map
+      child: odom
+      max_age: 0.5                   # Cartographer sends map -> odom at 50 Hz over Wi-Fi
+      max_future: 0.2                # PC clock ahead of the Pi (a 0.19 s skew broke the TF on 2026-12-02)
+    camera:                          # wrist D435, checked in RUN while the mission is in SEARCH/PICK/PLACE
+      enabled: false                 # enable once the mission uses the camera on the robot
+      topic: /camera/color/camera_info
+      type: sensor_msgs/msg/CameraInfo
+      timeout: 1.0
+      mission_states: [1, 4, 5]      # MissionState SEARCH, PICK, PLACE
+    estop_topic: /estop              # std_msgs/Empty
+    # FAULT cancels every goal of these action servers (missing servers are skipped).
+    cancel_actions: [/navigate_to_pose, /navigate_through_poses, /follow_path, /compute_path_to_pose,
+                     /backup, /spin, /drive_on_heading,
+                     /arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory]
+
+planning_master:
+  ros__parameters:
+    rate: 10.0
+    objects_goal: 3
+    limits:                  # docs 9.4; a counter below its limit allows one more try
+      plan_attempts: 3       # approach directions per object/bin (0, +30, -30 deg)
+      track_replans: 2
+      reobserve: 2
+      grasp_retries: 3       # F21
+      fine_approach: 2
+      faults_per_mission: 3
+    target_planner:
+      reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
+      merge_distance: 0.05
+      # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
+      # no type in ROS parameters (the node would not start), so leave it out until there are values.
