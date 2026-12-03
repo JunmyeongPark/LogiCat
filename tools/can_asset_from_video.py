@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Build a textured 3D can asset (OBJ/MTL + USDA) from a handheld video of the can being turned.
+
+The video must show: the bottom lid, the top lid, then the can upright and turned one full turn by hand.
+Steps:
+  1. sample frames (ffmpeg, 15 fps)
+  2. find the red can in each frame, unwrap its front 120 deg (inverse orthographic) into a strip
+  3. rough per-frame rotation by ORB matching of consecutive strips, then refine each frame by registering
+     it onto the growing panorama (less drift), keep the most head-on column per angle (sharp, no ghosts)
+  4. one turn = where the barcode panel reappears (template match) -> 360 deg label texture
+  5. lids cropped from frames given on the command line (circle fit)
+  6. write a cylinder mesh with UVs: OBJ/MTL and a USDA with a cylinder collider + rigid body
+
+Example:
+  python3 tools/can_asset_from_video.py ~/Downloads/IMG_3384.MOV sim/assets/cola_can \
+      --bottom 10:260,660,205 --top 34:368,632,180
+"""
+import argparse
+import math
+import subprocess
+import tempfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+H_OUT, A_OUT = 512, 1024
+NS = A_OUT // 3                      # strip width: 120 deg of the front face
+DEG_PER_PX = 120.0 / NS
+
+
+def red_can_strip(im):
+    hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+    m = (((hsv[..., 0] < 8) | (hsv[..., 0] > 170)) & (hsv[..., 1] > 120) & (hsv[..., 2] > 60)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    x, y, w, h, a = st[1 + np.argmax(st[1:, 4])]
+    if not (h > 1.7 * w and a > 0.55 * w * h and w > 80):   # upright and mostly visible only
+        return None
+    r, cx = w / 2, x + w / 2
+    xs = (cx + r * np.sin(np.linspace(-np.pi / 3, np.pi / 3, NS))).astype(np.float32)
+    ys = np.linspace(y, y + h - 1, H_OUT).astype(np.float32)
+    mx, my = np.meshgrid(xs, ys)
+    return cv2.remap(im, mx, my, cv2.INTER_LINEAR)
+
+
+def label_texture(frames):
+    strips = [red_can_strip(cv2.imread(str(f))) for f in frames]
+    valid = [i for i, s in enumerate(strips) if s is not None]
+    print(f'upright can in {len(valid)}/{len(frames)} frames')
+    orb = cv2.ORB_create(3000)
+    bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+    gray = lambda im: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+
+    def shift(ka, da, kb, db, ox, lo, hi, bin_, min_votes):
+        if da is None or db is None:
+            return None
+        sh = np.array([ka[m.queryIdx].pt[0] + ox - kb[m.trainIdx].pt[0] for m in bf.match(da, db)
+                       if abs(kb[m.trainIdx].pt[1] - ka[m.queryIdx].pt[1]) < 12])
+        if len(sh) < min_votes:
+            return None
+        h_, e_ = np.histogram(sh, bins=np.arange(lo, hi + bin_, bin_))
+        j = np.argmax(h_)
+        if h_[j] < min_votes:
+            return None
+        return float(np.median(sh[(sh >= e_[j] - bin_ / 2) & (sh < e_[j + 1] + bin_ / 2)]))
+
+    # rough: consecutive strips (sign: content moving left = can turning toward +angle)
+    step = {}
+    for a, b in zip(valid, valid[1:]):
+        d = shift(*orb.detectAndCompute(gray(strips[a]), None), *orb.detectAndCompute(gray(strips[b]), None),
+                  0, -120, 120, 4, 6)
+        step[b] = d or 0.0
+    # refine: register each strip onto the panorama built so far
+    half = NS / 2
+    wcol = np.cos((np.arange(NS) - half) / half * np.pi / 3)
+    pano = np.zeros((H_OUT, 3 * A_OUT, 3), np.uint8)
+    pw = np.zeros(3 * A_OUT)
+
+    def paste(i, off):
+        for c in range(NS):
+            t = int(round(c - half + off)) + A_OUT
+            if wcol[c] > pw[t]:
+                pw[t] = wcol[c]
+                pano[:, t] = strips[i][:, c]
+
+    off = {valid[0]: 0.0}
+    paste(valid[0], 0.0)
+    prev = valid[0]
+    for i in valid[1:]:
+        pred = off[prev] + step[i]
+        lo = int(pred - half - 120) + A_OUT
+        win = pano[:, lo:lo + NS + 240]
+        mask = (pw[lo:lo + NS + 240][None].repeat(H_OUT, 0) > 0).astype(np.uint8) * 255
+        r = shift(*orb.detectAndCompute(gray(win), mask), *orb.detectAndCompute(gray(strips[i]), None),
+                  lo - A_OUT + half, pred - 150, pred + 150, 6, 10)
+        off[i] = pred if r is None else r
+        paste(i, off[i])
+        prev = i
+    # one full turn: the high-texture panel (barcode) reappears
+    g = gray(pano).astype(np.float32)
+    xs = np.flatnonzero(pw > 0)
+    x0, x1 = xs[0], xs[-1]
+    R = cv2.matchTemplate(g[:, x0 + 600:x1], g[:, x0 + 200:x0 + 400], cv2.TM_CCOEFF_NORMED)[0]
+    period = int(np.argmax(R)) + 400
+    print(f'one turn = {period} px (loop match {R.max():.2f}), seen {(x1 - x0) * 360 / period:.0f} deg')
+    if x1 - (x0 + 150) < period:
+        raise SystemExit('video does not cover a full turn')
+    tex = cv2.resize(pano[:, x0 + 150:x0 + 150 + period], (A_OUT, H_OUT), interpolation=cv2.INTER_AREA)
+    return tex, pano[:, x0:x1]
+
+
+def lid_texture(frame_path, guess):
+    im = cv2.imread(str(frame_path))
+    px, py, pr = guess
+    g = cv2.medianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), 5)
+    c = cv2.HoughCircles(g, cv2.HOUGH_GRADIENT, 1.2, 10, param1=100, param2=25,
+                         minRadius=int(pr * .8), maxRadius=int(pr * 1.2))
+    cs = [cc for cc in (c[0] if c is not None else []) if math.hypot(cc[0] - px, cc[1] - py) < pr * .3]
+    x, y, r = cs[0] if cs else (px, py, pr)
+    r = int(r)
+    crop = cv2.resize(im[int(y - r):int(y + r), int(x - r):int(x + r)], (512, 512))
+    mask = np.zeros((512, 512), np.uint8)
+    cv2.circle(mask, (256, 256), 255, 255, -1)
+    crop[mask == 0] = (190, 192, 196)
+    return crop
+
+
+def write_obj(out, radius, height, n=64):
+    v, vt, f = [], [], []
+    for i in range(n + 1):                       # side: u wraps, v bottom->top
+        a = 2 * math.pi * i / n
+        for z in (0., height):
+            v.append((radius * math.cos(a), radius * math.sin(a), z))
+            vt.append((i / n, z / height))
+    side = []
+    for i in range(n):
+        b = 2 * i + 1
+        side.append(((b, b), (b + 2, b + 2), (b + 3, b + 3), (b + 1, b + 1)))
+    caps = {}
+    for name, z, flip in (('bottom', 0., True), ('top', height, False)):
+        c0 = len(v) + 1
+        v.append((0, 0, z)); vt.append((.5, .5))
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            v.append((radius * math.cos(a), radius * math.sin(a), z))
+            # bottom viewed from below is mirrored in the photo -> flip u
+            vt.append((.5 - .5 * math.cos(a) if flip else .5 + .5 * math.cos(a), .5 + .5 * math.sin(a)))
+        tris = []
+        for i in range(n):
+            a_, b_ = c0 + 1 + i, c0 + 1 + (i + 1) % n
+            tri = (c0, b_, a_) if flip else (c0, a_, b_)
+            tris.append(tuple((k, k) for k in tri))
+        caps[name] = tris
+    with open(out / 'can.mtl', 'w') as fh:
+        for name in ('label', 'top', 'bottom'):
+            fh.write(f'newmtl {name}\nKd 1 1 1\nKs 0.6 0.6 0.6\nNs 80\nmap_Kd {name}.png\n\n')
+    with open(out / 'can.obj', 'w') as fh:
+        fh.write('# can asset unwrapped from video (meters, Z up, base at z=0)\nmtllib can.mtl\n')
+        fh.writelines(f'v {x:.6f} {y:.6f} {z:.6f}\n' for x, y, z in v)
+        fh.writelines(f'vt {a:.5f} {b:.5f}\n' for a, b in vt)
+        for name, faces in (('label', side), ('top', caps['top']), ('bottom', caps['bottom'])):
+            fh.write(f'g {name}\nusemtl {name}\n')
+            fh.writelines('f ' + ' '.join(f'{a}/{b}' for a, b in face) + '\n' for face in faces)
+    return v, vt, side, caps
+
+
+def write_usda(out, radius, height, mass, v, vt, side, caps):
+    def mesh(name, faces, tex, metallic):
+        idx = [a - 1 for face in faces for a, _ in face]
+        st = [vt[b - 1] for face in faces for _, b in face]
+        return f'''
+        def Mesh "{name}" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {{
+            point3f[] points = [{', '.join(f'({x:.6f}, {y:.6f}, {z:.6f})' for x, y, z in v)}]
+            int[] faceVertexCounts = [{', '.join(str(len(f)) for f in faces)}]
+            int[] faceVertexIndices = [{', '.join(map(str, idx))}]
+            texCoord2f[] primvars:st = [{', '.join(f'({a:.5f}, {b:.5f})' for a, b in st)}] (interpolation = "faceVarying")
+            uniform token subdivisionScheme = "none"
+            rel material:binding = </Can/Looks/{name}>
+        }}''', f'''
+        def Material "{name}" {{
+            token outputs:surface.connect = </Can/Looks/{name}/Surface.outputs:surface>
+            def Shader "Surface" {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = </Can/Looks/{name}/Tex.outputs:rgb>
+                float inputs:metallic = {metallic}
+                float inputs:roughness = 0.35
+                token outputs:surface
+            }}
+            def Shader "St" {{
+                uniform token info:id = "UsdPrimvarReader_float2"
+                token inputs:varname = "st"
+                float2 outputs:result
+            }}
+            def Shader "Tex" {{
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./{tex}.png@
+                float2 inputs:st.connect = </Can/Looks/{name}/St.outputs:result>
+                float3 outputs:rgb
+            }}
+        }}'''
+    parts = [mesh(n, f, t, m) for n, f, t, m in
+             (('Label', side, 'label', .3), ('Top', caps['top'], 'top', .8), ('Bottom', caps['bottom'], 'bottom', .8))]
+    meshes = [p[0] for p in parts]
+    mats = [p[1] for p in parts]
+    (out / 'can.usda').write_text(f'''#usda 1.0
+(
+    defaultPrim = "Can"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Can" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+{{
+    float physics:mass = {mass}
+    def Cylinder "Collision" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {{
+        uniform token axis = "Z"
+        double radius = {radius}
+        double height = {height}
+        uniform token purpose = "guide"
+        double3 xformOp:translate = (0, 0, {height / 2})
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Visual"
+    {{
+{''.join(meshes)}
+    }}
+    def Scope "Looks"
+    {{
+{''.join(mats)}
+    }}
+}}
+''')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('video', type=Path)
+    p.add_argument('out', type=Path)
+    p.add_argument('--bottom', required=True, help='FRAME:cx,cy,r  (15 fps frame number, lid circle guess in px)')
+    p.add_argument('--top', required=True, help='FRAME:cx,cy,r')
+    p.add_argument('--radius', type=float, default=0.0265, help='m (250 ml slim can)')
+    p.add_argument('--height', type=float, default=0.134, help='m')
+    p.add_argument('--mass', type=float, default=0.012, help='kg (empty can)')
+    a = p.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(a.video), '-vf', 'fps=15', f'{tmp}/f_%03d.jpg'], check=True)
+        frames = sorted(Path(tmp).glob('f_*.jpg'))
+        tex, pano = label_texture(frames)
+        cv2.imwrite(str(a.out / 'label.png'), tex)
+        cv2.imwrite(str(a.out / 'panorama.jpg'), pano)
+        for name, spec in (('bottom', a.bottom), ('top', a.top)):
+            fr, guess = spec.split(':')
+            cv2.imwrite(str(a.out / f'{name}.png'),
+                        lid_texture(Path(tmp) / f'f_{int(fr):03d}.jpg', [float(s) for s in guess.split(',')]))
+    v, vt, side, caps = write_obj(a.out, a.radius, a.height)
+    write_usda(a.out, a.radius, a.height, a.mass, v, vt, side, caps)
+    print('wrote', *sorted(f.name for f in a.out.iterdir()))
+
+
+if __name__ == '__main__':
+    main()

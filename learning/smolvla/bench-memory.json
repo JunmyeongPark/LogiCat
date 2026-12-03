@@ -1,0 +1,89 @@
+{
+ "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+ "total_vram_gb": 7.52703857421875,
+ "torch": "2.15.0+cu132",
+ "cams_1": {
+  "params_total_m": 450.046176,
+  "params_trainable_m": 99.880992,
+  "weights_vram_gb": 1.1267499923706055,
+  "inference": {
+   "chunk_shape": [
+    1,
+    50,
+    5
+   ],
+   "latency_ms_median": 135.4376470007992,
+   "latency_ms_max": 136.57473000057507,
+   "peak_vram_gb": 1.1718392372131348
+  },
+  "train": {
+   "1": {
+    "ok": true,
+    "loss": 2.690622568130493,
+    "peak_vram_gb": 1.9183144569396973
+   },
+   "2": {
+    "ok": true,
+    "loss": 2.9943554401397705,
+    "peak_vram_gb": 1.9303059577941895
+   },
+   "4": {
+    "ok": true,
+    "loss": 1.954946517944336,
+    "peak_vram_gb": 2.042055130004883
+   },
+   "8": {
+    "ok": true,
+    "loss": 2.9815616607666016,
+    "peak_vram_gb": 2.5359973907470703
+   },
+   "16": {
+    "ok": true,
+    "loss": 2.2549939155578613,
+    "peak_vram_gb": 3.485558032989502
+   }
+  }
+ },
+ "cams_3": {
+  "params_total_m": 450.046176,
+  "params_trainable_m": 99.880992,
+  "weights_vram_gb": 1.1267499923706055,
+  "inference": {
+   "chunk_shape": [
+    1,
+    50,
+    5
+   ],
+   "latency_ms_median": 233.1881659993087,
+   "latency_ms_max": 247.55977500171866,
+   "peak_vram_gb": 1.1957764625549316
+  },
+  "train": {
+   "1": {
+    "ok": true,
+    "loss": 3.0150716304779053,
+    "peak_vram_gb": 1.938291072845459
+   },
+   "2": {
+    "ok": true,
+    "loss": 2.607807159423828,
+    "peak_vram_gb": 2.1117749214172363
+   },
+   "4": {
+    "ok": true,
+    "loss": 2.604478120803833,
+    "peak_vram_gb": 2.6533689498901367
+   },
+   "8": {
+    "ok": true,
+    "loss": 2.167355537414551,
+    "peak_vram_gb": 3.7443509101867676
+   },
+   "16": {
+    "ok": true,
+    "loss": 2.2248470783233643,
+    "peak_vram_gb": 5.902243137359619
+   }
+  }
+ }
+}
