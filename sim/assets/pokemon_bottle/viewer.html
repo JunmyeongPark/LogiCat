@@ -30,6 +30,7 @@ const mat = {
   cap: new THREE.MeshPhysicalMaterial({color: 0xcc0d10, roughness: 0.35, clearcoat: 0.6}),
   dome: new THREE.MeshPhysicalMaterial({color: 0xf4f4f4, roughness: 0.3, clearcoat: 0.5}),
   cover: clear({color: 0xf2f8ff}),
+  ring: new THREE.MeshPhysicalMaterial({color: 0xf6f6f4, roughness: 0.4}),
   base: clear({map: tex('base.png')}),
   top: new THREE.MeshPhysicalMaterial({map: tex('top.png'), roughness: 0.15, transparent: true, opacity: 0.9}),
 };

@@ -31,6 +31,14 @@ d 1.0
 Pr 0.3
 Pm 0.0
 
+newmtl ring
+Kd 0.970 0.970 0.960
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.4
+Pm 0.0
+
 newmtl cover
 Kd 0.950 0.970 1.000
 Ks 1 1 1

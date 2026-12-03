@@ -208,11 +208,14 @@ def bottle_profile(R, H):
            ('label', [(.3, B, 0), (1.5, B, 0), (1.8, B, .25), (2.1, B, .6), (2.4, B, .88), (2.7, B, 1),  # round -> hex
                       (9.6, B, 1), (10.0, .965 * B, 1), (10.3, .92 * B, 1), (10.6, .86 * B, 1)]),          # shoulder
            ('clear', [(10.6, .86 * B, 1), (11.2, .72 * B, .5), (11.8, .58 * B, 0), (12.2, .53 * B, 0),
-                      (12.4, .53 * B, 0), (12.45, .62 * B, 0), (12.7, .62 * B, 0), (12.75, .55 * B, 0),
-                      (13.0, .55 * B, 0)]),
-           ('cap', [(13.0, .55 * B, 0), (13.1, cap_r, 0), (15.5, cap_r, 0), (15.5, 1.1, 0)]),
-           ('dome', [(15.5, 1.0, 0), (16.5, 1.0, 0), (16.68, .9, 0), (16.76, .6, 0), (16.78, 0, 0)]),   # white dome
-           ('cover', [(15.1, 1.1, 0), (16.75, 1.1, 0), (16.9, 1.03, 0), (16.98, .9, 0), (17, .75, 0)])]  # clear cover
+                      (12.75, .53 * B, 0)]),
+           # top part from IMG_3396 (proportions in px, scaled by the 10 cm-round red cap):
+           ('ring', [(12.75, .53 * B, 0), (12.75, 1.75, 0), (12.95, 1.75, 0), (12.95, .53 * B, 0)]),  # white flange
+           ('cap', [(12.95, 1.40, 0), (13.0, cap_r, 0), (13.5, cap_r, 0), (13.5, cap_r - .07, 0),     # tamper band
+                    (13.56, cap_r - .07, 0), (13.56, cap_r, -.025), (15.05, cap_r, -.025),          # groove, ribbed cap
+                    (15.05, 1.30, 0), (15.5, 1.30, 0), (15.5, 1.1, 0)]),                            # toothed collar
+           ('dome', [(15.5, 1.0, 0), (16.7, 1.0, 0), (16.74, .96, 0), (16.75, 0, 0)]),              # white insert
+           ('cover', [(15.1, 1.1, 0), (16.96, 1.1, 0), (17.0, 1.06, 0)])]                          # clear cap
     return [(mat, [(zc(z), rc(r), lab(z) if mat == 'label' else 0, h) for z, r, h in prof]) for mat, prof in seg]
 
 
@@ -221,13 +224,22 @@ def lathe(seg):
     n = len(ang) - 1
     v, vt, groups = [], [], {}
 
-    def ring_xy(r, h):
+    def ring_xy(r, h, angs=None):
+        if angs is not None:                     # round part; h < 0: vertical ribs, |h| = groove depth
+            return [(r * (1 - (-h if h < 0 and i % 2 else 0)) * math.cos(t),
+                     r * (1 - (-h if h < 0 and i % 2 else 0)) * math.sin(t)) for i, t in enumerate(angs)]
         return [((h * f + (1 - h)) * r * math.cos(t), (h * f + (1 - h)) * r * math.sin(t)) for t, f in zip(ang, shape)]
 
+    n_round = 96
+    round_ang = [2 * math.pi * i / n_round for i in range(n_round + 1)]
+    round_u = [i / n_round for i in range(n_round + 1)]
     for mat, prof in seg:
         base = len(v)
+        rnd = all(h <= 0 for *_, h in prof)
+        n = n_round if rnd else len(ang) - 1
         for z, r, tv, h in prof:
-            for (x, y), u in zip(ring_xy(r, h), us):
+            xy = ring_xy(r, h, round_ang) if rnd else ring_xy(r, h)
+            for (x, y), u in zip(xy, round_u if rnd else us):
                 v.append((x, y, z))
                 vt.append((u, tv))
         for k in range(len(prof) - 1):
@@ -238,7 +250,8 @@ def lathe(seg):
     for mat, (z, r, _, h), flip in (('base', seg[0][1][0], True), ('top', seg[-1][1][-1], False)):
         c0 = len(v) + 1
         v.append((0, 0, z)); vt.append((.5, .5))
-        xy = ring_xy(r, h)[:n]
+        n = len(ang) - 1 if h > 0 else n_round
+        xy = (ring_xy(r, h) if h > 0 else ring_xy(r, 0, round_ang))[:n]
         rmax = max(math.hypot(x, y) for x, y in xy)
         for x, y in xy:
             v.append((x, y, z))
@@ -252,7 +265,7 @@ def lathe(seg):
 
 # name: (texture or None, rgb, opacity, roughness, metallic)
 MATERIALS = {'label': ('label.png', None, 1.0, .25, 0.), 'clear': (None, (.92, .96, 1.0), .25, .05, 0.),
-             'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.96, .96, .96), 1.0, .3, 0.), 'cover': (None, (.95, .97, 1.0), .2, .03, 0.),
+             'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.96, .96, .96), 1.0, .3, 0.), 'ring': (None, (.97, .97, .96), 1.0, .4, 0.), 'cover': (None, (.95, .97, 1.0), .2, .03, 0.),
              'base': ('base.png', None, .45, .05, 0.), 'top': ('top.png', None, .8, .15, 0.)}
 
 
