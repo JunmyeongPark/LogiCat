@@ -3,7 +3,7 @@
 
 Each of the six faces is taken from the video frame where it faces the camera best: its four corners (picked
 by hand on a gridded frame, full-res px) are warped to a flat rectangle of the face's real size. The box is
-measured (cm); the straw in its plastic wrapper, glued on the back, is added as a thin translucent cylinder.
+measured (cm); the straw glued on the back is left out.
 
 Example:
   python3 tools/carton_asset_from_video.py ~/Downloads/IMG_3399.MOV sim/assets/chocoemon
@@ -57,18 +57,6 @@ def box_faces():
 UV = {'front': [(0, 0), (1, 0), (1, 1), (0, 1)], 'side_text': [(0, 0), (1, 0), (1, 1), (0, 1)],
       'back': [(0, 0), (1, 0), (1, 1), (0, 1)], 'side_barcode': [(0, 0), (1, 0), (1, 1), (0, 1)],
       'top': [(0, 1), (0, 0), (1, 0), (1, 1)], 'bottom': [(1, 1), (1, 0), (0, 0), (0, 1)]}
-
-
-def straw(n=24, r=.3, z0=3.0, z1=12.6, lean=.08):
-    """wrapped straw glued on the back face, leaning slightly; returns rings of points (cm)"""
-    import math
-    y = D / 2 + r
-    rings = []
-    for z in (z0, z1):
-        cx = lean * (z - z0)
-        rings.append([(cx + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n), z)
-                      for i in range(n)])
-    return rings
 
 
 CHAMFER_FRONT = 1.0          # the pressed corner's cut reaches this x strip width along the wide face (45 deg)
@@ -191,26 +179,8 @@ def write(out, mass):
             a_, c_ = b + 1 + i, b + 1 + (i + 1) % n
             f.append(((b, b), (a_, a_), (c_, c_)) if up else ((b, b), (c_, c_), (a_, a_)))
         groups[name] = f
-    rings = straw()
-    n = len(rings[0])
-    b = len(v) + 1
-    for ring in rings:
-        v += [(a * s, c * s, d * s) for a, c, d in ring]
-        vt += [(0, 0)] * n
-    f = []
-    for i in range(n):
-        p, q = b + i, b + (i + 1) % n
-        f.append(((p, p), (q, q), (q + n, q + n), (p + n, p + n)))
-    top = len(v) + 1
-    c = np.mean(rings[1], axis=0)
-    v.append(tuple(c * s)); vt.append((0, 0))
-    for i in range(n):                        # close the straw top
-        p, q = b + n + i, b + n + (i + 1) % n
-        f.append(((p, p), (q, q), (top, top)))
-    groups['straw'] = f
 
     mats = {k: (f'{k}.png', 1.0, .45) for k in list(FACES) + ['cut_side_text', 'cut_side_barcode']}
-    mats['straw'] = (None, .55, .1)
     with open(out / 'carton.mtl', 'w') as fh:
         for k, (tex, op, rough) in mats.items():
             fh.write(f'newmtl {k}\nKd 1 1 1\nKs .5 .5 .5\nNs 120\nd {op}\nPr {rough}\n'

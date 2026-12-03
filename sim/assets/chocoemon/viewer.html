@@ -25,7 +25,6 @@ const tex = s => { const t = tl.load(s); t.colorSpace = THREE.SRGBColorSpace; t.
 const mat = {};
 for (const k of ['front', 'back', 'side_text', 'side_barcode', 'top', 'bottom', 'cut_side_text', 'cut_side_barcode'])
   mat[k] = new THREE.MeshPhysicalMaterial({map: tex(k + '.png'), roughness: 0.45, clearcoat: 0.3});
-mat.straw = new THREE.MeshPhysicalMaterial({color: 0xf4f6fa, roughness: 0.1, transmission: 0.6, transparent: true, opacity: 0.8});
 new OBJLoader().load('carton.obj', g => {
   g.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(m => mat[m.name]) : mat[o.material.name]; });
   sc.add(g);
