@@ -23,6 +23,7 @@
 [Pi] Nav2                planner_server, controller_server(MPPI), behavior_server(BackUp), collision_monitor
 ```
 
+- 코드는 `logicat_mission` 패키지다. 실행 파일 `mission_node` 하나가 노드 두 개(`hardware_state_machine`, `planning_master`)를 띄운다(`ros2 launch logicat_mission mission.launch.py`, mock 시험은 `mock:=true`). 폴더는 `state/`(상태 기계와 공통 타입), `planning/`(planning_master, target_planner, path_planner, path_tracker), `tasks/`(search, pick, place)로 나눈다. 하위 SM(`MissionStateMachine`)은 ROS 없는 순수 로직이라 `test/`에서 전이표를 시험한다.
 - `planning_master`는 C++ rclcpp 노드 하나다. FSM은 10 Hz 타이머에서 한 번씩 진행(tick)하고, 오래 걸리는 일은 모두 비동기 action으로 요청한 뒤 결과를 다음 tick에서 확인한다. tick 안에서 기다리지 않는다.
 - 상태가 바뀔 때마다 `/mission/events`에 (시각, 이전 상태, 다음 상태, 이유)를 남긴다. 실험 기록과 디버깅의 기준 로그다.
 
@@ -42,7 +43,7 @@ stateDiagram-v2
 |---|---|
 | IDLE | 컨트롤러 active, 팔은 주행 자세, 속도 0. 하위 SM 비활성 |
 | RUN | 하위 SM 활성. 감시 항목을 계속 확인 |
-| FAULT | 래치. Nav2·팔 목표를 모두 취소하고 `diff_drive_controller`를 비활성화해 바퀴를 세운다. 팔은 토크를 유지한다(물체를 든 채일 수 있어 접지 않는다). 원인이 사라져도 `/hw/reset` 전에는 나가지 않는다 |
+| FAULT | 래치. Nav2·팔 목표를 모두 취소하고 `diff_drive_controller`를 비활성화해 바퀴를 세운다. 팔은 토크를 유지한다(물체를 든 채일 수 있어 접지 않는다). 원인이 사라져도 `/hw/reset` 전에는 나가지 않는다. 바퀴 컨트롤러가 내는 `/odom`은 FAULT 동안 끊기므로 FAULT·리셋 검사에서 빼고, 리셋 때 타이머를 새로 시작한다(빼지 않으면 리셋이 영원히 거부된다, 2026-12-03 mock 시험) |
 
 감시 항목(파라미터, 초기값은 실물 측정 기반. 코드는 7절):
 
@@ -78,11 +79,11 @@ stateDiagram-v2
     PATH_TRACKING --> PICK: 도착, task=OBJECT
     PATH_TRACKING --> PLACE: 도착, task=BIN
     PATH_TRACKING --> SEARCH: 도착, task=SEARCH_VIEWPOINT
-    PATH_TRACKING --> PATH_PLANNING: 막힘·시간 초과(재계획) / 도착, task=RETREAT(다음 task로)
-    PICK --> PATH_PLANNING: 성공 → RETREAT 후 BIN
+    PATH_TRACKING --> PATH_PLANNING: 막힘·시간 초과(재계획) / 후진 끝, 다음 task
+    PATH_TRACKING --> DONE: 후진 끝, 목표 개수 달성
+    PICK --> PATH_TRACKING: 성공 → 후진(RETREAT), 이어서 BIN
     PICK --> SEARCH: 재시도 초과
-    PLACE --> SEARCH: 성공, 남은 물체 있음
-    PLACE --> DONE: 성공, 목표 개수 달성
+    PLACE --> PATH_TRACKING: 성공 → 후진(RETREAT), 이어서 다음 물체·SEARCH·DONE
     PATH_TRACKING --> FAULT: 재계획 초과
     PLACE --> FAULT: 재시도 초과
     FAULT --> SEARCH: 복구 가능
@@ -228,6 +229,7 @@ State: FAULT | code: F21 | in: PICK | object: can
 | H01–H04 | 모터 무응답, 과부하·과열, 카메라 프레임 끊김, 배터리 | 상위 SM FAULT |
 | **H05** (추가) | `/scan`·`/odom`·`/joint_states` 끊김, 컨트롤러 비활성 | 상위 SM FAULT |
 | **H06** (추가) | `map → odom` 오래됨, PC–Pi 시각 차 0.2 s 초과 | 상위 SM FAULT |
+| **H07** (추가) | 비상 정지(`/estop`) | 상위 SM FAULT |
 | F10 | 한 번 스캔에 물체 없음 | 다음 탐색 지점. 지점 소진이면 DONE |
 | F11 | 분류 불확실(unknown·partial) | 가까이 접근해 다시 관측, 2회 뒤 건너뜀 |
 | **F12** (추가) | 카메라 자세를 못 구함(바닥 평면 맞춤 실패) | 그 각도 건너뜀, 스캔 전체가 실패하면 상위로 |
@@ -238,6 +240,7 @@ State: FAULT | code: F21 | in: PICK | object: can
 | F31 | 놓기 실패(밖으로 떨어짐) | 떨어진 물체를 새 물체로 등록하고 SEARCH |
 | F40 | 경로 없음 | 접근 방향 바꿔 3회, 이후 UNREACHABLE |
 | F41 | 추종 실패·막힘 | 회전 빼내기 후 재계획 2회, 이후 FAULT |
+| **F90** (추가, D4) | 모듈 오류: 결과 없음·거부·남이 취소·형식 오류, 집기·놓기 시간 초과 | 재시도 없이 FAULT, 복구 횟수에 포함 |
 
 ## 8. 다음 계획
 
@@ -246,10 +249,402 @@ State: FAULT | code: F21 | in: PICK | object: can
 | 1 | ~~joint1 방향 확인~~ 완료(2026-12-03): 모터 0° = 정면, 보정 없음 유지 | – | – |
 | 2 | **D9 인터페이스 합의**: `ExecutePick`/`ExecutePlace` 필드(5절)를 VLA 담당과 맞춤 | 합의된 action 정의 | 없음. VLA 계획 B0이 기다림 |
 | 3 | `logicat_interfaces` 패키지(msg·action, FAULT 코드 상수) | 초안 완료(2026-12-03). 2의 합의 결과로 고침 | – |
-| 4 | `hw_supervisor`: 감시 항목 8개, H코드, FAULT 동작 | mock bringup에서 각 항목을 끊어 FAULT·reset 시험 | 3 |
-| 5 | `planning_master` 뼈대: FSM, task, 상태 줄, `/mission/events`, 모듈은 가짜 구현 | 가짜 모듈로 3개 수거 시나리오와 F코드별 전이 단위 시험 | 3 |
+| 4 | 하드웨어 상태 기계(`logicat_mission` `hardware_state_machine`) | 완료(2026-12-03). mock 시험 `test/hardware_mock_check.py` 15항목 통과(H1–H7, W3, G1). 실물 시험 남음 | – |
+| 5 | 미션 상태 기계 전이 전부 + 단위 시험 | 완료(2026-12-03). 9.2.3의 모든 행 구현, D1–D8 제안대로. gtest 57개 통과(행마다 1개 이상 + 3개 수거 전체 시나리오). planning_master 진입 동작과 모듈은 아직 뼈대 | – |
 | 6 | path_planner·path_tracker 실물 연결(물체 없이 탐색 지점·재활용함 좌표만) | 미로에서 NORMAL·APPROACH·RETREAT, 막힘 감지 시험 | 5, footprint 줄자 확인 |
 | 7 | Smac State Lattice 전환 | 3 cm 동작 조각 파일, loop7 지도에서 계획 시간 | 동작 조각 생성 |
 | 8 | **41° 원인 시험**(VLA 계획 B3과 함께): joint4만 돌리며 바닥 평면 기울기·높이 기록 | 보정값 또는 URDF 수정 | 로봇, 회색 바닥 |
 | 9 | search 연결: 바닥 평면 기준 카메라 자세, 검출 → `map` 등록 | 실물에서 물체 위치 오차(줄자 대비) | 5, 1 |
 | 10 | pick·place 실행기 연결(SmolVLA shadow → 그리퍼만 → 전체) | VLA 계획 C1–E3과 같은 순서 | 2, 9 |
+
+## 9. 전이표 (구현 기준)
+
+이 절이 `planning_master`와 `hw_supervisor` 전이 코드의 기준이다. 3절 그림은 요약이고, 둘이 다르면 이 절을 따른다. 행 ID(G1, S1 …)는 단위 시험 이름으로 쓴다.
+
+### 9.1 하위 SM이 들고 다니는 값 (context)
+
+| 값 | 내용 |
+|---|---|
+| `task` | kind(SEARCH_VIEWPOINT/OBJECT/BIN/RETREAT), target_id, goal_pose, `attempt`(접근 방향 변형 번호) |
+| `after_retreat` | RETREAT가 끝난 뒤 할 일: BIN / NEXT(다음 물체 또는 SEARCH) / DONE |
+| `holding` | 물체를 들고 있는지, 든 물체 id |
+| `reobserve` | OBJECT task가 "가까이 가서 다시 보기"인지(F11) |
+| `viewpoint_index` | 다음 탐색 지점 번호 |
+| 시도 횟수 | 물체별 `grasp_attempts`·`reobserve_count`·미세 접근 횟수, task별 `replans`, 미션 전체 `fault_count` |
+| `unstick` | 다음 PATH_PLANNING 진입 때 먼저 회전 빼내기를 할지(K6, P6) |
+| 요청 번호 | 지금 상태가 보낸 마지막 요청의 번호(9.2.2 규칙 1) |
+| 개수 | `objects_placed`, `objects_goal` |
+| `fault` | 마지막 FaultCode, recoverable |
+
+WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. RUN으로 돌아오면 이어서 한다. `/mission/reset`만 context를 지운다.
+
+`attempt`와 `replans`는 **task가 바뀔 때만** 0으로 되돌린다. 같은 task 안에서 재계획(K6 → PATH_PLANNING → P1)할 때 되돌리면 막힘과 재계획이 끝없이 반복된다.
+
+### 9.2 하위 SM 전이
+
+상태 기계는 **이벤트**에만 반응한다. 한 행은 "이벤트 하나 + 가드"로 정해지고, 같은 이벤트라도 가드가 다르면 행을 나눈다. 정책 결정이 필요한 곳은 행에 [D번호]를 달고 9.7절에 모았다.
+
+#### 9.2.1 이벤트 목록
+
+| 이벤트 | 내는 곳 | 언제 | 내용(payload) |
+|---|---|---|---|
+| `hw.run` | `/hw/state` 구독 | 상위 SM이 RUN이 됨(바뀌는 순간 1회) | – |
+| `hw.not_run` | `/hw/state` 구독 | 상위 SM이 RUN에서 IDLE·FAULT로 바뀜 | 상위 상태, faults |
+| `mission.reset` | `/mission/reset` 서비스 | 요청 수신 | – |
+| `search.result` | search 모듈 | 스캔이 끝남(팔 이동 → 각도별 `Detect` → `map` 등록) | 물체·재활용함 목록, fault(""/F10/F11/F12) |
+| `plan.result` | path_planner | 경로 계산이 끝남(`ComputePathToPose` + 경로 위 footprint 검사) | 경로 유무, Nav2 오류 코드, footprint 검사 결과 |
+| `track.result` | path_tracker | 추종 action이 끝남 | ARRIVED / NAV2_FAILED(Nav2 오류 코드) / BACKUP_FAILED |
+| `track.stuck` | path_tracker 감시 | 추종 중 MPPI 출력(`/cmd_vel_nav`) ≠ 0인데 `/cmd_vel` ≈ 0이 `track.stuck_time` 이상 | – |
+| `pick.result` | pick 모듈 | 검사에서 멈췄거나 `ExecutePick` 결과 수신 | stage(CHECK/EXECUTE), success, fault, 검사 실패 이유(NOT_IN_REACH/NOT_FOUND/CLASS_UNKNOWN/CANNOT_GRASP) |
+| `place.result` | place 모듈 | 검사에서 멈췄거나 `ExecutePlace` 결과 수신 | stage, success, fault, 검사 실패 이유(BIN_NOT_SEEN/CLASS_MISMATCH) |
+| `recovery.result` | FAULT 복구 동작 | 팔 자세 이동이 끝남 | ok / failed |
+| `grip.lost` | 그리퍼 감시 | `holding`인데 그리퍼 위치가 닫힌 값(−0.010 m) + `grip.empty_margin` 이하 | – |
+| `<모듈>.timeout` | planning_master 타이머 | 요청을 보낸 뒤 그 상태의 제한 시간이 지남. 낸 뒤 요청을 취소한다 | – |
+| `<모듈>.error` | 결과 해석(9.2.2) | 결과가 없거나 앞뒤가 안 맞음: 서버 없음, 요청 거부, 외부에서 취소·중단, 형식 오류 | 이유 |
+
+`<모듈>`은 search, plan, track, pick, place, recovery다.
+
+#### 9.2.2 결과 해석 규칙
+
+1. **요청 번호:** 요청마다 번호를 붙인다. 지금 상태가 보낸 마지막 요청이 아닌 결과(이미 지나간 요청)는 버린다.
+2. **자기 취소는 이벤트가 아니다:** planning_master가 스스로 취소한 요청(G1, G3, timeout)의 결과는 버린다. 취소의 원인 이벤트(`hw.not_run` 등)로 이미 전이했기 때문이다.
+3. **남이 끊은 요청은 `<모듈>.error`:** 서버가 2 s 안에 응답하지 않음, 요청 거부, planning_master가 취소하지 않았는데 취소·중단됨.
+4. **success와 fault가 어긋난 결과:** `success=true`인데 fault가 있으면 success를 따르고 경고를 남긴다[D5]. `success=false`인데 fault가 비었으면 `<모듈>.error`[D4].
+5. **H 코드가 결과에 오면** 항상 FAULT로 가고, FAULT에서 복구하지 않는다(R2). 상위 SM도 같은 고장을 따로 감지할 수 있다.
+6. **timeout 기준:** 요청을 보낸 시각부터 잰다. 상태 안에서 요청을 다시 보내면(C7 등) 다시 잰다.
+
+#### 9.2.3 상태별 전이
+
+"동작"은 전이할 때 한 번 한다. 상태에 들어갈 때 하는 일(진입 동작)은 상태 이름 옆에 적었다. 공통 규칙: task를 BIN으로 정할 때 그 종류의 재활용함 위치를 모르면 대신 SEARCH(`detect_bins`)로 간다.
+
+**전체** (G1·G2는 WAIT·DONE 제외, G3은 모든 상태)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| G1 | `hw.not_run` | – | 진행 중 요청 모두 취소, 차체 정지. 팔은 그대로(토크 유지) | WAIT |
+| G2 | `grip.lost` | 상태가 PATH_PLANNING·PATH_TRACKING | `holding` 해제, 그 물체를 DETECTED(위치 모름)로, fault F22 | FAULT |
+| G3 | `mission.reset` | – | 진행 중 요청 모두 취소, context 지움 | WAIT |
+
+**WAIT** (진입: 없음)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| W1 | `hw.run` | `objects_placed ≥ objects_goal` | – | DONE |
+| W2 | `hw.run` | 그리퍼에 물체가 있음(실측)[D7] | `holding` 확정, task = BIN | PATH_PLANNING |
+| W3 | `hw.run` | 그 밖 | `holding` 해제 | SEARCH |
+
+**SEARCH** (진입: search 모듈 요청. 재활용함 위치가 필요하고 모르면 `detect_bins`)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| S1 | `search.result` | fault "" ∧ 안 들고 있음 ∧ 집을 물체 있음(CONFIRMED, unknown 아님, UNREACHABLE 아님) | target_planner가 고름, task = OBJECT | PATH_PLANNING |
+| S2 | `search.result` | fault "" ∧ `holding` ∧ 그 종류 재활용함을 앎 | task = BIN | PATH_PLANNING |
+| S3 | `search.result` | fault F11 ∧ 그 물체 `reobserve_count < search.max_reobserve` | task = OBJECT + `reobserve`, `reobserve_count`++ | PATH_PLANNING |
+| S4 | `search.result` | fault F11 ∧ 다시 보기 소진 | 그 물체를 UNREACHABLE(분류 불가)로, 이어서 S5·S6 판단 | S5·S6 |
+| S5 | `search.result` | (fault F10 ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 남음 | `viewpoint_index`++, task = SEARCH_VIEWPOINT | PATH_PLANNING |
+| S6 | `search.result` | (fault F10 ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 없음 | 결과 보고 | DONE |
+| S7 | `search.result` | fault F12 | fault F12 | FAULT |
+| S8 | `search.timeout` | – | 요청 취소, fault F12(detail: timeout) | FAULT |
+| S9 | `search.error` | – | fault F90[D4] | FAULT |
+
+**PATH_PLANNING** (진입: `unstick` 표시가 있으면 먼저 돌 수 있는 방향으로 회전 빼내기(실패해도 계속), 그다음 경로 요청. OBJECT·BIN은 `attempt`번째 접근 방향(0°, +30°, −30°, +60°, −60°). RETREAT는 이 상태를 거치지 않는다)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| P1 | `plan.result` | 경로 있음 ∧ footprint 검사 통과 | `unstick` 표시 지움 | PATH_TRACKING |
+| P2 | `plan.result` | 실패(경로 없음 ∨ footprint 실패) ∧ Nav2 코드 ≠ START_OCCUPIED ∧ task ∈ {OBJECT, BIN} ∧ `attempt + 1 < plan.max_attempts` | `attempt`++ | PATH_PLANNING(다시) |
+| P3 | `plan.result` | 실패 ∧ task OBJECT ∧ 소진 | 물체를 UNREACHABLE로. 다른 집을 물체가 있으면 task = OBJECT | PATH_PLANNING / 없으면 SEARCH |
+| P4 | `plan.result` | 실패 ∧ task SEARCH_VIEWPOINT | 그 지점 건너뜀, `viewpoint_index`++ | PATH_PLANNING / 지점 없으면 DONE |
+| P5 | `plan.result` | 실패 ∧ task BIN ∧ 소진 | fault F40 | FAULT |
+| P6 | `plan.result` | Nav2 코드 = START_OCCUPIED(로봇이 장애물 칸 위) ∧ 처음[D3] | `unstick` 표시 | PATH_PLANNING(다시) |
+| P7 | `plan.timeout` | – | 요청 취소, `plan.result` 실패와 같게 P2–P5로[D1] | P2–P5 |
+| P8 | `plan.error` | – | fault F90 | FAULT |
+
+**PATH_TRACKING** (진입: OBJECT·BIN은 남은 거리 `approach.distance`까지 NORMAL, 그 뒤 APPROACH. SEARCH_VIEWPOINT는 NORMAL. RETREAT는 Nav2 `BackUp`으로 `retreat.distance`)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| K1 | `track.result` | ARRIVED ∧ task OBJECT ∧ `reobserve` | – | SEARCH(제자리, 좁은 각도) |
+| K2 | `track.result` | ARRIVED ∧ task OBJECT | – | PICK |
+| K3 | `track.result` | ARRIVED ∧ task BIN | – | PLACE |
+| K4 | `track.result` | ARRIVED ∧ task SEARCH_VIEWPOINT | – | SEARCH |
+| K5 | `track.result` | ARRIVED ∧ task RETREAT | `after_retreat`가 BIN이면 task = BIN / NEXT면 집을 물체가 있으면 task = OBJECT / DONE | PATH_PLANNING / SEARCH / DONE |
+| K6 | `track.stuck` | task ≠ RETREAT ∧ `replans < track.max_replans` | 추종 취소, `unstick` 표시, `replans`++ | PATH_PLANNING |
+| K7 | `track.result` | NAV2_FAILED ∧ task ≠ RETREAT ∧ `replans < track.max_replans` | `replans`++ | PATH_PLANNING |
+| K8 | `track.timeout` | task ≠ RETREAT ∧ `replans < track.max_replans` | 추종 취소, `replans`++[D2] | PATH_PLANNING |
+| K9 | `track.stuck` / `track.result` NAV2_FAILED / `track.timeout` | task ≠ RETREAT ∧ `replans` 소진 | (timeout이면 추종 취소) fault F41 | FAULT |
+| K10 | `track.result` BACKUP_FAILED / `track.timeout` | task RETREAT | 후퇴를 건너뛰고 기록, 이어서 K5와 같게 | K5와 같음 |
+| K11 | `track.error` | – | fault F90 | FAULT |
+
+**PICK** (진입: pick 모듈 요청: 차체 정지 대기 → 다시 관측 → 집기 가능 검사 → 통과하면 `ExecutePick`)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| C1 | `pick.result` | CHECK ∧ NOT_IN_REACH ∧ 미세 접근 < `pick.max_fine_approach` | 새 관측으로 접근 자세 다시 계산, task = OBJECT(같은 물체), 미세 접근++ | PATH_PLANNING |
+| C2 | `pick.result` | CHECK ∧ NOT_IN_REACH ∧ 미세 접근 소진 | F20으로 보고 C4·C5와 같게 | C4·C5 |
+| C3 | `pick.result` | CHECK ∧ NOT_FOUND | 물체를 DETECTED(옮겨짐)로 | SEARCH(제자리) |
+| C4 | `pick.result` | CHECK ∧ CANNOT_GRASP(F20) ∧ `attempt + 1 < plan.max_attempts` | `attempt`++(다른 방향에서 접근) | PATH_PLANNING |
+| C5 | `pick.result` | CHECK ∧ F20 ∧ 소진 | 물체를 UNREACHABLE로, 이어서 P3과 같게 | PATH_PLANNING / SEARCH |
+| C6 | `pick.result` | CHECK ∧ CLASS_UNKNOWN | S3·S4와 같게 | PATH_PLANNING / S5·S6 |
+| C7 | `pick.result` | EXECUTE ∧ success | `holding`, 물체 PICKED, 팔을 운반 자세로, task = RETREAT, `after_retreat` = BIN | PATH_TRACKING |
+| C8 | `pick.result` | EXECUTE ∧ F21 ∧ `grasp_attempts < pick.max_attempts` | `grasp_attempts`++, 다시 요청 | PICK(다시) |
+| C9 | `pick.result` | EXECUTE ∧ F21 ∧ 소진 | 물체를 UNREACHABLE(집기 실패)로, 팔을 주행 자세로 | SEARCH(제자리) |
+| C10 | `pick.result` | fault가 H 코드 | – | FAULT |
+| C11 | `pick.timeout` | – | 요청(실행기 포함) 취소, fault F90(detail: timeout)[D6] | FAULT |
+| C12 | `pick.error` | – | fault F90 | FAULT |
+
+**PLACE** (진입: place 모듈 요청: 놓기 가능 검사 → 통과하면 `ExecutePlace`)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| L1 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 재활용함 출처가 검출 | 그 재활용함 삭제, `detect_bins` | SEARCH |
+| L2 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 출처가 설정 | fault F30(설정 좌표가 틀림) | FAULT |
+| L3 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 < objects_goal` | `holding` 해제, 물체 PLACED, `objects_placed`++, task = RETREAT, `after_retreat` = NEXT | PATH_TRACKING |
+| L4 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 ≥ objects_goal` | 같음, `after_retreat` = DONE | PATH_TRACKING |
+| L5 | `place.result` | EXECUTE ∧ F31 | `holding` 해제, 떨어진 물체를 새 물체(DETECTED)로 | SEARCH(제자리) |
+| L6 | `place.result` | EXECUTE ∧ F22 | G2와 같게 | FAULT |
+| L7 | `place.result` | fault가 H 코드 | – | FAULT |
+| L8 | `place.timeout` | – | 요청 취소, fault F90(detail: timeout)[D6] | FAULT |
+| L9 | `place.error` | – | fault F90 | FAULT |
+
+**FAULT** (진입: 진행 중 요청 모두 취소, 차체 정지, `fault_count`++, 상태 줄 기록, 복구 요청: 들고 있으면 팔을 운반 자세로, 아니면 주행 자세로)
+
+| ID | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|
+| R1 | `recovery.result` | ok ∧ F 코드(F30 제외) ∧ `fault_count ≤ fault.max_per_mission` | – | `holding`이면 task = BIN → PATH_PLANNING, 아니면 SEARCH(제자리) |
+| R2 | `recovery.result` | ok ∧ (H 코드 ∨ F30 ∨ 횟수 초과) | `recoverable` = false 발행 → 상위 SM이 FAULT로 가고 G1로 WAIT | FAULT 유지 |
+| R3 | `recovery.result` | failed | 같음 | FAULT 유지 |
+| R4 | `recovery.timeout` / `recovery.error` | – | 같음 | FAULT 유지 |
+
+**DONE** (진입: 팔을 주행 자세로, 결과 보고). `hw.not_run`·`hw.run`에는 반응하지 않는다[D8]. 다음 미션은 G3(`mission.reset`).
+
+### 9.3 상위 SM 전이
+
+| ID | 상태 | 이벤트 | 가드 | 동작 | 다음 |
+|---|---|---|---|---|---|
+| H1 | IDLE | `/hw/start` | 감시 항목 모두 정상 | – | RUN |
+| H2 | IDLE | `/hw/start` | 하나라도 비정상 | 거부, 응답에 이유 | IDLE |
+| H3 | RUN | `/hw/stop` | – | – (하위 SM은 G1) | IDLE |
+| H4 | IDLE·RUN | 감시 항목 위반(H01–H06) | – | FAULT 진입 동작 | FAULT |
+| H5 | RUN | 하위 SM `recoverable` = false | – | FAULT 진입 동작, 하위 SM의 코드를 그대로 기록 | FAULT |
+| H6 | FAULT | `/hw/reset` | 감시 항목 모두 정상 | `diff_drive_controller` 다시 활성화 | IDLE |
+| H7 | FAULT | `/hw/reset` | 비정상 남음 | 거부, 응답에 이유 | FAULT |
+
+FAULT 진입 동작: Nav2 목표 취소, `diff_drive_controller` 비활성화(바퀴 정지), 팔 토크 유지, `HwState.faults` 발행. 감시 항목이 정상으로 돌아와도 스스로 나가지 않는다(래치).
+
+### 9.4 파라미터 (초기값)
+
+| 이름 | 값 | 근거 |
+|---|---|---|
+| `objects_goal` | 3 | 미션 |
+| `search.joint1_angles` | −60, −30, 0, 30, 60° | |
+| `search.settle` / `search.detect_timeout` / `search.timeout` | 0.5 s / 5 s / 60 s | 검출 0.28 s + 분류 0.82 s(팀 실험) |
+| `search.max_reobserve` | 2 | |
+| `plan.max_attempts` / `plan.timeout` | 3 / 2 s | 접근 방향 0°, ±30°부터 |
+| `approach.distance` / `approach.tolerance` | 0.30 m / 0.02 m, 0.05 rad | 손 닿는 범위가 7 cm 폭 |
+| `track.max_replans` / `track.stuck_time` | 2 / 2 s | 12-02 loop7 교착 패턴 |
+| `track.timeout` | max(30 s, 3 × 경로 길이 / 0.08 m/s) | |
+| `retreat.distance` / `retreat.speed` | 0.20 m / 0.05 m/s | 후방 ±19° 사각 |
+| `pick.reach_x` / `pick.reach_y` | 0.13–0.20 m / ±0.05 m (`base_link`) | joint1 축에서 0.22–0.29 m(시뮬) |
+| `pick.still` | 0.005 m/s, 0.01 rad/s, 0.5 s 이상 | |
+| `pick.max_attempts` / `pick.max_fine_approach` / `pick.timeout` | 3 / 2 / 30 s | F21 3회(팀 초안) |
+| `place.timeout` | 30 s | |
+| `grip.empty_margin` | 0.002 m | 닫힌 값 −0.010 m 대비 |
+| `fault.max_per_mission` | 3 | |
+
+### 9.5 상태 줄
+
+팀 초안 형식(`State`가 먼저, `키: 값`을 `|`로 연결)을 따른다.
+
+| 상태 | 예 |
+|---|---|
+| WAIT | `State: WAIT \| hw: IDLE \| placed: 1/3` |
+| SEARCH | `State: SEARCH \| step: 3/5 \| viewpoint: 2/4 \| found: can, carton` |
+| PATH_PLANNING | `State: PATH_PLANNING \| task: object \| object: can \| attempt: 2` |
+| PATH_TRACKING | `State: PATH_TRACKING \| task: bin \| bin: plastic \| mode: approach \| remaining: 0.25 m` |
+| PICK | `State: PICK \| object: can \| target: 0.16 m, left 3 deg \| attempt: 1` |
+| PLACE | `State: PLACE \| object: bottle \| bin: plastic` |
+| FAULT | `State: FAULT \| code: F21 \| in: PICK \| object: can` |
+| DONE | `State: DONE \| placed: 3/3` |
+
+### 9.6 전이표를 만들며 드러난 미정 사항
+
+| 항목 | 문제 | 제안 |
+|---|---|---|
+| 운반 자세 | 물체를 든 채 주행할 팔 자세가 없다. 이 자세가 footprint를 넘으면 경로 계획과 충돌 감시가 틀린다 | 운반 자세를 정하고 그 자세의 footprint를 따로 둔다(Nav2 footprint를 task에 따라 바꿈) |
+| 들고 재활용함 찾기 | 든 물체가 손목 카메라를 가릴 수 있어 S2(들고 SEARCH)가 안 될 수 있다 | 재활용함은 설정 좌표를 기본으로. 탐색은 들기 전에 미리 해 둔다 |
+| 상위 FAULT 중 든 물체 | 토크를 유지하지만 배터리 방전이면 결국 놓친다 | 사람이 꺼내는 절차를 운영 문서에 둔다 |
+| 집기 실패 물체 | C8에서 UNREACHABLE로 두면 그 물체는 끝까지 안 집는다 | 다른 물체를 다 처리한 뒤 한 번 더 시도할지 정한다 |
+| 후퇴 사각 | LiDAR가 후방 ±19°를 못 본다 | `BackUp` 충돌 검사(비용 지도 기억)만 믿는다. 0.20 m, 0.05 m/s로 제한 |
+
+### 9.7 정책 결정이 필요한 항목
+
+9.2절에서 [D번호]로 표시한 곳이다. **2026-12-03: 모두 제안대로 적용해 구현했다**(`logicat_mission` `mission_state_machine`). 바꾸면 해당 행만 고친다.
+
+| 번호 | 질문 | 제안 | 이유 |
+|---|---|---|---|
+| D1 | 경로 계산 시간 초과(`plan.timeout`)를 경로 없음(F40)과 똑같이 볼까? | 예. 접근 방향을 바꿔 다시 계산 | Pi에서 계산이 길어지는 것도 목표가 어렵다는 뜻 |
+| D2 | 추종 시간 초과(`track.timeout`)를 막힘(F41)과 똑같이 재계획할까? | 예 | 둘 다 "가고 있는데 못 감" |
+| D3 | 로봇이 장애물 칸 위에 있다(START_OCCUPIED)고 나오면? | 접근 방향을 바꾸지 않고, 빼내기 1회 후 다시 계산. 두 번째면 P2–P5 | 접근 방향을 바꿔도 출발점 문제는 안 풀림 |
+| D4 | 결과가 없음·거부·남이 취소·`success=false`인데 fault 없음은? | 새 코드 **F90(모듈 오류)** 으로 바로 FAULT(재시도 없음). `FaultCode.msg`에 추가 | 실행기·서버 버그나 통신 문제라 같은 요청을 다시 해도 같을 가능성이 큼. 복구 횟수에는 포함 |
+| D5 | `success=true`인데 fault가 있으면? | success를 따르고 경고 기록 | 동작은 됐으니 미션은 진행 |
+| D6 | 집기·놓기 시간 초과는 어떤 코드? | F90(detail: timeout) | 빈손(F21)인지 아닌지 모름. 복구 단계에서 그리퍼로 확인 |
+| D7 | 중단(WAIT) 뒤 다시 RUN이 되면 "들고 있음"은 무엇을 믿을까? | 그리퍼 실측을 믿음(context보다 우선) | 중단 중 사람이 물체를 꺼냈을 수 있음 |
+| D8 | DONE에서 상위 SM이 멈췄다 다시 켜지면? | DONE 유지. 새 미션은 `/mission/reset` | 끝난 미션이 저절로 다시 시작하면 안 됨 |
+
+## 10. 동작 흐름 한눈에 보기
+
+9절 전이표를 그림과 표로 요약했다. 화살표의 글자(W3, S1, K5 …)는 9절의 행 ID이고, 자세한 가드는 9절에 있다. 3절 그림보다 이 절과 9절이 최신이다(2026-12-03 구현 기준).
+
+### 10.1 두 상태 기계의 관계
+
+- **하위 SM은 상위 SM이 RUN일 때만 움직인다.** RUN을 벗어나면 하던 요청을 모두 취소하고 WAIT에서 기다린다(G1). 이때 context는 지우지 않는다.
+- **하위 SM이 스스로 복구하지 못하면** `recoverable = false`를 내고(R2–R4), 상위 SM이 FAULT로 바퀴를 세운다(H5).
+- **다시 움직이려면 사람이** 원인을 없애고 `/hw/reset` → `/hw/start`를 보낸다.
+
+```mermaid
+flowchart LR
+    OP(["운영자"])
+    subgraph HW["상위 SM · hardware_state_machine"]
+        direction TB
+        H_IDLE["IDLE"] -->|"H1 /hw/start, 점검 통과"| H_RUN["RUN"]
+        H_RUN -->|"H3 /hw/stop"| H_IDLE
+        H_RUN -->|"H4 감시 위반·비상 정지<br/>H5 미션 복구 불가"| H_FAULT["FAULT (래치)"]
+        H_IDLE -->|"H4"| H_FAULT
+        H_FAULT -->|"H6 /hw/reset, 원인 해소"| H_IDLE
+    end
+    subgraph MS["하위 SM · planning_master"]
+        M["WAIT → SEARCH → … → DONE"]
+    end
+    OP -->|"/hw/start · /hw/stop · /hw/reset"| HW
+    OP -->|"/mission/reset (G3)"| MS
+    H_RUN -.->|"RUN 진입: hw.run (W1–W3)<br/>RUN 이탈: hw.not_run (G1 → WAIT)"| M
+    M -.->|"recoverable = false (R2–R4)"| H_RUN
+```
+
+### 10.2 정상 흐름
+
+같은 상태(PATH_PLANNING, PATH_TRACKING)가 task에 따라 여러 번 나와서 상자를 나눠 그렸다. 후진(RETREAT)은 PATH_PLANNING을 거치지 않고 바로 PATH_TRACKING(`BackUp`)으로 간다.
+
+```mermaid
+flowchart TD
+    W(["WAIT"]) -->|"W3 hw.run"| S["SEARCH<br/>팔 회전 스캔, 물체 등록"]
+    S -->|"S1 집을 물체 있음<br/>task = OBJECT"| PO["PATH_PLANNING<br/>물체 앞 접근 자세로 경로"]
+    PO -->|"P1"| TO["PATH_TRACKING<br/>NORMAL → APPROACH"]
+    TO -->|"K2 도착"| C["PICK<br/>검사 → ExecutePick"]
+    C -->|"C7 잡음<br/>task = RETREAT, 다음 BIN"| R1["PATH_TRACKING<br/>후진 0.20 m"]
+    R1 -->|"K5 task = BIN"| PB["PATH_PLANNING<br/>재활용함 앞 경로"]
+    PB -->|"P1"| TBIN["PATH_TRACKING<br/>NORMAL → APPROACH"]
+    TBIN -->|"K3 도착"| L["PLACE<br/>검사 → ExecutePlace"]
+    L -->|"L3 넣음 / L4 목표 개수 달성<br/>task = RETREAT"| R2["PATH_TRACKING<br/>후진 0.20 m"]
+    R2 -->|"K5 이미 찾은 물체 있음"| PO
+    R2 -->|"K5 집을 물체 없음"| S
+    R2 -->|"K5 L4 뒤"| D(["DONE"])
+    S -->|"S5 못 찾음<br/>task = SEARCH_VIEWPOINT"| PV["PATH_PLANNING → PATH_TRACKING<br/>다음 탐색 지점으로"]
+    PV -->|"P1 → K4 도착"| S
+    S -->|"S6 탐색 지점 소진"| D
+```
+
+물체 3개를 모두 넣는 순서(단위 시험 `full_run_three_objects`와 같다):
+
+```
+시작     W3: WAIT → SEARCH
+물체 1   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L3 → K5   → SEARCH
+물체 2   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L3 → K5   → SEARCH
+물체 3   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L4 → K5   → DONE
+```
+
+- 한 줄의 뜻: S1 → P1 → K2 물체까지 가기, C7 집음, K5 후진 끝, P1 → K3 재활용함까지 가기, L3·L4 넣음, K5 후진 끝.
+- 물체 1·2 뒤에 SEARCH로 가는 것은 시험에서 "이미 찾아 둔 물체 없음"으로 둔 경우다. 찾아 둔 물체가 있으면 K5에서 바로 PATH_PLANNING(task = OBJECT)으로 가고 S1을 건너뛴다.
+
+재활용함 위치를 모르면 K5(task = BIN) 대신 SEARCH(`detect_bins`)로 가서 재활용함부터 찾는다(9.2.3 공통 규칙).
+
+### 10.3 실패하면 어디로 가나
+
+한도는 `config/mission.yaml`의 `planning_master.limits.*`다. 한도를 넘어도 대부분은 그 대상만 건너뛰고 미션을 계속한다. FAULT로 가는 것은 표의 마지막 열에 FAULT가 적힌 경우뿐이다.
+
+| 상태 | 실패 | 다시 시도 (한도) | 한도를 넘으면 |
+|---|---|---|---|
+| SEARCH | 물체 없음(F10) | – | 다음 탐색 지점(S5). 지점이 없으면 DONE(S6) |
+| SEARCH | 종류 불확실(F11) | 가까이 가서 다시 보기(S3 → K1 → SEARCH, `reobserve` 2회) | 그 물체 건너뜀(S4) |
+| SEARCH | 카메라 자세 실패(F12), 시간 초과, 모듈 오류 | – | FAULT(S7–S9) |
+| PATH_PLANNING | 경로 없음, 경로가 footprint와 충돌, 시간 초과 | 접근 방향 바꿈(P2·P7, `plan_attempts` 3방향) | 물체는 건너뜀(P3), 탐색 지점도 건너뜀(P4), 재활용함은 FAULT F40(P5) |
+| PATH_PLANNING | 출발점이 장애물 칸(START_OCCUPIED) | 회전 빼내기 후 같은 방향으로 다시 계산(P6, 1회) | 위 줄과 같음 |
+| PATH_TRACKING | 막힘, Nav2 실패, 시간 초과 | 재계획(K6–K8, `track_replans` 2회). 막힘이면 회전 빼내기 먼저 | FAULT F41(K9) |
+| PATH_TRACKING | 후진 실패 | – | 후진을 건너뛰고 다음 단계로(K10) |
+| PICK | 손이 닿지 않음 | 접근 자세를 다시 계산해 접근(C1, `fine_approach` 2회) | 잡기 불가와 같게(C2) |
+| PICK | 잡기 불가(F20) | 다른 방향에서 접근(C4, `plan_attempts` 3방향) | 그 물체 건너뜀(C5) |
+| PICK | 빈손(F21) | 제자리에서 다시 집기(C8, `grasp_retries` 3회) | 그 물체 건너뜀, SEARCH(C9) |
+| PICK | 물체가 그 자리에 없음 / 종류 불확실 | SEARCH(C3) / 다시 보기(C6) | 다시 보기 소진이면 건너뜀 |
+| PLACE | 재활용함이 안 보임·종류가 다름 | 검출로 찾은 재활용함이면 지우고 다시 찾기(L1) | 설정 좌표의 재활용함이면 FAULT F30(L2) |
+| PLACE | 밖으로 떨어짐(F31) | 떨어진 물체를 새 물체로 등록, SEARCH(L5) | – |
+| 운반 중 | 떨어뜨림(F22) | – | FAULT(G2, L6) |
+| PICK·PLACE | 시간 초과, 모듈 오류(F90), H 코드 | – | FAULT(C10–C12, L7–L9) |
+
+- 접근 방향 순서는 0°, +30°, −30°(한도 3). 같은 task 안에서 PATH_PLANNING 실패(P2)와 잡기 불가(C4)가 이 번호를 함께 쓴다.
+- "건너뜀"은 target_planner가 그 물체를 UNREACHABLE로 표시한다는 뜻이다. 그다음은 이미 찾은 다른 물체가 있으면 그쪽으로, 없으면 SEARCH로 간다.
+
+### 10.4 FAULT에서 다시 움직이기까지
+
+```mermaid
+flowchart TD
+    F["하위 SM FAULT<br/>요청 취소 · 정지 · 팔 자세 복구"] -->|"R1 복구됨, F 코드, 3회 이내"| B{"들고 있나?"}
+    B -->|"예"| PB["PATH_PLANNING 재활용함으로<br/>(위치 모르면 SEARCH)"]
+    B -->|"아니오"| SS["SEARCH 제자리"]
+    F -->|"R2 H 코드·F30·4번째 고장<br/>R3·R4 복구 실패"| NR["FAULT 유지<br/>recoverable = false"]
+    NR -->|"H5"| HF["상위 SM FAULT<br/>action 취소, 바퀴 컨트롤러 끔"]
+    HV["감시 위반·비상 정지"] -->|"H4"| HF
+    HF -->|"hw.not_run → G1"| WT(["하위 SM WAIT<br/>context 유지"])
+    WT --> MAN["사람이 원인 제거<br/>/hw/reset (H6) → IDLE<br/>/hw/start (H1) → RUN"]
+    MAN -->|"hw.run"| WW{"W1–W3"}
+    WW -->|"W1 목표 개수 달성"| DN(["DONE"])
+    WW -->|"W2 그리퍼에 물체 있음(실측)"| PB
+    WW -->|"W3"| SS
+```
+
+- 하위 SM FAULT 중에도 상위 SM은 RUN이다. 하위 SM이 혼자 복구를 시도하고, 못 할 때만 상위로 올린다.
+- 고장 횟수(`fault_count`)는 WAIT를 거쳐도 남는다. 지우는 것은 `/mission/reset`(G3)뿐이다.
+- `/mission/reset`은 어느 상태에서든 요청을 모두 취소하고 context를 지운 뒤 WAIT로 간다. 상위 SM이 RUN이면 다음 `hw.run`을 기다리므로, 다시 시작하려면 `/hw/stop` → `/hw/start`를 보낸다.
+
+### 10.5 상태마다 하는 일과 돌아오는 이벤트
+
+| 상태 | 맡는 모듈 | 실제로 부르는 것 | 돌아오는 이벤트 |
+|---|---|---|---|
+| WAIT | – | – | `hw.run` |
+| SEARCH | search | 팔 관측 자세, joint1 회전, PC `Detect`, `map` 좌표로 등록 | `search.result` |
+| PATH_PLANNING | path_planner | (`unstick`이면 회전 빼내기) Nav2 `ComputePathToPose`, footprint 검사 | `plan.result` |
+| PATH_TRACKING | path_tracker | Nav2 `FollowPath`(NORMAL·APPROACH) 또는 `BackUp`(RETREAT), 막힘 감시 | `track.result`, `track.stuck` |
+| PICK | pick | 정지 대기, 다시 관측, 집기 가능 검사, PC `ExecutePick` | `pick.result` |
+| PLACE | place | 놓기 가능 검사, PC `ExecutePlace` | `place.result` |
+| FAULT | (planning_master) | 요청 취소, 정지, 팔을 운반 또는 주행 자세로 | `recovery.result` |
+| DONE | – | 팔을 주행 자세로, 결과 보고 | `/mission/reset`만 받음 |
+
+모든 상태에서 제한 시간이 지나면 `<모듈>.timeout`, 결과가 비정상이면 `<모듈>.error`가 온다(9.2.1).
+
+### 10.6 코드 안에서 이벤트가 지나는 길
+
+```
+ 모듈 결과 (EventSink)       /hw/state 구독              /mission/reset 서비스
+ search·planner·tracker·     RUN 진입 → hw.run           → mission.reset
+ pick·place                  RUN 이탈 → hw.not_run
+        └───────────────────────────┼───────────────────────────┘
+                                    ▼
+                 PlanningMaster::post()  → 이벤트 큐 (mutex)
+                                    │  tick() 10 Hz, 큐를 한 번에 비움
+                                    ▼
+                 MissionStateMachine::handle(Event)       ROS 없는 순수 로직, gtest 대상
+                    ├ 지난 요청의 결과면 버림 (request_id, 9.2.2 규칙 1)
+                    ├ 전체 행 G1–G3 → 상태별 행
+                    └ 맞는 행이 없으면 무시 (nullopt)
+                                    │  Transition {from, to, row, reason, cancel_requests, run_entry}
+                                    ▼
+                 PlanningMaster::apply()
+                    ├ cancel_requests → 모든 모듈 cancel()
+                    ├ /mission/events 발행 (행 ID와 이유)
+                    ├ run_entry → enter(to): 새 request_id, 새 상태의 모듈 start()   ← TODO
+                    └ /mission/state 발행 (transient local)
+```
+
+- 지금(2026-12-03)은 `enter()`와 상태별 timeout 타이머가 비어 있다. 그래서 실제로 움직이는 것은 상위 SM과 WAIT의 전이뿐이고, 나머지 전이는 단위 시험에서만 확인했다.
+- R2–R4는 `run_entry = false`라서 FAULT에 머물러도 복구를 다시 하지 않는다.
+
