@@ -24,3 +24,22 @@ def test_driver_order_is_reordered_to_dataset_order():
 def test_missing_joint_fails_loudly():
     with pytest.raises(KeyError):
         state_from_joint_states(["joint1", "joint2"], [0.0, 0.0])
+
+
+def test_chunk_limits_and_nan():
+    from live_ros import check_chunk
+    lower, upper = np.array([-1.0, -1, -1, -1, -0.01]), np.array([1.0, 1, 1, 1, 0.019])
+    chunk = np.array([[0, 0, 0, 0, 0.0], [1.5, 0, 0, 0, 0.0], [np.nan, 0, 0, 0, 0.0]])
+    nan, out = check_chunk(chunk, lower, upper)
+    assert nan.tolist() == [False, False, True]
+    assert out.any(axis=1).tolist() == [False, True, False] and out[1, 0]
+
+
+def test_urdf_limits_reads_driver_limits(tmp_path):
+    from live_ros import urdf_limits
+    f = tmp_path / "r.urdf"
+    f.write_text('<robot name="r">' + "".join(
+        f'<joint name="{j}" type="revolute"><limit lower="-{i + 1}" upper="{i + 1}"/></joint>'
+        for i, j in enumerate(["joint1", "joint2", "joint3", "joint4", "gripper_left_joint"])) + "</robot>")
+    lo, hi = urdf_limits(f)
+    assert lo.tolist() == [-1, -2, -3, -4, -5] and hi.tolist() == [1, 2, 3, 4, 5]
