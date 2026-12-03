@@ -40,3 +40,24 @@ def test_grasp_point_reaches_the_can_axis():
     q = teacher.target(tc)
     r, z, _ = t.fk(*q[1:4])
     assert abs(r - (.25 + .004)) < 1e-6 and abs(z - teacher.z_grasp) < 1e-6
+
+
+def test_sim_gripper_follows_measured_jaw_width():
+    from can_teacher_ik import GRIP_CLOSED, GRIP_OPEN, grip_cmd_to_sim, grip_sim_to_cmd
+    width = lambda q: 2000 * q + 35.5  # URDF finger geometry, mm
+    assert abs(width(grip_cmd_to_sim(GRIP_CLOSED)) - 16) < 1e-6
+    assert abs(width(grip_cmd_to_sim(0.012)) - 65.25) < 1e-6  # real jaw is wider than the URDF line (59.5 mm)
+    assert abs(width(grip_cmd_to_sim(GRIP_OPEN)) - 73) < 1e-6
+    assert GRIP_CLOSED <= grip_cmd_to_sim(GRIP_OPEN) <= GRIP_OPEN  # stays inside the sim joint limits
+    for cmd in (-0.010, -0.004, 0.0068, 0.012, 0.0145):
+        assert abs(grip_sim_to_cmd(grip_cmd_to_sim(cmd)) - cmd) < 1e-9
+
+
+def test_asset_table_matches_files_and_weights():
+    from can_teacher_ik import OBJECTS
+    root = Path(__file__).resolve().parents[1] / 'sim' / 'assets'
+    weights = (root / 'weights.txt').read_text()
+    for name, o in OBJECTS.items():
+        assert all((root / u).is_file() for u in o['usd']), name
+        assert o['cls'] in ('can', 'bottle', 'carton')
+        assert f"{round(o['mass'] * 1000)} g" in weights

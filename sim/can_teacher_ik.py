@@ -19,6 +19,26 @@ OBS_POSE = np.array([0.0, -0.18, -0.74, 1.33])
 # centred on the reachable floor (x ~ 0.19 m, i.e. 0.27 m from the joint1 axis). Sim-defined; check on the robot.
 PICK_VIEW_POSE = np.array([0.0, -0.52, 0.46, 0.78])
 GRIP_OPEN, GRIP_CLOSED = 0.019, -0.010              # gripper_left_joint limits (m)
+# Real jaw width (mm, inner faces at the fingertips) per gripper command (m), measured with calipers on pa28's robot
+# (docs/gripper-grasp-test/2026-12-03-jaw-width). The jaw is fully open from ~0.015; 0.012 is the mean of 65.5 and 65,
+# and the flat top (72-75 mm measured) is kept slightly rising so the map stays invertible.
+GRIP_CMD_TABLE = np.array([-0.010, -0.002, 0.005, 0.009, 0.012, 0.015, 0.019])
+GRIP_WIDTH_MM = np.array([16.0, 30.0, 47.0, 58.0, 65.25, 72.5, 73.0])
+# URDF fingers sit at +-(0.021 + q) m; the inner faces are 6.5 mm closer (fitted): width_mm = 2000 q + 35.5
+URDF_WIDTH_AT_ZERO_MM = 35.5
+
+
+def grip_cmd_to_sim(cmd):
+    """Gripper command (real robot units, m) -> sim prismatic joint position giving the real jaw width."""
+    width = np.interp(cmd, GRIP_CMD_TABLE, GRIP_WIDTH_MM)
+    return (width - URDF_WIDTH_AT_ZERO_MM) / 2000.0
+
+
+def grip_sim_to_cmd(q):
+    """Sim prismatic joint position -> the gripper command the real robot would report for that jaw width."""
+    return np.interp(2000.0 * np.asarray(q) + URDF_WIDTH_AT_ZERO_MM, GRIP_WIDTH_MM, GRIP_CMD_TABLE)
+
+
 LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.38], [-0.567, 2.083]])
 # link5 -> camera_color_optical_frame from the URDF (tools/camera_pose.py chain, factory depth->colour extrinsics)
 L5_CAM = np.array([[0.00024, -0.49724, 0.86762, 0.04786], [-0.99996, -0.00811, -0.00437, 0.03227],
@@ -56,17 +76,35 @@ def smooth(t):
     return t * t * (3 - 2 * t)
 
 
+# sim/assets objects (team assets, masses measured empty, sim/assets/weights.txt). body_top: height of the part the
+# fingers may close on (bottle: below the shoulder, not the cap); None = the asset's own height (crushed cokes differ).
+# The jaws close across the radial direction, so a carton is turned to put its 35 mm side between them.
+OBJECTS = {
+    'cola_can': dict(usd=['cola_can/can.usda'], cls='can', mass=.010, body_top=None, spin='random'),
+    'coke': dict(usd=[f'coke/coke_{i}.usda' for i in range(6)], cls='can', mass=.010, body_top=None, spin='random'),
+    'pokemon_bottle': dict(usd=['pokemon_bottle/bottle.usda'], cls='bottle', mass=.033, body_top=.125, spin='random'),
+    'chocoemon': dict(usd=['chocoemon/carton.usda'], cls='carton', mass=.010, body_top=None, spin='radial'),
+    'matchaemon': dict(usd=['matchaemon/carton.usda'], cls='carton', mass=.010, body_top=None, spin='radial'),
+}
+
+
+def top_grasp_height(body_top, rng):
+    """Premise 4 (grasp the upper part): finger centre 25-40 mm below the top of the graspable body.
+    shortcut: provisional until D8 fixes per-object heights."""
+    return body_top - rng.uniform(.025, .040)
+
+
 class Teacher:
     """Waypoints in (yaw, r, z, pitch, grip); the arm follows straight lines in that space with IK at every step."""
 
     PHASES = [('reach', 1.8), ('approach', 1.0), ('close', 0.7), ('lift', 1.0), ('hold', 0.5)]
 
-    def __init__(self, start_q, can_xy, rng):
+    def __init__(self, start_q, can_xy, rng, z_grasp=None):
         self.start_q = start_q.copy()
         dx, dy = can_xy[0] - J1_X, can_xy[1]
         self.yaw = math.atan2(dy, dx)
         self.r_can = math.hypot(dx, dy)
-        self.z_grasp = rng.uniform(.075, .100)
+        self.z_grasp = rng.uniform(.075, .100) if z_grasp is None else z_grasp
         self.pitch = rng.uniform(.45, .72)
         r0, z0, p0 = fk(*start_q[1:4])
         self.waypoints = [

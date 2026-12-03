@@ -34,6 +34,10 @@ parser.add_argument('--robot-dir', type=Path, help='cache for the imported robot
 parser.add_argument('--depth-every', type=int, default=0, help='also save aligned depth every N steps (0: first frame only)')
 parser.add_argument('--show', action='store_true')
 parser.add_argument('--near-clip', type=float, default=.04, help='m; hides the D435 body/bracket the lens sits in')
+parser.add_argument('--object', help='sim/assets object instead of the drawn can: ' + ', '.join(
+    ['cola_can', 'coke', 'pokemon_bottle', 'chocoemon', 'matchaemon']))
+parser.add_argument('--gray-floor', action='store_true', help='plain mid-grey floor (no colour randomization)')
+parser.add_argument('--overview', action='store_true', help='also save a third-person view per step (for people)')
 args = parser.parse_args()
 args.output = args.output.resolve()
 (args.output / 'episodes').mkdir(parents=True, exist_ok=True)
@@ -49,8 +53,10 @@ from PIL import Image, ImageDraw, ImageFont
 from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from can_teacher_ik import (CAN_H, CAN_R, CX, CY, FX, GRIP_CLOSED, H, J1_X, JOINTS, L5_CAM,  # noqa: E402
-                            PICK_VIEW_POSE, Teacher, W)
+from can_teacher_ik import (CAN_H, CAN_R, CX, CY, FX, GRIP_CLOSED, H, J1_X, JOINTS, L5_CAM, OBJECTS,  # noqa: E402
+                            PICK_VIEW_POSE, Teacher, W, grip_cmd_to_sim, grip_sim_to_cmd, top_grasp_height)
+
+ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
 def label_texture(path, rng):
@@ -149,6 +155,21 @@ def build_can(stage, label_png):
     return str(root.GetPath()), mass
 
 
+def load_asset(stage, usd, mass_kg, friction_mat):
+    """Reference a sim/assets object (rigid body at its default prim, origin at the bottom centre) as /World/Can."""
+    prim = stage.DefinePrim('/World/Can', 'Xform')
+    prim.GetReferences().AddReference(str(ASSETS / usd))
+    UsdGeom.Xformable(prim).AddTranslateOp().Set(Gf.Vec3d(1.5, 0, 0))  # parked until the first reset
+    mass = UsdPhysics.MassAPI.Apply(prim)
+    mass.CreateMassAttr(mass_kg)
+    for p in Usd.PrimRange(prim):
+        if p.HasAPI(UsdPhysics.CollisionAPI):
+            UsdShade.MaterialBindingAPI.Apply(p).Bind(friction_mat, materialPurpose='physics')
+    box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render', 'guide']).ComputeLocalBound(prim)
+    height = float(box.ComputeAlignedRange().GetMax()[2])
+    return str(prim.GetPath()), mass, height
+
+
 def import_robot():
     out = (args.robot_dir or args.urdf.parent / 'robot_usd').resolve()
     asset = out / 'waffle.usda'
@@ -245,10 +266,37 @@ def main():
     rgb.attach(product)
     depth = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane')
     depth.attach(product)
-    label_png = assets / 'can_label_000.png'
-    label_texture(label_png, rng)
-    can_path, can_mass = build_can(stage, label_png)
-    label_file = UsdShade.Shader(stage.GetPrimAtPath('/World/Looks/CanLabel/Tex')).GetInput('file')
+    obj = OBJECTS[args.object] if args.object else None
+    if obj:  # one variant per run (coke has six); varying it per episode would mean re-referencing the prim
+        usd = obj['usd'][int(rng.integers(len(obj['usd'])))]
+        grip_mat = UsdShade.Material.Define(stage, '/World/Looks/ObjectPhysics')
+        gapi = UsdPhysics.MaterialAPI.Apply(grip_mat.GetPrim())
+        gapi.CreateStaticFrictionAttr(.7)
+        gapi.CreateDynamicFrictionAttr(.6)
+        can_path, can_mass, obj_height = load_asset(stage, usd, obj['mass'], grip_mat)
+        body_top = obj['body_top'] or obj_height
+        task = f"pick up the {obj['cls']}"
+        label_png = None
+    else:
+        label_png = assets / 'can_label_000.png'
+        label_texture(label_png, rng)
+        can_path, can_mass = build_can(stage, label_png)
+        label_file = UsdShade.Shader(stage.GetPrimAtPath('/World/Looks/CanLabel/Tex')).GetInput('file')
+        usd, task = None, 'pick up the can'
+    if args.overview:  # behind-left of the robot, looking at the pick area
+        over = UsdGeom.Camera.Define(stage, '/World/Overview')
+        eye, at = np.array([-.30, .60, .55]), np.array([.15, 0., .06])
+        back = (eye - at) / np.linalg.norm(eye - at)  # USD camera looks down -Z with +Y up
+        right = np.cross([0., 0., 1.], back)
+        right /= np.linalg.norm(right)
+        cam_to_world = np.eye(4)
+        cam_to_world[:3, :3] = np.column_stack([right, np.cross(back, right), back])
+        cam_to_world[:3, 3] = eye
+        over.AddTransformOp().Set(gf_matrix(cam_to_world))
+        over.CreateFocalLengthAttr(22.)
+        over.CreateClippingRangeAttr(Gf.Vec2f(.05, 100.))  # USD default near clip is 1 m: the robot would vanish
+        over_rgb = rep.AnnotatorRegistry.get_annotator('rgb')
+        over_rgb.attach(rep.create.render_product(str(over.GetPath()), (W, H)))
 
     clock = omni.timeline.get_timeline_interface()
     clock.set_target_framerate(60)
@@ -278,8 +326,8 @@ def main():
     t_start = time.time()
     for ep in range(args.episodes):
         # ---- randomize ----
-        g = rng.uniform(.18, .55)
-        tint = rng.uniform(-.03, .03, 3)
+        g = .5 if args.gray_floor else rng.uniform(.18, .55)
+        tint = np.zeros(3) if args.gray_floor else rng.uniform(-.03, .03, 3)
         floor_rgb = np.clip(g + tint, 0, 1)
         floor_shader.GetInput('diffuseColor').Set(Gf.Vec3f(*floor_rgb.tolist()))
         floor_shader.GetInput('roughness').Set(float(rng.uniform(.4, .95)))
@@ -287,33 +335,36 @@ def main():
         dome.CreateColorAttr(Gf.Vec3f(*np.clip(1 + rng.uniform(-.08, .08, 3), 0, 1).tolist()))
         sun.CreateIntensityAttr(float(rng.uniform(0, 1500)))
         sun_rot.Set(Gf.Vec3f(float(rng.uniform(-50, 50)), float(rng.uniform(-50, 50)), 0))
-        if ep % 10 == 9:  # new label variant (shade, wave phase) every 10 episodes; never rewrite a file in use
+        if label_png and ep % 10 == 9:  # new label variant (shade, wave phase) every 10 episodes; never rewrite a file in use
             label_png = assets / f'can_label_{ep // 10 + 1:03d}.png'
             label_texture(label_png, rng)
             label_file.Set(str(label_png))
-        mass = float(rng.uniform(.011, .018))
+        mass = obj['mass'] if obj else float(rng.uniform(.011, .018))
         can_mass.GetMassAttr().Set(mass)
         r_can = rng.uniform(.225, .285)
         bearing = rng.uniform(-.38, .38)
         can_xy = np.array([J1_X + r_can * math.cos(bearing), r_can * math.sin(bearing)])
         spin = rng.uniform(-math.pi, math.pi)
+        if obj and obj['spin'] == 'radial':  # carton: long side along the approach, 35 mm side between the jaws
+            spin = bearing + rng.normal(0, .05) + math.pi * rng.integers(2)
         start = np.concatenate([PICK_VIEW_POSE + rng.normal(0, [.03, .02, .02, .02]), [GRIP_CLOSED]])
         # ---- reset ----
         body.set_world_poses(home_p, home_q)
         body.set_velocities([0.] * 3, [0.] * 3)
         dof = zeros.copy()
-        dof[0, controls] = start
-        dof[0, right] = GRIP_CLOSED
+        # gripper: commands are real-robot units; the sim fingers move to the measured real jaw width
+        dof[0, controls] = [*start[:4], grip_cmd_to_sim(GRIP_CLOSED)]
+        dof[0, right] = grip_cmd_to_sim(GRIP_CLOSED)
         body.set_dof_positions(dof)
         body.set_dof_velocities(zeros)
-        body.set_dof_position_targets(start.tolist(), dof_indices=controls)
-        body.set_dof_position_targets([GRIP_CLOSED], dof_indices=right)
+        body.set_dof_position_targets([*start[:4], grip_cmd_to_sim(GRIP_CLOSED)], dof_indices=controls)
+        body.set_dof_position_targets([grip_cmd_to_sim(GRIP_CLOSED)], dof_indices=right)
         body.set_dof_velocity_targets([0., 0.], dof_indices=wheels)
         can.set_world_poses([[*can_xy, .001]], [[math.cos(spin / 2), 0., 0., math.sin(spin / 2)]])
         can.set_velocities([0.] * 3, [0.] * 3)
         advance(.6)
         can_p0 = can.get_world_poses()[0].numpy()[0].astype(float)
-        teacher = Teacher(start[:4], can_p0[:2], rng)
+        teacher = Teacher(start[:4], can_p0[:2], rng, top_grasp_height(body_top, rng) if obj else None)
         epdir = args.output / 'episodes' / f'ep_{ep:05d}'
         (epdir / 'rgb').mkdir(parents=True, exist_ok=True)
         states, actions, stamps = [], [], []
@@ -328,13 +379,19 @@ def main():
             if k == 0 or (args.depth_every and k % args.depth_every == 0):
                 d = np.nan_to_num(np.asarray(depth.get_data(), dtype=np.float32), posinf=0.)
                 Image.fromarray(np.clip(d * 1000, 0, 65535).astype(np.uint16)).save(epdir / f'depth_{k:03d}.png')
+            if args.overview:
+                (epdir / 'overview').mkdir(exist_ok=True)
+                Image.fromarray(np.asarray(over_rgb.get_data())[:, :, :3]).save(epdir / 'overview' / f'{k:03d}.jpg',
+                                                                              quality=85)
             q = body.get_dof_positions(dof_indices=controls).numpy()[0].astype(float)
+            q[4] = grip_sim_to_cmd(q[4])
             target = teacher.target(t + dt)
             states.append(q)
             actions.append(target)
             stamps.append(t)
-            body.set_dof_position_targets(target.tolist(), dof_indices=controls)
-            body.set_dof_position_targets([float(target[4])], dof_indices=right)
+            g_sim = float(grip_cmd_to_sim(target[4]))
+            body.set_dof_position_targets([*target[:4], g_sim], dof_indices=controls)
+            body.set_dof_position_targets([g_sim], dof_indices=right)
             advance(dt)
             max_lift = max(max_lift, float(can.get_world_poses()[0].numpy()[0, 2] - can_p0[2]))
         can_p1 = can.get_world_poses()[0].numpy()[0].astype(float)
@@ -346,12 +403,13 @@ def main():
         T_wrist[:3, :3], T_wrist[:3, 3] = quat_wxyz_to_matrix(wq), wp
         np.savez_compressed(epdir / 'data.npz', state=np.array(states, np.float32),
                             action=np.array(actions, np.float32), timestamp=np.array(stamps, np.float32))
-        meta = dict(episode=ep, success=held, task='pick up the can', fps=args.fps, frames=n_steps,
+        meta = dict(episode=ep, success=held, task=task, object=args.object or 'drawn_can', object_usd=usd,
+                    gripper='real jaw width (grip_cmd_to_sim)', fps=args.fps, frames=n_steps,
                     joints=JOINTS, can_start=can_p0.tolist(), can_end=can_p1.tolist(), lifted_m=float(lifted),
                     max_lift_m=max_lift, can_spin_rad=spin, can_mass_kg=mass, can_r_from_joint1_m=r_can,
                     can_bearing_rad=bearing, grasp_height_m=teacher.z_grasp, grasp_pitch_rad=teacher.pitch,
                     ik_worst_cosine=teacher.worst_cos, start_pose=start.tolist(), floor_rgb=floor_rgb.tolist(),
-                    label=label_png.name, camera_K=[FX, 0, CX, 0, FX, CY, 0, 0, 1],
+                    label=label_png.name if label_png else None, camera_K=[FX, 0, CX, 0, FX, CY, 0, 0, 1],
                     link5_to_camera=L5_CAM.tolist(), end_wrist_pose=T_wrist.tolist())
         (epdir / 'meta.json').write_text(json.dumps(meta, indent=1))
         summary.append(dict(episode=ep, success=held, lifted_m=float(lifted), r=r_can, bearing=bearing))
