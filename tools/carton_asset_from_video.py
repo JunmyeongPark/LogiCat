@@ -33,7 +33,7 @@ FACES = {
 
 # Matcha-emong (same carton): one photo per face (IMG_3400..3405), corners TL, TR, BR, BL in full-res px
 PHOTO_FACES = {
-    'front': (0, [(928, 832), (1828, 820), (1800, 3080), (960, 3080)], (W, H)),
+    'front': (0, [(944, 832), (1828, 820), (1800, 3080), (976, 3080)], (W, H)),   # left edge inside the white side
     'side_text': (1, [(1032, 628), (1850, 608), (1820, 3432), (1048, 3400)], (D, H)),
     'back': (2, [(760, 600), (1968, 592), (1928, 3392), (820, 3392)], (W, H)),
     'side_barcode': (3, [(948, 880), (1792, 828), (1832, 3740), (1048, 3720)], (D, H)),
