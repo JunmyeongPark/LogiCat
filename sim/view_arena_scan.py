@@ -1,9 +1,15 @@
-"""스캔(또는 --usd로 준) 장면을 Isaac Sim 창으로 연다. F8: 충돌 형상 표시 켜기/끄기, F9: 스캔 메시(보이는 면) 숨기기/보이기."""
+"""주행 구역 장면을 Isaac Sim 창으로 열고 로봇·콜라 캔을 무작위로 놓는다.
+F8: 충돌 형상 표시 켜기/끄기, F9: 장면(보이는 면) 숨기기/보이기, F10: 다시 무작위 배치."""
 import argparse
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
+ap.add_argument('--layout', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/layout.yaml')
+ap.add_argument('--robot', type=Path, default=Path.home() / 'waffle_mpx/simulation/waffle.usda')
+ap.add_argument('--can', type=Path, default=Path(__file__).resolve().parent / 'assets/cola_can/can.usda')
+ap.add_argument('--cans', type=int, default=5)
+ap.add_argument('--seed', type=int, default=None)
 args = ap.parse_args()
 
 from isaacsim import SimulationApp
@@ -24,6 +30,30 @@ UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
 UsdGeom.SetStageMetersPerUnit(stage, 1.0)
 UsdPhysics.Scene.Define(stage, '/physicsScene')
 stage.DefinePrim('/World/Arena').GetReferences().AddReference(str(USD))
+from arena_random import sample_poses
+
+
+def place(prim_path, pose):
+    x = UsdGeom.XformCommonAPI(stage.GetPrimAtPath(prim_path))
+    x.SetTranslate(Gf.Vec3d(pose[0], pose[1], 0.0))
+    x.SetRotate(Gf.Vec3f(0, 0, pose[2]))
+
+
+UsdGeom.Xform.Define(stage, '/World/Robot').GetPrim().GetReferences().AddReference(str(args.robot))
+for i in range(args.cans):
+    UsdGeom.Xform.Define(stage, f'/World/Can_{i}').GetPrim().GetReferences().AddReference(str(args.can))
+seed = [args.seed]
+
+
+def shuffle():
+    robot, cans = sample_poses(args.layout, args.cans, seed=seed[0])
+    seed[0] = None if seed[0] is None else seed[0] + 1
+    place('/World/Robot', robot)
+    for i, c in enumerate(cans):
+        place(f'/World/Can_{i}', c)
+
+
+shuffle()
 UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
 cam = UsdGeom.Camera.Define(stage, '/World/View')
 xf = UsdGeom.XformCommonAPI(cam)
@@ -48,12 +78,14 @@ def on_key(e):
     elif e.input == carb.input.KeyboardInput.F9:
         vis = mesh.ComputeVisibility()
         (mesh.MakeVisible if vis == UsdGeom.Tokens.invisible else mesh.MakeInvisible)()
+    elif e.input == carb.input.KeyboardInput.F10:
+        shuffle()
     return True
 
 
 kb = omni.appwindow.get_default_app_window().get_keyboard()
 sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
-print('F8 충돌 형상, F9 스캔 메시 숨김')
+print('F8 충돌 형상, F9 장면 숨김, F10 다시 배치')
 while app.is_running():
     app.update()
 app.close()
