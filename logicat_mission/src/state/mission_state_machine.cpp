@@ -247,6 +247,10 @@ std::optional<Transition> MissionStateMachine::handle_search(const Event & e)
     return std::nullopt;
   }
   const auto & code = e.fault.code;
+  if (is_hardware_code(code)) {  // S10 (rule 9.2.2-5): e.g. H03 camera stopped, no recovery (R2)
+    ctx_.fault = e.fault;
+    return go(MissionState::FAULT, "S10", code + " " + e.fault.detail);
+  }
   if (code == FaultCode::F12_CAMERA_POSE_INVALID) {  // S7
     return fault(code, e.fault.detail, "S7", false);
   }
