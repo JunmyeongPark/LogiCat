@@ -12,7 +12,7 @@
 - **다음 작업은 아래 "진행 현황"의 맨 위 미완료 항목이다.** A1 완료. B3(FK 41°)과 A4는 팔·그리퍼가 움직여서 사용자가 로봇 앞에 있을 때 한다.
 - **아직 안 정해진 것:** D4(내려놓을 곳)는 팀원과 상의 중이다. B0은 D4·D6이 정해질 때까지 시작하지 않는다.
 - **로봇을 움직이는 단계는 직접 실행하지 않는다.** 사용자가 지켜보며 실행하도록 전체 명령을 알려 주고 결과를 받는다. 사용자가 시키지 않은 팔 동작은 추가하지 않는다.
-- **Pi 작업 환경:** 작업공간 `~/LogiCat_ws`, `source ~/LogiCat_ws/install/setup.bash`. ssh로 ROS 토픽을 볼 때는 `export ROS_DOMAIN_ID=28`. 그리퍼 작업 브랜치는 `feat/gripper-current`.
+- **Pi 작업 환경:** 작업공간 `~/LogiCat_ws`, `source ~/LogiCat_ws/install/setup.bash`. ssh로 ROS 토픽을 볼 때는 `export ROS_DOMAIN_ID=28`. VLA·그리퍼·드라이버 작업 브랜치는 모두 `control/vla`(Pi도 이 브랜치).
 - 각 단계를 마치면 이 문서의 해당 행에 결과와 날짜를 적고, 단계마다 따로 커밋한다.
 - **실행·검증·테스트 기록은 이 폴더(`docs/vla-control/`)에 report로 남긴다.** 예: `docs/vla-control/<날짜>-<단계>/report.md`와 그 아래 그림·원본 데이터. 이 계획 문서의 해당 행에서 report로 링크한다.
 
@@ -25,8 +25,8 @@
 - ○ **A2** 실물 상태·영상 입력 (위치·yaw 입력 부분은 D9 대기)
 - ○ **A4** 쥠 판단 (그리퍼, 사용자 실행)
 - ✅ **B3** FK 41° 원인 (2026-12-03): 12-02 측정과 보정(커밋 `5095c38`)은 **팀원 로봇** 값이었다. 팀원 로봇은 joint1 모터가 90° 돌아가 있고 joint4 혼이 한 칸(42°) 어긋나 있다. **이 로봇은 둘 다 공식대로 조립되어 있다**(home에서 팔이 정면, 관측 자세 손목 영상이 오프셋 0 FK와 맞음). 그래서 관절 오프셋을 **로봇별 환경 변수 `LOGICAT_JOINT1_OFFSET`, `LOGICAT_JOINT4_OFFSET`**(기본 0)로 바꿨다. **팀원 로봇은 `1.5708`, `-0.733`을 설정해야 한다.** 드라이버 xacro와 `tools/camera_pose.py`가 같은 변수를 읽는다. bringup `home_pose`는 공식 home (0, −1, 0.7, 0.3)이고 두 로봇 모두 정면을 본다. 관절값(URDF)은 실제 기하 기준이라 `observe` (0, −0.446, −1.072, 1.985)는 두 로봇에서 같은 카메라 자세(정면, 57° 아래)다
-- ✅ **Pi를 `control/vla`로 전환** (2026-12-03): `feat/gripper-current`를 합침(`dec422a`), Pi에서 description·hardware·bringup 빌드. **결정:** bringup 시작 자세는 보정된 좌표계의 `home_pose` (−1.5708, −1, 0.7, 0.3) 그대로(보정 전보다 손목이 42° 다르게 선다). VLA 데이터셋·실물의 관측 자세는 보정값 (0, −0.446, −1.072, 1.985)
-- ○ **관측 자세 명령 이동**: joint3 하한을 −0.942(공장값) → **−1.08**로 넓힘(2026-12-03 사용자 결정, URDF·드라이버·`sim/can_teacher_ik.py` LIMITS). 실물 팔은 관측 자세(−1.072)와 `tools/calibrate_zero.py`의 −1.272까지 직접 간 적이 있다. 남은 일: RViz Plan으로 확인 후 이동
+- ✅ **Pi를 `control/vla`로 전환** (2026-12-03): `feat/gripper-current`를 합침(`dec422a`), Pi에서 description·hardware·bringup 빌드. **결정:** bringup 시작 자세는 공식 home (0, −1, 0.7, 0.3)(B3 참고). VLA 데이터셋·실물의 관측 자세는 보정값 (0, −0.446, −1.072, 1.985)
+- ✅ **관측 자세 명령 이동**: joint3 하한을 −0.942(공장값) → **−1.08**로 넓힘(2026-12-03 사용자 결정, URDF·드라이버·`sim/can_teacher_ik.py` LIMITS). 실물 팔은 관측 자세(−1.072)와 `tools/calibrate_zero.py`의 −1.272까지 직접 간 적이 있다. SRDF `observe`로 RViz Plan·Execute 이동 확인(2026-12-03), 카메라 높이 FK 0.452 m / 56.6° vs depth 0.457 m / 58.1°
 - ⏸ **A3** shadow 실행기 (A2)
 - ⏸ **B0** 시연 재생성 (D4, D9, 캔 D8, `sim/assets` 합치기)
 - ⏸ **B1 → B2** (B0)
