@@ -68,6 +68,7 @@ install(TARGETS mission_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(FILES test/mission_mock.yaml DESTINATION share/${PROJECT_NAME}/test)
+install(PROGRAMS test/mission_mock_world.py test/hardware_mock_check.py DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

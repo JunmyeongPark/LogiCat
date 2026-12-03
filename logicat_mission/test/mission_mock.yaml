@@ -11,7 +11,8 @@ hardware_state_machine:
       drive_topics: [/odom]           # published by the drive controller (silent while it is off)
     localization:
       enabled: true                  # the test publishes map -> odom itself
-    cancel_actions: [/arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory]
+    cancel_actions: [/arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory,
+                     /follow_path, /compute_path_to_pose, /backup, /spin, /detect, /execute_pick, /execute_place]
 
 planning_master:
   ros__parameters:
@@ -24,8 +25,10 @@ planning_master:
       grasp_retries: 3       # F21
       fine_approach: 2
       faults_per_mission: 3
+    # Other values: defaults (same as config/mission.yaml). The world of test/mission_mock_world.py:
+    arm:
+      speed: 2.0             # mock arm follows instantly; keep the test short
     target_planner:
-      reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
-      merge_distance: 0.05
-      # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
-      # no type in ROS parameters (the node would not start), so leave it out until there are values.
+      viewpoints: [0.0, 0.6, 90.0]                 # sees the carton behind the start pose
+      bin_classes: ["can", "plastic", "paper"]
+      bin_poses: [1.6, 0.0, 0.0, 1.6, 0.6, 0.0, 1.6, -0.6, 0.0]
