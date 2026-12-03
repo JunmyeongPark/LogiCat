@@ -48,6 +48,7 @@ private:
   std::vector<Pose2D> viewpoints_;
   double reach_x_{0.16};
   double merge_distance_{0.05};
+  std::string obstacles_topic_{"/floor_objects/obstacles"};  // PointCloud2 for the Nav2 obstacle layers (docs 4.1, 4.7)
 };
 
 }  // namespace logicat_mission

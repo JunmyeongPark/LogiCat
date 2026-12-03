@@ -183,6 +183,22 @@ WAIT와 DONE은 전이를 단순하게 하려고 추가했다(WAIT: 상위 SM이
 
 확인: 그리퍼가 열렸고 비었는지 본 뒤, 관측해서 물체가 재활용함 안에 있는지 확인한다.
 
+### 4.7 Nav2와 맞출 이름
+
+path_planner·path_tracker·target_planner가 Nav2를 부를 때 쓰는 이름이다. 코드는 이 값을 `logicat_mission/config/mission.yaml`(`planning_master`의 `path_planner.*`, `path_tracker.*`, `target_planner.obstacles_topic`)에서 읽는다. Nav2 쪽 설정(`turtlebot3_manipulation_bringup/config/nav2.yaml`)은 `planning/path-planner` 브랜치에서 고치므로, 이름을 바꾸면 두 파일을 같이 바꾼다(2026-12-03 정함).
+
+| 항목 | 이름·값 | Nav2 쪽 현재 상태 |
+|---|---|---|
+| 경로 계산 action | `/compute_path_to_pose`, `planner_id` = `GridBased` | 있음(NavFn). Smac State Lattice로 바꿔도 id `GridBased`는 유지 |
+| 경로 footprint 검사 | planner_server 서비스 `/is_path_valid`(경로 전체를 비용 지도와 footprint로 검사) | 있음. footprint를 비워 보내면 비용 지도의 footprint를 쓰는지 확인 필요 |
+| 추종 action | `/follow_path` | 있음 |
+| NORMAL 모드 | controller `FollowPath`, goal checker `general_goal_checker`, progress checker `progress_checker` | 모두 있음(0.25 m / 0.25 rad, 20 s에 0.5 m) |
+| APPROACH 모드 | controller `Approach`(MPPI 0.04 m/s), goal checker `precise_goal_checker`(0.02 m / 0.05 rad), progress checker `approach_progress_checker`(20 s에 0.05 m) | **없음.** `precise_goal_checker`는 주석 처리돼 있고 값도 0.25 m |
+| APPROACH로 바꾸는 거리 | 남은 경로 0.30 m | – (코드가 정함) |
+| 후진 action | `/backup`, 0.20 m, 0.05 m/s | 있음. 단 `backup.minimum_speed`가 0.10 m/s라 0.05 m/s를 요청해도 0.10 m/s로 올라간다. **0.05 이하로 낮춰야 함** |
+| 막힘 감지 토픽 | 명령 `/cmd_vel_nav`, 실제 `/cmd_vel`, 2 s | 맞음. controller_server·behavior_server → `/cmd_vel_nav` → velocity_smoother → `/cmd_vel_smoothed` → collision_monitor → `/cmd_vel` → `diff_drive_controller` |
+| 바닥 물체 장애물 | `/floor_objects/obstacles`(`sensor_msgs/PointCloud2`, `map`) | **없음.** global·local costmap obstacle layer의 관측원으로 추가(표시만, 지우기 없음) |
+
 ## 5. 인터페이스 (`logicat_interfaces` 패키지)
 
 초안을 [`logicat_interfaces/`](../logicat_interfaces)에 만들었다(2026-12-03, 빌드 확인). FAULT 코드는 `FaultCode.msg` 상수, 상태·작업·주행 모드 번호는 `MissionState.msg` 상수다.
@@ -256,6 +272,16 @@ State: FAULT | code: F21 | in: PICK | object: can
 | 8 | **41° 원인 시험**(VLA 계획 B3과 함께): joint4만 돌리며 바닥 평면 기울기·높이 기록 | 보정값 또는 URDF 수정 | 로봇, 회색 바닥 |
 | 9 | search 연결: 바닥 평면 기준 카메라 자세, 검출 → `map` 등록 | 실물에서 물체 위치 오차(줄자 대비) | 5, 1 |
 | 10 | pick·place 실행기 연결(SmolVLA shadow → 그리퍼만 → 전체) | VLA 계획 C1–E3과 같은 순서 | 2, 9 |
+
+작업 브랜치(2026-12-03 정함). 고치는 파일이 겹치지 않게 나눈다.
+
+| 브랜치 | 맡는 일 | 고치는 파일 |
+|---|---|---|
+| `planning/path-planner` | Nav2 주행: 4.7절의 "없음" 항목(APPROACH 모드, `backup.minimum_speed`, 바닥 물체 관측원), 7번 Smac State Lattice, footprint 줄자 확인. 상태 기계 없이 RViz·`ros2 action send_goal`로 시험 | `turtlebot3_manipulation_bringup/config/nav2.yaml`, navigation launch, 주행 시험 도구 |
+| `planning/state-machine` | 상태 기계와 모듈: `PlanningMaster::enter()`와 상태별 시간 제한, path_planner·path_tracker·target_planner, 하드웨어 상태 기계 실물 시험, 이후 search·pick·place | `logicat_mission/`, `logicat_interfaces/`, 이 문서 |
+
+- 6번(실물 연결)은 path-planner의 APPROACH 모드가 실물에서 된 뒤 `planning/state-machine`에 `planning/path-planner`를 병합해서 한다.
+- main PR은 path-planner(주행 개선)를 먼저 올린다.
 
 ## 9. 전이표 (구현 기준)
 

@@ -25,7 +25,11 @@ planning_master 외에는 아직 뼈대입니다. 아래 target_planner·path_pl
 
 - 모듈은 다른 스레드에서 결과를 보낼 수 있으므로, 결과는 큐에 넣고 tick에서 한꺼번에 처리합니다. tick 안에서는 기다리지 않습니다.
 - `enter(state)`가 상태에 들어갈 때 할 일을 합니다. context의 `request_id`를 올리고, 그 상태의 모듈을 `start(request_id, …)`로 시작합니다. **아직 TODO**이고, 설계 9.2.3의 "진입" 설명대로 채웁니다.
-- 파라미터: `rate`(10 Hz), `objects_goal`(3), `target_planner.*`
+- 파라미터: `rate`(10 Hz), `objects_goal`(3), `limits.*`, `target_planner.*`, `path_planner.*`, `path_tracker.*`
+
+## Nav2와 맞출 이름
+
+path_planner·path_tracker가 부르는 Nav2 action·서비스·플러그인 id와 토픽은 코드에 박지 않고 `config/mission.yaml`의 `path_planner.*`, `path_tracker.*`에서 읽습니다. Nav2 쪽 이름은 `turtlebot3_manipulation_bringup/config/nav2.yaml`에 있고 `planning/path-planner` 브랜치에서 고칩니다. 이름을 바꾸면 두 파일을 같이 바꿉니다. 목록과 Nav2 쪽에 아직 없는 항목은 설계 4.7절에 있습니다.
 
 ## target_planner
 

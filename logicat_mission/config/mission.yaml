@@ -52,3 +52,29 @@ planning_master:
       merge_distance: 0.05
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
+      obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
+
+    # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
+    # changed on the planning/path-planner branch; change both together.
+    path_planner:
+      compute_path_action: "/compute_path_to_pose"
+      planner_id: "GridBased"              # keep this id when the plugin becomes Smac State Lattice
+      is_path_valid_service: "/is_path_valid"
+    path_tracker:
+      follow_path_action: "/follow_path"
+      backup_action: "/backup"
+      normal:                              # viewpoints, most of the way to objects and bins
+        controller_id: "FollowPath"
+        goal_checker_id: "general_goal_checker"
+        progress_checker_id: "progress_checker"
+      approach:                            # last approach_distance before an object or bin
+        controller_id: "Approach"
+        goal_checker_id: "precise_goal_checker"
+        progress_checker_id: "approach_progress_checker"
+      approach_distance: 0.30
+      retreat_distance: 0.20
+      retreat_speed: 0.05                  # behavior_server backup.minimum_speed must be <= this
+      stuck:
+        command_topic: "/cmd_vel_nav"      # controller_server output
+        output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor
+        time: 2.0

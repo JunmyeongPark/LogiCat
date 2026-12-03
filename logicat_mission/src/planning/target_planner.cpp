@@ -8,6 +8,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node)
 {
   reach_x_ = node_.declare_parameter("target_planner.reach_x", 0.16);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", 0.05);
+  obstacles_topic_ = node_.declare_parameter("target_planner.obstacles_topic", obstacles_topic_);
   const auto vp = node_.declare_parameter("target_planner.viewpoints", std::vector<double>{});  // x, y, yaw_deg ...
   for (size_t i = 0; i + 2 < vp.size(); i += 3) {
     viewpoints_.push_back(Pose2D{vp[i], vp[i + 1], vp[i + 2] * M_PI / 180.0});
