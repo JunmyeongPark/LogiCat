@@ -28,16 +28,15 @@
             <param name="dxl_gripper_open_tick">1586</param>
             <param name="dxl_gripper_closed_tick">3223</param>
             <!-- Arm pose [rad, joint1..4] the driver moves to on activate, before controllers start.
-                 Default = MoveIt SRDF "home" (0 -1 0.7 0.3) with joint1 turned -pi/2 (CCW as the user sees it; + went the wrong way;
-                 user's choice, 2026-12-03). Needs the floor_pick joint1 limit +-1.62.
-                 With the joint offsets below this is the official ROBOTIS home in motor ticks (2047 1395 2503 2243) on a robot
-                 whose joint4 horn is mounted as shipped (LOGICAT_JOINT4_OFFSET unset).
+                 Default = MoveIt SRDF / official ROBOTIS "home" (0 -1 0.7 0.3), arm facing the chassis front on every robot
+                 once its joint offsets below are set (user, 2026-12-03).
                  Disable: LOGICAT_HOME_POSE="" ros2 launch ... -->
-            <param name="home_pose">$(optenv LOGICAT_HOME_POSE -1.5708 -1 0.7 0.3)</param>
-            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero; on LogiCat the joint1 motor is mounted 90 deg rotated.
-                 joint4 differs per robot: 0 when the horn is mounted as shipped (default); a robot whose joint4 horn is one
-                 8-bolt hole off sets LOGICAT_JOINT4_OFFSET=-0.733 (found with tools/calibrate_zero.py, 2026-12-03). -->
-            <param name="joint_position_offsets">${pi*0.5 if floor_pick else 0.0} 0.0 0.0 ${float('$(optenv LOGICAT_JOINT4_OFFSET 0.0)') if floor_pick else 0.0}</param>
+            <param name="home_pose">$(optenv LOGICAT_HOME_POSE 0 -1 0.7 0.3)</param>
+            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Per robot, default 0 = assembled as shipped
+                 (motor 2048 = arm to the front, checked on pa28's robot 2026-12-03). A teammate's robot has the joint1 motor
+                 mounted 90 deg rotated (LOGICAT_JOINT1_OFFSET=1.5708) and the joint4 horn one 8-bolt hole off
+                 (LOGICAT_JOINT4_OFFSET=-0.733, tools/calibrate_zero.py). -->
+            <param name="joint_position_offsets">${float('$(optenv LOGICAT_JOINT1_OFFSET 0.0)') if floor_pick else 0.0} 0.0 0.0 ${float('$(optenv LOGICAT_JOINT4_OFFSET 0.0)') if floor_pick else 0.0}</param>
           </xacro:unless>
         </hardware>
         <xacro:wheel_interfaces prefix="${prefix}"/>
