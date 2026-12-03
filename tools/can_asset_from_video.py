@@ -79,10 +79,12 @@ def even_brightness(tex, red_l=122, sigma=6, paint_ab=(203, 183)):
     return cv2.addWeighted(out, 1.6, blur, -0.6, 0)            # unsharp mask
 
 
-def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47)):
+def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47), px_aspect=1.0, roll=0):
     """Replace the (video-blurred) white wordmark with a clean vector render: find the white lettering's box
     inside region (x0, x1, y0, y1 as fractions of the texture), paint it over with the paint red, draw the
-    logo's alpha there in white."""
+    logo's alpha there in white. px_aspect = (texture px per m across) / (px per m up), so the logo keeps its
+    real proportions; roll shifts the texture first (for a logo that straddles the u=0 seam)."""
+    tex = np.roll(tex, roll, axis=1)
     h, w = tex.shape[:2]
     x0, x1, y0, y1 = int(region[0] * w), int(region[1] * w), int(region[2] * h), int(region[3] * h)
     roi = tex[y0:y1, x0:x1]
@@ -92,9 +94,13 @@ def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47)):
     ys, xs = np.nonzero(white)
     if len(xs) < 200:
         print('logo box not found, skipping logo')
-        return tex
+        return np.roll(tex, -roll, axis=1)
     bx0, bx1 = np.percentile(xs, [1, 99]).astype(int) + x0
     by0, by1 = np.percentile(ys, [1, 99]).astype(int) + y0
+    lg = cv2.imread(str(logo_png), cv2.IMREAD_UNCHANGED)
+    lh = int(round((bx1 - bx0) * lg.shape[0] / lg.shape[1] / px_aspect))   # height from width, real proportions
+    cy = (by0 + by1) // 2
+    by0, by1 = cy - lh // 2, cy - lh // 2 + lh
     print(f'logo box x {bx0}-{bx1}, y {by0}-{by1}')
     out = tex.copy()
     red = np.median(tex[y0:y1, x0:x1][(hsv[..., 1] > 150)], axis=0)
@@ -103,10 +109,9 @@ def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47)):
     m[by0 - pad:by1 + pad, bx0 - pad:bx1 + pad] = 1
     m = cv2.GaussianBlur(m, (0, 0), 3)[..., None]
     out = (m * red + (1 - m) * out).astype(np.uint8)
-    lg = cv2.imread(str(logo_png), cv2.IMREAD_UNCHANGED)
     a = cv2.resize(lg[..., 3], (bx1 - bx0, by1 - by0), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255
     out[by0:by1, bx0:bx1] = (a * 250 + (1 - a) * out[by0:by1, bx0:bx1]).astype(np.uint8)
-    return out
+    return np.roll(out, -roll, axis=1)
 
 
 def lid_brightness(img, target=185):
@@ -222,24 +227,47 @@ def lid_texture(frame_path, guess):
     return crop
 
 
+def can_profile(R, H):
+    """(z, r, v) rings bottom -> top of a slim drinks can: rounded heel, straight body, necked-in shoulder,
+    rolled rim, then the rim's inner wall down to the recessed lid. v = label texture row (1 = top)."""
+    rings = [(0.0, .84 * R), (.0015, .93 * R), (.004, .985 * R), (.007, R),          # heel
+             (H - .014, R), (H - .010, .975 * R), (H - .006, .90 * R),               # shoulder / neck
+             (H - .003, .855 * R), (H - .001, .85 * R), (H, .835 * R)]               # rim (outer)
+    rings = [(z, r, z / H) for z, r in rings]
+    rings += [(H, .80 * R, 1.0), (H - .0035, .795 * R, 1.0)]                          # rim inner wall, down to lid
+    bottom_inner = [(0.0, .80 * R, 0.0), (.003, .78 * R, 0.0)]                         # stand ring, up to the dome
+    return rings, bottom_inner
+
+
 def write_obj(out, radius, height, n=64):
-    v, vt, f = [], [], []
-    for i in range(n + 1):                       # side: u wraps, v bottom->top
-        a = 2 * math.pi * i / n
-        for z in (0., height):
-            v.append((radius * math.cos(a), radius * math.sin(a), z))
-            vt.append((i / n, z / height))
-    side = []
-    for i in range(n):
-        b = 2 * i + 1
-        side.append(((b, b), (b + 2, b + 2), (b + 3, b + 3), (b + 1, b + 1)))
+    rings, bot = can_profile(radius, height)
+    v, vt = [], []
+
+    def band(prof):
+        """quads between consecutive rings; vertices duplicated per ring so u can wrap 0..1"""
+        base = len(v)
+        for z, r, tv in prof:
+            for i in range(n + 1):
+                a = 2 * math.pi * i / n
+                v.append((r * math.cos(a), r * math.sin(a), z))
+                vt.append((i / n, tv))
+        faces = []
+        for k in range(len(prof) - 1):
+            for i in range(n):
+                p0 = base + k * (n + 1) + i + 1
+                p1, p2, p3 = p0 + 1, p0 + 1 + (n + 1), p0 + (n + 1)
+                faces.append(((p0, p0), (p1, p1), (p2, p2), (p3, p3)))
+        return faces
+
+    side = band(rings)
+    side += [tuple(reversed(f)) for f in band(bot)]          # inner stand ring faces inwards
     caps = {}
-    for name, z, flip in (('bottom', 0., True), ('top', height, False)):
+    for name, z, rr, flip in (('bottom', bot[-1][0], bot[-1][1], True), ('top', rings[-1][0], rings[-1][1], False)):
         c0 = len(v) + 1
         v.append((0, 0, z)); vt.append((.5, .5))
         for i in range(n):
             a = 2 * math.pi * i / n
-            v.append((radius * math.cos(a), radius * math.sin(a), z))
+            v.append((rr * math.cos(a), rr * math.sin(a), z))
             # bottom viewed from below is mirrored in the photo -> flip u
             vt.append((.5 - .5 * math.cos(a) if flip else .5 + .5 * math.cos(a), .5 + .5 * math.sin(a)))
         tris = []
@@ -352,7 +380,9 @@ def main():
         frames = sorted(Path(tmp).glob('f_*.jpg'))
         tex, pano = label_texture(frames, a.hero)
         if a.logo:
-            tex = paste_logo(tex, a.logo)
+            asp = (A_OUT / (2 * math.pi * a.radius)) / (H_OUT / a.height)
+            tex = paste_logo(tex, a.logo, px_aspect=asp)                                   # front wordmark
+            tex = paste_logo(tex, a.logo, (0.34, 0.59, 0.07, 0.25), asp, roll=A_OUT // 2)  # small one on the back
         cv2.imwrite(str(a.out / 'label.png'), tex)
         cv2.imwrite(str(a.out / 'panorama.jpg'), pano)
         for name, spec in (('bottom', a.bottom), ('top', a.top)):
