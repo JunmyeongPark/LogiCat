@@ -7,8 +7,8 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-cmd = np.array([0.019, 0.012, 0.005, -0.002, -0.010])  # m, gripper_left_joint command
-width = np.array([73, 65.5, 47, 30, 16])               # mm, calipers, inner faces at the fingertips
+cmd = np.array([0.019, 0.012, 0.005, -0.002, -0.010, 0.012])  # m, gripper_left_joint command; last = repeat
+width = np.array([73, 65.5, 47, 30, 16, 65])           # mm, calipers, inner faces at the fingertips
 PAD = 6.5                                              # mm, fitted finger-pad offset
 
 
@@ -28,12 +28,12 @@ ax.set_axisbelow(True)
 ax.set_xlabel("그리퍼 명령값 (mm, −10 = 끝까지 닫힘, 19 = 끝까지 열림)")
 ax.set_ylabel("두 손가락 안쪽 폭 (mm)")
 ax.set_title("그리퍼 명령값 대비 실제 벌림 폭 (2026-12-03, 이 로봇)", fontsize=11, color="#333333", loc="left")
-for c, w in zip(cmd * 1000, width):
+for c, w in zip(cmd[:5] * 1000, width[:5]):
     d = w - urdf(c / 1000)
-    ax.annotate(f"{w:g} mm ({d:+.1f})", (c, w), xytext=(8, -14 if c < 15 else 6), textcoords="offset points",
+    ax.annotate(f"{w:g} mm ({d:+.1f})" + (", 다시 재도 65 mm" if c == 12 else ""), (c, w), xytext=(-135, -4) if c == 12 else (8, -14 if c < 15 else 6), textcoords="offset points",
                 fontsize=8.5, color="#333333")
-ax.annotate("재측정 필요", (12, 65.5), xytext=(-12, 14), textcoords="offset points", fontsize=8.5, color="#333333",
-            arrowprops=dict(arrowstyle="-", color="#9c9c9c", lw=0.8))
+ax.annotate("직선에서 벗어남 (재현됨)", (12, 65.5), xytext=(-40, 14), textcoords="offset points", fontsize=8.5,
+            color="#333333", arrowprops=dict(arrowstyle="-", color="#9c9c9c", lw=0.8))
 ax.axhline(16, color="#9c9c9c", lw=0.8, ls=":")
 ax.text(0, 17.5, "최소 16 mm: 더 얇은 물체는 못 잡음", fontsize=8, color="#555555")
 ax.legend(frameon=False, fontsize=8.5, loc="upper left")
