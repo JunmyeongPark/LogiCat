@@ -43,7 +43,7 @@ Pi에서 쓰는 도구 5개(`real_explore_watch.py`, `real_estop.sh`, `nav_step.
 
 | 파일 | 어디서 | 용도 |
 |---|---|---|
-| `pi_nav2_load.sh` | Pi, bringup 끔 | 실물과 분리한 도메인(77, localhost)에서 실물 Nav2 설정을 빈 지도로 띄우고 목표 하나를 줌. MPPI 주기와 CPU만 봄. 하드웨어를 구독하지 않아 아무것도 움직이지 않음. `ssh ... 'bash -s' < pi_nav2_load.sh` |
+| `pi_nav2_load.sh` | Pi, bringup 끔 | 실물과 분리한 도메인(77, localhost)에서 실물 Nav2 설정을 빈 지도로 띄우고 목표 하나를 줌. MPPI 주기와 CPU만 봄. 하드웨어를 구독하지 않아 아무것도 움직이지 않음. `ssh ... 'bash -s' < pi_nav2_load.sh`. `MODE=approach`면 트리의 선택 토픽으로 APPROACH 모드(Approach 컨트롤러, 정밀 검사기)를 골라 따라감: `ssh ... 'MODE=approach bash -s' < pi_nav2_load.sh`. 끝에 나오는 최대 전진 명령(FollowPath는 0.10, Approach는 0.04 m/s 이하)으로 어느 컨트롤러가 돌았는지 확인 |
 | `nav_step.py DIST [TIMEOUT_S]` | Pi, Nav2 실행 중 | **로봇이 움직임.** 현재 방향으로 DIST m 앞에 Nav2 목표 하나. 앞 LiDAR 여유가 DIST + 0.15 m보다 짧으면 시작 안 함. 시간이 넘거나 Ctrl+C면 목표 취소. 결과를 odom과 LiDAR 앞뒤 거리로 보고. 도착 허용 반경이 0.25 m라서 0.6 m 이상으로 시험 |
 | `nav_loop.py X1,Y1 X2,Y2 ... [--laps 3] [--first N] [--home X,Y,YAW_DEG \| start] [--timeout 60] [--csv OUT]` | Pi, Nav2 실행 중 | **로봇이 움직임.** 지도 좌표 경유점을 차례로 NavigateToPose 목표로 보내 여러 바퀴 돎(장애물 우회 시험). 목표 방향은 들어오는 방향, 목표마다 항상 경로를 새로 계산하는 트리(`navigate_to_pose_no_backup_replan.xml`) 요청. 구간 제한 시간, 연속 실패·배터리 저전압이면 멈춤, Ctrl+C면 목표 취소. error 102와 "성공인데 목표에서 멂"은 한 번 다시 보냄. `--home`은 시작 전과 끝에 그 자세로(위치 → 제자리 방향 맞추기, 허용 0.10 m·0.10 rad). 지도 위치를 10 Hz로 CSV에 씀. |
 | `frontier_check.py OUT.png [--min-size 0.35] [--potential 20] [--gain 1]` | PC, 실물 도메인 | 읽기만. explore_lite(326cf8a)와 같은 방법으로 지금 코스트맵의 탐색 경계를 계산해 그림으로 저장(빨강: 남는 경계, 주황: 크기 미달). 탐색을 시작하기 전에 첫 목표를 미리 봄. `--potential`은 `explore.yaml`의 `potential_scale`에 맞춤(3 cm 지도에서 33.3) |
@@ -54,3 +54,30 @@ Pi에서 쓰는 도구 5개(`real_explore_watch.py`, `real_estop.sh`, `nav_step.
 `real_explore_watch.py`의 `repl`은 explore가 진행 중인 목표를 새 목표로 바꾼 횟수입니다. Nav2(Lyrical)는 이때마다 "NavigatorMutex: Major error!"를 찍지만, 같은 종류의 이동 명령끼리 목표를 바꾸는 정상 동작이라 무시해도 됩니다(`nav2_core/behavior_tree_navigator.hpp`의 `startNavigating`). 2026-12-01 탐색 1~3에서 13번, 10번, 3번이었습니다.
 
 실물을 움직이는 스크립트는 반드시 시간 제한과 LiDAR 검사를 넣고, Wi-Fi 지연을 피하려면 Pi에서 실행합니다. `ros2 run turtlebot3_manipulation_bringup robot_diagnostics`는 주행 명령 없이 LiDAR 여유와 `/odom` 시각 차이를 확인합니다.
+
+## Nav2 주행 모드 시험 (2026-12-03)
+
+상태 기계 없이 주행 모드 NORMAL·APPROACH·RETREAT(`docs/nav2-drive-modes.md`)를 하나씩 시험합니다. 모드 id는 `logicat_mission/config/mission.yaml`과 같습니다. 실물에 앞서 PC 모의 시험대와 Pi 부하 시험으로 확인합니다.
+
+| 파일 | 어디서 | 용도 |
+|---|---|---|
+| `nav2_mock_rig.sh [MAP.yaml] [X Y YAW_DEG]` | PC | 로봇 없이 실물 Nav2 설정(`slam_navigation.launch.py`, Cartographer 없음)을 저장 지도에서 돌리는 모의 시험대. Nav2 loopback simulator가 로봇과 Cartographer 대신 TF(map→odom→base_footprint)와 지도에서 만든 스캔(뒤 ±19° 빈칸 포함)을 냄. 도메인 96(`RIG_DOMAIN`), localhost만. 그 도메인에 노드가 이미 있으면 시작 안 함(97은 상태 기계 모의 시험이 씀. 2026-12-03에 둘이 같은 도메인에서 섞였음). `DURATION=초`면 스스로 끝나고 Ctrl+C면 모두 정리. `NAV_ARGS`로 launch 인자를 바꿈(기본은 실물 설정 `max_speed:=0.08 max_turn:=0.4 reverse:=false backup:=false`) |
+| `drive_emulator.py [--ideal]` | PC(시험대가 띄움) | `/cmd_vel`을 실물 바퀴처럼 바꿔 시뮬레이터로 넘김: 드라이버의 0.01 단위 반올림, 지연 0.07 s, 1차 지연 0.03 s(2026-12-02 실측), 명령이 0.5 s 없으면 0. 시험대에 `IDEAL=1`을 주면 그대로 넘김 |
+| `nav_mode.py ahead D \| to X Y YAW_DEG \| backup D SPEED \| plan X Y YAW_DEG [--mode normal\|approach\|mission]` | Pi(실물) 또는 PC(시험대) | **실물에서는 로봇이 움직임.** `/compute_path_to_pose`(GridBased)로 경로를 만들고, 모드 id(컨트롤러, 목표 검사기, 진행 검사기)를 넣은 FollowPath로 보냄. `mission`(기본)은 남은 경로나 직선 거리가 `--switch`(0.30 m) 이하가 되면 같은 경로로 APPROACH 목표를 다시 보냄(path_tracker가 할 일과 같음). 멈추고 1.5 s 뒤 map→base_link로 도착 오차를 잼: 거리, 목표 방향 기준 앞뒤·좌우, 방향. `backup`은 `/backup`을 D m, SPEED m/s로 보내고 odom 거리와 순항 속도를 잼. 시작 전에 앞(또는 뒤) LiDAR 차선을 검사하고, 시간 제한이 넘거나 몸 밖 점이 `--stop-margin`(0.02 m) 안으로 들어오거나 Ctrl+C면 목표를 취소함. 뒤 ±19°는 LiDAR가 못 보므로 `backup`은 사람이 지켜봄. `plan`은 계획만(움직이지 않음). `--csv`로 한 번에 한 줄 기록 |
+| `floor_objects_check.py X1,Y1 [X2,Y2 ...] [--drop 1]` | PC(시험대) 또는 실물 도메인 | 움직이지 않음. 가짜 `/floor_objects/obstacles`(PointCloud2, `map`)를 내고, 전역·지역 코스트맵에서 물체 자리와 옆(`--probe`)의 비용을 읽음. 이어서 앞의 N개를 목록에서 빼고(집은 물체) 다시 읽어, 뺀 물체는 LiDAR 빔이 지나가면 지워지고 나머지는 남는지 봄. 미션 중에는 쓰지 않음 |
+| `plan_bench.py MAP.yaml [--pairs 30] [--limit 2.0] [--csv OUT]` | Nav2 실행 중(시험대, `pi_plan_bench.sh`) | 움직이지 않음. 지도에서 고정 seed로 시작·목표 쌍을 만듦(벽·미탐색에서 0.30 m 이상, 서로 0.8 m 이상, 방향 무작위). 각 쌍으로 `/compute_path_to_pose`(`use_start` true)를 부르고 계획 시간(planner_server가 잰 값), 왕복 시간, 경로 길이를 냄. 끝에 중앙값·90 %·최대와 `--limit`(상태 기계 제한 2 s) 초과 수를 냄. 첫 계획은 준비용이라 세지 않음 |
+| `pi_plan_bench.sh` | Pi(bringup 켜져 있어도 됨) 또는 PC | 실물과 분리한 도메인 77(localhost)에서 map_server(미로 지도), 정적 TF, 실물 Nav2 설정을 띄우고 `plan_bench.py`를 Smac State Lattice와 NavFn(`planner:=navfn`)으로 차례로 돌림. 아무것도 움직이지 않음. Pi: `ssh -t ... '~/LogiCat/src/tools/dev/pi_plan_bench.sh'`. `PLANNERS`, `MAPS`, `PAIRS`로 범위를 바꿈. 한 줄씩 결과는 `/tmp/logicat_planbench/plan_bench.csv` |
+
+모의 시험대 예(작업 공간 루트에서). 빈 미로에서는 x 0.5 m, y 0.15~1.2 m 통로가 벽에서 0.45 m 이상 떨어져 있습니다.
+
+```bash
+src/tools/dev/nav2_mock_rig.sh src/maps/maze_empty_20261202.yaml 0.5 0.3 90
+# 다른 터미널
+source src/tools/lyrical_env.bash
+export ROS_DOMAIN_ID=96 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST; unset ROS_STATIC_PEERS FASTDDS_DEFAULT_PROFILES_FILE
+python3 src/tools/dev/nav_mode.py ahead 0.6 --mode mission --csv /tmp/mock_drive.csv
+python3 src/tools/dev/nav_mode.py backup 0.20 0.05
+python3 src/tools/dev/floor_objects_check.py 0.5,0.9 0.3,0.6 --drop 1
+```
+
+실물 주행 시험은 bringup·Cartographer·Nav2를 띄운 뒤 PC에서 `RECORD_KIND=nav_real tools/dev/record_slam_bag.sh 이름`으로 녹화하면서 Pi에서 `nav_mode.py`를 돌립니다. 로봇을 움직이는 명령은 매번 확인을 받고 실행합니다.
