@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
-REAL_OBS_POSE = np.array([0.0, -0.446, -1.072, 1.252])  # measured observation pose, URDF rad (docs/smolvla-implementation-plan.md)
+REAL_OBS_POSE = np.array([0.0, -0.446, -1.072, 1.985])  # measured observation pose, URDF rad, joint4 offset -42 deg applied
 # With the URDF camera mount the real joint values look ~41 deg too shallow (unresolved calibration, see the experiment
 # report). The sim start pose is the URDF pose closest to the measured view: optical axis 53.3 deg down at 0.446 m
 # (measured: 56.7 deg, 0.481 m); the residual is covered by the start-pose noise below.
@@ -19,7 +19,7 @@ OBS_POSE = np.array([0.0, -0.18, -0.74, 1.33])
 # centred on the reachable floor (x ~ 0.19 m, i.e. 0.27 m from the joint1 axis). Sim-defined; check on the robot.
 PICK_VIEW_POSE = np.array([0.0, -0.52, 0.46, 0.78])
 GRIP_OPEN, GRIP_CLOSED = 0.019, -0.010              # gripper_left_joint limits (m)
-LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-0.94, 1.38], [-1.30, 1.35]])
+LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-0.94, 1.38], [-0.567, 2.083]])
 # link5 -> camera_color_optical_frame from the URDF (tools/camera_pose.py chain, factory depth->colour extrinsics)
 L5_CAM = np.array([[0.00024, -0.49724, 0.86762, 0.04786], [-0.99996, -0.00811, -0.00437, 0.03227],
                    [0.00921, -0.86758, -0.49722, 0.06362], [0.0, 0.0, 0.0, 1.0]])
