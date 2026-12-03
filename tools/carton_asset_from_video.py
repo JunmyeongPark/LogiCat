@@ -9,6 +9,7 @@ Example:
   python3 tools/carton_asset_from_video.py ~/Downloads/IMG_3399.MOV sim/assets/chocoemon
 """
 import argparse
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -70,8 +71,7 @@ def straw(n=24, r=.3, z0=3.0, z1=12.6, lean=.08):
     return rings
 
 
-GROOVE_DEPTH = 0.15          # cm: the two edges carrying the brown text strip are pressed in this much
-GROOVE_FALLOFF = 0.15        # cm: how far the press fades out past the strip / onto the neighbouring face
+CHAMFER_FRONT = 1.0          # the pressed corner's cut reaches this x strip width along the wide face (45 deg)
 STEP_U, STEP_V = 0.05, 0.2   # cm grid of the walls
 
 
@@ -100,9 +100,11 @@ def walls(out):
     widths = {k: strip_width(out / f'{k}.png') for k in ('side_text', 'side_barcode')}
     zs = np.linspace(0, H, int(round(H / STEP_V)) + 1)
 
-    def ramp(d):                                           # 1 at d <= 0 -> 0 at d >= falloff
-        return np.clip(1 - d / GROOVE_FALLOFF, 0, 1)
-
+    prev_dir = {}
+    for k, (name, p0, p1, n) in enumerate(seq):
+        q0, q1 = seq[k - 1][1], seq[k - 1][2]
+        ln = math.hypot(q1[0] - q0[0], q1[1] - q0[1])
+        prev_dir[name] = ((q1[0] - q0[0]) / ln, (q1[1] - q0[1]) / ln)
     res = {}
     for k, (name, p0, p1, n) in enumerate(seq):
         L = W if name in ('front', 'back') else D
@@ -116,20 +118,26 @@ def walls(out):
                 px = p0[0] + (p1[0] - p0[0]) * sdist / L
                 py = p0[1] + (p1[1] - p0[1]) * sdist / L
                 dx = dy = 0.0
-                if name in widths:                         # grooved edge at this wall's start
+                # pressed (chamfered) corner: the brown strip is a flat cut across the corner, reaching w(z) along
+                # the side and CHAMFER_FRONT * w(z) along the neighbouring wide face
+                if name in widths:                         # this wall starts at a pressed corner
                     wz = np.interp(H - z, np.linspace(0, H, len(widths[name])), widths[name])
-                    c = np.clip(wz / .1, 0, 1)
-                    own = 1.0 if sdist < wz else ramp(sdist - wz)
-                    side = GROOVE_DEPTH * c * own
-                    corner = GROOVE_DEPTH * c * ramp(sdist)
-                    dx -= n[0] * side + prv[3][0] * corner
-                    dy -= n[1] * side + prv[3][1] * corner
-                if nxt[0] in widths:                       # wall ending at a grooved edge
+                    if sdist < wz:
+                        lam = sdist / wz
+                        cx_, cy_ = p0
+                        e_s = ((p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L)  # along this wall
+                        a_ = CHAMFER_FRONT * wz
+                        # point on the previous (wide) wall, a_ back from the corner
+                        pp = prev_dir[name]
+                        qx, qy = cx_ - pp[0] * a_, cy_ - pp[1] * a_
+                        sx, sy = cx_ + e_s[0] * wz, cy_ + e_s[1] * wz
+                        px, py = qx + (sx - qx) * lam, qy + (sy - qy) * lam
+                if nxt[0] in widths:                       # this wall ends at a pressed corner
                     wz = np.interp(H - z, np.linspace(0, H, len(widths[nxt[0]])), widths[nxt[0]])
-                    c = np.clip(wz / .1, 0, 1)
-                    t = GROOVE_DEPTH * c * ramp(L - sdist)
-                    dx -= (n[0] + nxt[3][0]) * t
-                    dy -= (n[1] + nxt[3][1]) * t
+                    a_ = CHAMFER_FRONT * wz
+                    if L - sdist < a_:                     # cut away: sits on the chamfer's edge
+                        px = p1[0] - (p1[0] - p0[0]) / L * a_
+                        py = p1[1] - (p1[1] - p0[1]) / L * a_
                 row.append((px + dx, py + dy, z))
                 rowuv.append((sdist / L, z / H))
             pts.append(row)
