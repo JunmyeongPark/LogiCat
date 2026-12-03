@@ -1,0 +1,131 @@
+#usda 1.0
+(
+    defaultPrim = "coke"
+    doc = 'Label texture derived from "Soda Cans - Classic 355ml" by mark-peters (Sketchfab), CC BY-NC 4.0. Non-commercial use only.'
+    metersPerUnit = 1
+    subLayers = [
+        @./coke_4_geo.usd@
+    ]
+    upAxis = "Z"
+)
+
+over "coke" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{
+    float physics:mass = 0.01
+
+    def "PhysicsMaterials"
+    {
+        def Material "aluminium" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.35
+            float physics:restitution = 0.1
+            float physics:staticFriction = 0.4
+        }
+    }
+
+    over "can"
+    {
+        over "collision" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            rel material:binding:physics = </coke/PhysicsMaterials/aluminium> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token physics:approximation = "convexHull"
+            uniform token purpose = "guide"
+        }
+
+        over "geo" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </coke/Looks/label>
+        }
+
+        over "tab" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </coke/Looks/aluminium>
+        }
+
+        over "score" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </coke/Looks/aluminium>
+        }
+    }
+
+    def "Looks"
+    {
+        def Material "label"
+        {
+            token outputs:surface.connect = </coke/Looks/label/surface.outputs:surface>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = </coke/Looks/label/basecolor.outputs:rgb>
+                float inputs:metallic.connect = </coke/Looks/label/metallic.outputs:r>
+                float inputs:roughness.connect = </coke/Looks/label/roughness.outputs:r>
+                token outputs:surface
+            }
+
+            def Shader "st"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                token inputs:varname = "st"
+                float2 outputs:result
+            }
+
+            def Shader "basecolor"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./texture/coke_basecolor.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = </coke/Looks/label/st.outputs:result>
+                color3f outputs:rgb
+            }
+
+            def Shader "metallic"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./texture/coke_metallic.png@
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </coke/Looks/label/st.outputs:result>
+                float outputs:r
+            }
+
+            def Shader "roughness"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./texture/coke_roughness.png@
+                float4 inputs:scale = (0.2, 1, 1, 1)
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </coke/Looks/label/st.outputs:result>
+                float outputs:r
+            }
+        }
+
+        def Material "aluminium"
+        {
+            token outputs:surface.connect = </coke/Looks/aluminium/surface.outputs:surface>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.78, 0.78, 0.8)
+                float inputs:metallic = 1
+                float inputs:roughness = 0.03
+                token outputs:surface
+            }
+        }
+    }
+}
+
