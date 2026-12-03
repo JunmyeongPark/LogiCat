@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 MATERIALS = {
     'Carpet': (0.58, 0.57, 0.54, 0.95),
-    'Panel': (0.30, 0.33, 0.42, 0.6),
+    'Panel': (0.30, 0.33, 0.42, 1.0),
     'Post': (0.10, 0.25, 0.85, 0.4),
     'Tray': (0.93, 0.93, 0.92, 0.5),
     'Cardboard': (0.72, 0.55, 0.36, 0.85),
 }
-OPACITY = {'Panel': 0.45}  # 칸막이는 비치는 망사 천
+OPACITY = {'Panel': 0.45}  # 칸막이는 비치는 망사 천: ior 1·거칠기 1로 유리처럼 반사·굴절하지 않게
 
 
 def material_block():
@@ -34,6 +34,7 @@ def material_block():
             color3f inputs:diffuseColor = ({r}, {g}, {b})
             float inputs:roughness = {rough}
             float inputs:opacity = {OPACITY.get(name, 1.0)}
+            float inputs:ior = {1.0 if name in OPACITY else 1.5}
             token outputs:surface
         }}
     }}''')

@@ -72,6 +72,7 @@ except Exception as e:
 
 settings = carb.settings.get_settings()
 settings.set(COLLIDERS, 0)
+settings.set('/rtx/raytracing/fractionalCutoutOpacity', True)  # 불투명도를 구멍(cutout)이 아니라 비침으로 그린다
 mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena'))  # 숨기면 충돌 형상만 남는다
 
 
