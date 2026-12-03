@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Build a textured 3D asset (OBJ/MTL + USDA) of a small PET drink bottle with a sports cap from still photos.
+
+Input: 6 side photos taken while turning the bottle about one turn (in order), one photo of the cap from above,
+one of the base from below. Steps:
+  1. GrabCut the bottle in each side photo (box given or default), per-row extent -> body axis and radius
+  2. unwrap the label band (front 120 deg, inverse orthographic) of every side photo into a strip
+  3. angle between consecutive photos from ORB matches of their strips; loop closed so they add up to 360 deg
+  4. blend the strips into one label texture (each angle from the photo that saw it most head-on)
+  5. cap-top and base textures from the top / bottom photos (circle fit around a given guess)
+  6. lathe mesh from a slim-bottle profile: clear base, label sleeve, clear shoulder and neck, red cap,
+     translucent drinking dome; OBJ/MTL and USDA with a cylinder collider + rigid body
+
+Example:
+  python3 tools/bottle_asset_from_photos.py ~/Downloads sim/assets/pokemon_bottle
+"""
+import argparse
+import math
+import os
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+A_OUT = 2048                  # label texture width (360 deg)
+NS = A_OUT // 3               # strip width = 120 deg
+DEG_PER_PX = 360.0 / A_OUT
+LABEL_TOP, LABEL_BOT = 0.36, 0.975      # label band as a fraction of the bottle height (from the top)
+
+# side photos: image number -> rough bottle box (x0, x1, y0, y1) as fractions of the image
+SIDE_BOXES = {3385: (.28, .63, .14, .92), 3386: (.30, .70, .06, .91), 3387: (.22, .58, .10, .90),
+              3388: (.25, .62, .10, .90), 3389: (.22, .60, .12, .95), 3390: (.22, .60, .11, .95)}
+
+
+def segment(img, box, work=1008):
+    s = work / img.shape[0]
+    sm = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    h, w = sm.shape[:2]
+    x0, x1, y0, y1 = box
+    rect = (int(x0 * w), int(y0 * h), int((x1 - x0) * w), int((y1 - y0) * h))
+    m = np.zeros((h, w), np.uint8)
+    cv2.grabCut(sm, m, rect, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_RECT)
+    m = ((m == 1) | (m == 3)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    m = (lab == 1 + np.argmax(st[1:, 4])).astype(np.uint8)
+    return m, s
+
+
+def body_geometry(mask, s):
+    """top/bottom row and body axis/radius (full-res px). Rows are filled left..right (dark print makes holes)."""
+    rows = np.nonzero(mask.any(1))[0]
+    top, bot = rows[0], rows[-1]
+    H = bot - top
+    cs, rs = [], []
+    for y in range(int(top + .45 * H), int(top + .85 * H)):
+        xs = np.nonzero(mask[y])[0]
+        if len(xs):
+            cs.append((xs[0] + xs[-1]) / 2)
+            rs.append((xs[-1] - xs[0]) / 2)
+    return top / s, bot / s, np.median(cs) / s, np.percentile(rs, 75) / s
+
+
+def unwrap(img, top, bot, cx, r, rows):
+    H = bot - top
+    ys = np.linspace(top + LABEL_TOP * H, top + LABEL_BOT * H, rows).astype(np.float32)
+    xs = (cx + r * np.sin(np.linspace(-np.pi / 3, np.pi / 3, NS))).astype(np.float32)
+    mx, my = np.meshgrid(xs, ys)
+    return cv2.remap(img, mx, my, cv2.INTER_AREA)
+
+
+def strip_shift(a, b, min_deg=25, max_deg=95):
+    """turn from photo a to photo b in strip px: patches of a's right half searched in b, only for forward
+    turns of min..max deg (the bottle is always turned the same way); median of the 3 best matches"""
+    g = lambda im: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    ga, gb = g(a), g(b)
+    m = ga.shape[0] // 10
+    res = []
+    for c0 in range(int(NS * .4), int(NS * .85), 20):
+        R = cv2.matchTemplate(gb, ga[m:-m, c0:c0 + 90], cv2.TM_CCOEFF_NORMED)
+        lo, hi = max(0, c0 - int(max_deg / DEG_PER_PX)), max(1, c0 - int(min_deg / DEG_PER_PX))
+        if hi <= lo:
+            continue
+        _, mv, _, ml = cv2.minMaxLoc(R[:, lo:hi])
+        res.append((mv, c0 - (ml[0] + lo)))
+    res.sort(reverse=True)
+    return float(np.median([r[1] for r in res[:3]])), res[0][0]
+
+
+def label_texture(dirpath, rows):
+    strips = []
+    for i, box in SIDE_BOXES.items():
+        img = cv2.imread(str(dirpath / f'IMG_{i}.jpg'))
+        m, s = segment(img, box)
+        top, bot, cx, r = body_geometry(m, s)
+        strips.append(unwrap(img, top, bot, cx, r, rows))
+        print(f'IMG_{i}: bottle rows {top:.0f}-{bot:.0f}, axis x {cx:.0f}, body radius {r:.0f} px')
+    n = len(strips)
+    steps = []
+    for k in range(n):
+        d, votes = strip_shift(strips[k], strips[(k + 1) % n])
+        steps.append(d)
+        print(f'  turn {k}->{(k + 1) % n}: {d * DEG_PER_PX:6.1f} deg (match {votes:.2f})')
+    # the photos go once round: the last -> first step closes the loop, so scale the steps to add up to 360 deg
+    loop = sum(steps)
+    scale = A_OUT / loop
+    off = np.concatenate([[0], np.cumsum(steps[:-1])]) * scale
+    print(f'  loop {loop * DEG_PER_PX:.0f} deg -> scale {scale:.3f}')
+    # per angle: the photo that saw it most head-on, feathered
+    half = NS / 2
+    acc = np.zeros((rows, A_OUT, 3))
+    ws = np.zeros(A_OUT)
+    for k, st in enumerate(strips):
+        c = np.arange(NS)
+        t = np.round(c - half + off[k]).astype(int) % A_OUT
+        w = np.cos((c - half) / half * np.pi / 3) ** 12
+        for ci in range(NS):
+            acc[:, t[ci]] += st[:, ci] * w[ci]
+            ws[t[ci]] += w[ci]
+    tex = (acc / np.maximum(ws, 1e-9)[None, :, None]).astype(np.uint8)
+    if (ws == 0).any():
+        tex = cv2.inpaint(tex, np.repeat((ws == 0)[None], rows, 0).astype(np.uint8) * 255, 5, cv2.INPAINT_TELEA)
+    return tex
+
+
+def disc_texture(path, guess):
+    img = cv2.imread(str(path))
+    gx, gy, gr = guess[0] * img.shape[1], guess[1] * img.shape[0], guess[2] * img.shape[1]
+    g = cv2.medianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), 7)
+    c = cv2.HoughCircles(g, cv2.HOUGH_GRADIENT, 1.5, 20, param1=100, param2=40,
+                         minRadius=int(gr * .75), maxRadius=int(gr * 1.25))
+    cs = [cc for cc in (c[0] if c is not None else []) if math.hypot(cc[0] - gx, cc[1] - gy) < gr * .35]
+    x, y, r = cs[0] if cs else (gx, gy, gr)
+    r = int(r)
+    crop = cv2.resize(img[int(y - r):int(y + r), int(x - r):int(x + r)], (512, 512), interpolation=cv2.INTER_AREA)
+    m = np.zeros((512, 512), np.uint8)
+    cv2.circle(m, (256, 256), 255, 255, -1)
+    crop[m == 0] = crop[m > 0].mean(0)
+    return crop
+
+
+def bottle_profile(R, H):
+    """Segments bottom -> top: list of (material, [(z, r, v)]). Fractions measured from the 6 side photos
+    (width / height per row, median over the views); v is the label texture row (label segment only)."""
+    zf = lambda f: H * (1 - f)                   # profile was measured from the top
+    lab = lambda f: (f - LABEL_TOP) / (LABEL_BOT - LABEL_TOP)
+    seg = []
+    seg.append(('clear', [(0, .62 * R, 0), (.0015, .80 * R, 0), (zf(.975) * .7, .93 * R, 0), (zf(.975), .95 * R, 0)]))
+    label = [(.975, .95), (.95, .97), (.92, .92), (.86, .92), (.82, .97), (.78, .985), (.6, 1), (.46, 1),
+             (.42, .985), (.39, .94), (.36, .86)]
+    seg.append(('label', [(zf(f), k * R, 1 - lab(f)) for f, k in label]))
+    seg.append(('clear', [(zf(.36), .86 * R, 0), (zf(.335), .72 * R, 0), (zf(.31), .58 * R, 0), (zf(.30), .53 * R, 0),
+                          (zf(.29), .53 * R, 0), (zf(.285), .62 * R, 0), (zf(.275), .62 * R, 0), (zf(.27), .55 * R, 0)]))
+    seg.append(('cap', [(zf(.27), .55 * R, 0), (zf(.265), .61 * R, 0), (zf(.24), .62 * R, 0), (zf(.12), .60 * R, 0),
+                        (zf(.08), .58 * R, 0), (zf(.07), .50 * R, 0)]))
+    seg.append(('dome', [(zf(.07), .46 * R, 0), (zf(.03), .46 * R, 0), (zf(.012), .42 * R, 0), (zf(.003), .30 * R, 0)]))
+    return seg
+
+
+def lathe(seg, n=72):
+    v, vt, groups = [], [], {}
+    for mat, prof in seg:
+        base = len(v)
+        for z, r, tv in prof:
+            for i in range(n + 1):
+                a = 2 * math.pi * i / n
+                v.append((r * math.cos(a), r * math.sin(a), z))
+                vt.append((i / n, tv))
+        for k in range(len(prof) - 1):
+            for i in range(n):
+                p0 = base + k * (n + 1) + i + 1
+                groups.setdefault(mat, []).append(((p0, p0), (p0 + 1, p0 + 1), (p0 + n + 2, p0 + n + 2), (p0 + n + 1, p0 + n + 1)))
+    # caps: base disc (photo from below) and top of the dome (photo from above)
+    for mat, (z, r, _), flip in (('base', seg[0][1][0], True), ('top', seg[-1][1][-1], False)):
+        c0 = len(v) + 1
+        v.append((0, 0, z)); vt.append((.5, .5))
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            v.append((r * math.cos(a), r * math.sin(a), z))
+            vt.append((.5 - .5 * math.cos(a) if flip else .5 + .5 * math.cos(a), .5 + .5 * math.sin(a)))
+        for i in range(n):
+            a_, b_ = c0 + 1 + i, c0 + 1 + (i + 1) % n
+            tri = (c0, b_, a_) if flip else (c0, a_, b_)
+            groups.setdefault(mat, []).append(tuple((k, k) for k in tri))
+    return v, vt, groups
+
+
+# name: (texture or None, rgb, opacity, roughness, metallic)
+MATERIALS = {'label': ('label.png', None, 1.0, .25, 0.), 'clear': (None, (.92, .96, 1.0), .25, .05, 0.),
+             'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.95, .95, .95), .55, .15, 0.),
+             'base': ('base.png', None, .45, .05, 0.), 'top': ('top.png', None, .8, .15, 0.)}
+
+
+def write_obj(out, v, vt, groups):
+    with open(out / 'bottle.mtl', 'w') as fh:
+        for name, (tex, rgb, op, rough, met) in MATERIALS.items():
+            fh.write(f'newmtl {name}\nKd {" ".join(f"{c:.3f}" for c in (rgb or (1, 1, 1)))}\nKs 1 1 1\nNs 400\n'
+                     f'd {op}\nPr {rough}\nPm {met}\n' + (f'map_Kd {tex}\n' if tex else '') + '\n')
+    with open(out / 'bottle.obj', 'w') as fh:
+        fh.write('# PET bottle asset from photos (meters, Z up, base at z=0)\nmtllib bottle.mtl\n')
+        fh.writelines(f'v {x:.6f} {y:.6f} {z:.6f}\n' for x, y, z in v)
+        fh.writelines(f'vt {a:.5f} {b:.5f}\n' for a, b in vt)
+        for name, faces in groups.items():
+            fh.write(f'g {name}\nusemtl {name}\n')
+            fh.writelines('f ' + ' '.join(f'{a}/{b}' for a, b in f) + '\n' for f in faces)
+
+
+def write_usda(out, radius, height, mass, v, vt, groups):
+    meshes, mats = [], []
+    for name, faces in groups.items():
+        tex, rgb, op, rough, met = MATERIALS[name]
+        used = sorted({a for f in faces for a, _ in f})
+        remap = {a: k for k, a in enumerate(used)}
+        idx = [remap[a] for f in faces for a, _ in f]
+        st = [vt[b - 1] for f in faces for _, b in f]
+        P = name.capitalize()
+        meshes.append(f'''
+        def Mesh "{P}" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {{
+            point3f[] points = [{', '.join(f'({v[a - 1][0]:.6f}, {v[a - 1][1]:.6f}, {v[a - 1][2]:.6f})' for a in used)}]
+            int[] faceVertexCounts = [{', '.join(str(len(f)) for f in faces)}]
+            int[] faceVertexIndices = [{', '.join(map(str, idx))}]
+            texCoord2f[] primvars:st = [{', '.join(f'({a:.5f}, {b:.5f})' for a, b in st)}] (interpolation = "faceVarying")
+            uniform token subdivisionScheme = "none"
+            uniform bool doubleSided = 1
+            rel material:binding = </Bottle/Looks/{P}>
+        }}''')
+        colour = (f'color3f inputs:diffuseColor.connect = </Bottle/Looks/{P}/Tex.outputs:rgb>' if tex else
+                  f'color3f inputs:diffuseColor = ({rgb[0]}, {rgb[1]}, {rgb[2]})')
+        texnodes = f'''
+            def Shader "St" {{
+                uniform token info:id = "UsdPrimvarReader_float2"
+                token inputs:varname = "st"
+                float2 outputs:result
+            }}
+            def Shader "Tex" {{
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./{tex}@
+                float2 inputs:st.connect = </Bottle/Looks/{P}/St.outputs:result>
+                float3 outputs:rgb
+            }}''' if tex else ''
+        mats.append(f'''
+        def Material "{P}" {{
+            token outputs:surface.connect = </Bottle/Looks/{P}/Surface.outputs:surface>
+            def Shader "Surface" {{
+                uniform token info:id = "UsdPreviewSurface"
+                {colour}
+                float inputs:opacity = {op}
+                float inputs:ior = 1.5
+                float inputs:roughness = {rough}
+                float inputs:metallic = {met}
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.05
+                token outputs:surface
+            }}{texnodes}
+        }}''')
+    (out / 'bottle.usda').write_text(f'''#usda 1.0
+(
+    defaultPrim = "Bottle"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Bottle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+{{
+    float physics:mass = {mass}
+    def Cylinder "Collision" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {{
+        uniform token axis = "Z"
+        double radius = {radius}
+        double height = {height * .73}
+        uniform token purpose = "guide"
+        double3 xformOp:translate = (0, 0, {height * .73 / 2})
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Cylinder "CapCollision" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {{
+        uniform token axis = "Z"
+        double radius = {radius * .6}
+        double height = {height * .27}
+        uniform token purpose = "guide"
+        double3 xformOp:translate = (0, 0, {height * (1 - .27 / 2)})
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Visual"
+    {{{''.join(meshes)}
+    }}
+    def Scope "Looks"
+    {{{''.join(mats)}
+    }}
+}}
+''')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('photos', type=Path, help='folder with IMG_3385..3392.jpg')
+    p.add_argument('out', type=Path)
+    p.add_argument('--top', default='3391:.40,.65,.15', help='IMG:cx,cy,r (fractions of image width, height, width) cap seen from above')
+    p.add_argument('--base', default='3392:.40,.64,.17', help='IMG:cx,cy,r bottom seen from below')
+    p.add_argument('--radius', type=float, default=0.028, help='body radius, m')
+    p.add_argument('--height', type=float, default=0.185, help='overall height incl. cap, m')
+    p.add_argument('--mass', type=float, default=0.26, help='kg (full)')
+    a = p.parse_args()
+    a.photos = Path(os.path.expanduser(a.photos))
+    a.out.mkdir(parents=True, exist_ok=True)
+    rows = int(A_OUT * a.height * (LABEL_BOT - LABEL_TOP) / (2 * math.pi * a.radius))
+    cv2.imwrite(str(a.out / 'label.png'), label_texture(a.photos, rows))
+    for name, spec in (('top', a.top), ('base', a.base)):
+        num, g = spec.split(':')
+        cv2.imwrite(str(a.out / f'{name}.png'), disc_texture(a.photos / f'IMG_{num}.jpg', [float(x) for x in g.split(',')]))
+    v, vt, groups = lathe(bottle_profile(a.radius, a.height))
+    write_obj(a.out, v, vt, groups)
+    write_usda(a.out, a.radius, a.height, a.mass, v, vt, groups)
+    print('wrote', *sorted(f.name for f in a.out.iterdir()))
+
+
+if __name__ == '__main__':
+    main()
