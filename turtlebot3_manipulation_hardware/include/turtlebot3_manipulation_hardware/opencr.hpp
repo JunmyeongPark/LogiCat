@@ -100,10 +100,19 @@ public:
 
   double get_gripper_position();
   double get_gripper_velocity();
+  // Present Current of the gripper DYNAMIXEL [raw, 1 = 2.69 mA], from the last read_all().
+  int16_t get_gripper_current_raw();
+  // Same value in ampere.
+  double get_gripper_current();
 
   bool set_joint_positions(const std::vector<double> & radians);
   // Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Subtracted on read, added on write.
   void set_joint_offsets(const std::array<double, 4> & offsets) {joint_offsets_ = offsets;}
+  // Measured gripper ticks at URDF open (0.019) and closed (-0.010); open == closed disables the mapping.
+  void set_gripper_ticks(int32_t open, int32_t closed)
+  {
+    gripper_open_tick_ = open; gripper_base_tick_ = open; gripper_closed_tick_ = closed;
+  }
   bool set_joint_profile_acceleration(
     const std::array<int32_t, 4> & acceleration);
   bool set_joint_profile_velocity(const std::array<int32_t, 4> & velocity);
@@ -116,7 +125,9 @@ public:
   bool set_init_pose();
   bool set_zero_pose();
 
-  bool set_gripper_current();
+  // Writes Goal Current [raw] of the gripper. Effective only in Operating Mode 5 and
+  // only while the ROS heartbeat is alive on the OpenCR side.
+  bool set_gripper_current(const int16_t & goal_current = opencr::grippers::GOAL_CURRENT);
 
   bool open_gripper();
   bool close_gripper();
@@ -129,6 +140,10 @@ public:
 
 private:
   std::array<double, 4> joint_offsets_{0.0, 0.0, 0.0, 0.0};
+  int32_t gripper_open_tick_{0};
+  int32_t gripper_closed_tick_{0};
+  int32_t gripper_base_tick_{0};  // "open" in the current multi-turn frame, set by get_gripper_position()
+  int gripper_side_{0};           // +1 / -1: direction the jaw closes; 0 = not read yet
   bool set_joints_variables(
     const uint16_t & address,
     const std::array<int32_t, 4> & variables);

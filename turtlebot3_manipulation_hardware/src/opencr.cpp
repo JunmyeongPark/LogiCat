@@ -18,6 +18,7 @@
 
 #include <unistd.h>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -333,6 +334,22 @@ double OpenCR::get_gripper_position()
     opencr_control_table.present_position_gripper.address,
     opencr_control_table.present_position_gripper.length);
 
+  if (gripper_open_tick_ != gripper_closed_tick_) {
+    // The jaw closes turning either way from open, and after a reboot the tick is reported within one
+    // turn. So use the offset from the nearest "open" (wrapped to one turn) and its magnitude.
+    int32_t r = ((tick - gripper_open_tick_) % 4096 + 4096) % 4096;
+    if (r >= 2048) {
+      r -= 4096;
+    }
+    gripper_base_tick_ = tick - r;
+    if (gripper_side_ == 0) {
+      gripper_side_ = r < 0 ? -1 : 1;  // keep closing on the side the jaw started on
+    }
+    const double span = std::abs(gripper_closed_tick_ - gripper_open_tick_);
+    return opencr::grippers::OPEN_METER +
+           std::abs(r) / span * (opencr::grippers::CLOSED_METER - opencr::grippers::OPEN_METER);
+  }
+
   radian = convert_tick_to_radian(
     tick,
     opencr::joints::MAX_TICK,
@@ -352,6 +369,18 @@ double OpenCR::get_gripper_velocity()
     opencr_control_table.present_velocity_gripper.length);
 
   return velocity = rpm * opencr::joints::RPM_TO_RAD_PER_SEC;
+}
+
+int16_t OpenCR::get_gripper_current_raw()
+{
+  return get_data<int16_t>(
+    opencr_control_table.present_current_gripper.address,
+    opencr_control_table.present_current_gripper.length);
+}
+
+double OpenCR::get_gripper_current()
+{
+  return get_gripper_current_raw() * opencr::grippers::CURRENT_UNIT_AMPERE;
 }
 
 bool OpenCR::set_joints_variables(
@@ -424,13 +453,22 @@ bool OpenCR::set_gripper_variables(const uint16_t & address, const int32_t & var
 
 bool OpenCR::set_gripper_position(const double & meters)
 {
-  double radian = meters / opencr::grippers::RAD_TO_METER;
-  int32_t tick = convert_radian_to_tick(
-    radian,
-    opencr::joints::MAX_TICK,
-    opencr::joints::MIN_TICK,
-    opencr::joints::MAX_RADIAN,
-    opencr::joints::MIN_RADIAN);
+  int32_t tick = 0;
+  if (gripper_open_tick_ != gripper_closed_tick_) {
+    const double m = std::clamp(meters, opencr::grippers::CLOSED_METER, opencr::grippers::OPEN_METER);
+    const double span = std::abs(gripper_closed_tick_ - gripper_open_tick_);
+    tick = gripper_base_tick_ + (gripper_side_ < 0 ? -1 : 1) * static_cast<int32_t>(std::lround(
+        (opencr::grippers::OPEN_METER - m) /
+        (opencr::grippers::OPEN_METER - opencr::grippers::CLOSED_METER) * span));
+  } else {
+    double radian = meters / opencr::grippers::RAD_TO_METER;
+    tick = convert_radian_to_tick(
+      radian,
+      opencr::joints::MAX_TICK,
+      opencr::joints::MIN_TICK,
+      opencr::joints::MAX_RADIAN,
+      opencr::joints::MIN_RADIAN);
+  }
 
   bool comm_result = set_gripper_variables(
     opencr_control_table.goal_position_gripper.address, tick);
@@ -472,14 +510,14 @@ bool OpenCR::set_home_pose()
   return set_joint_positions(home_pose);
 }
 
-bool OpenCR::set_gripper_current()
+bool OpenCR::set_gripper_current(const int16_t & goal_current)
 {
   union Data {
     int16_t word[1];
     uint8_t byte[1 * 2];
   } data;
 
-  data.word[0] = opencr::grippers::GOAL_CURRENT;
+  data.word[0] = goal_current;
 
   uint8_t * p_data = &data.byte[0];
   bool comm_result = dxl_sdk_wrapper_->write(
