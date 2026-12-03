@@ -170,7 +170,8 @@
     </joint>
     <joint name="${prefix}joint3">
       <command_interface name="position">
-        <param name="min">${-pi*0.3}</param>
+        <!-- floor_pick: observation pose joint3 is -1.072 (reached on the real arm, also -1.272 by tools/calibrate_zero.py) -->
+        <param name="min">${-1.08 if floor_pick else -pi*0.3}</param>
         <param name="max">${pi*0.44}</param>
       </command_interface>
       <state_interface name="position">

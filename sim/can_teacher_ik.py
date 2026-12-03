@@ -19,7 +19,7 @@ OBS_POSE = np.array([0.0, -0.18, -0.74, 1.33])
 # centred on the reachable floor (x ~ 0.19 m, i.e. 0.27 m from the joint1 axis). Sim-defined; check on the robot.
 PICK_VIEW_POSE = np.array([0.0, -0.52, 0.46, 0.78])
 GRIP_OPEN, GRIP_CLOSED = 0.019, -0.010              # gripper_left_joint limits (m)
-LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-0.94, 1.38], [-0.567, 2.083]])
+LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.38], [-0.567, 2.083]])
 # link5 -> camera_color_optical_frame from the URDF (tools/camera_pose.py chain, factory depth->colour extrinsics)
 L5_CAM = np.array([[0.00024, -0.49724, 0.86762, 0.04786], [-0.99996, -0.00811, -0.00437, 0.03227],
                    [0.00921, -0.86758, -0.49722, 0.06362], [0.0, 0.0, 0.0, 1.0]])
