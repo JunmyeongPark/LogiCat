@@ -13,7 +13,8 @@ Steps:
 
 Example:
   python3 tools/can_asset_from_video.py ~/Downloads/IMG_3384.MOV sim/assets/cola_can \
-      --bottom 10:260,660,205 --top 34:368,632,180 --hero 94-102
+      --bottom 10:260,660,205 --top 34:368,632,180 --hero 94-102 \\
+      --logo sim/assets/cola_can/src/logo.png
 """
 import argparse
 import math
@@ -76,6 +77,36 @@ def even_brightness(tex, red_l=122, sigma=6, paint_ab=(203, 183)):
     out = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
     blur = cv2.GaussianBlur(out, (0, 0), 1.5)
     return cv2.addWeighted(out, 1.6, blur, -0.6, 0)            # unsharp mask
+
+
+def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47)):
+    """Replace the (video-blurred) white wordmark with a clean vector render: find the white lettering's box
+    inside region (x0, x1, y0, y1 as fractions of the texture), paint it over with the paint red, draw the
+    logo's alpha there in white."""
+    h, w = tex.shape[:2]
+    x0, x1, y0, y1 = int(region[0] * w), int(region[1] * w), int(region[2] * h), int(region[3] * h)
+    roi = tex[y0:y1, x0:x1]
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    white = (hsv[..., 1] < 80) & (hsv[..., 2] > 170)
+    white = cv2.morphologyEx(white.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    ys, xs = np.nonzero(white)
+    if len(xs) < 200:
+        print('logo box not found, skipping logo')
+        return tex
+    bx0, bx1 = np.percentile(xs, [1, 99]).astype(int) + x0
+    by0, by1 = np.percentile(ys, [1, 99]).astype(int) + y0
+    print(f'logo box x {bx0}-{bx1}, y {by0}-{by1}')
+    out = tex.copy()
+    red = np.median(tex[y0:y1, x0:x1][(hsv[..., 1] > 150)], axis=0)
+    pad = 4
+    m = np.zeros((h, w), np.float32)                       # feathered patch so no box edge shows
+    m[by0 - pad:by1 + pad, bx0 - pad:bx1 + pad] = 1
+    m = cv2.GaussianBlur(m, (0, 0), 3)[..., None]
+    out = (m * red + (1 - m) * out).astype(np.uint8)
+    lg = cv2.imread(str(logo_png), cv2.IMREAD_UNCHANGED)
+    a = cv2.resize(lg[..., 3], (bx1 - bx0, by1 - by0), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255
+    out[by0:by1, bx0:bx1] = (a * 250 + (1 - a) * out[by0:by1, bx0:bx1]).astype(np.uint8)
+    return out
 
 
 def lid_brightness(img, target=185):
@@ -310,6 +341,7 @@ def main():
     p.add_argument('--top', required=True, help='FRAME:cx,cy,r')
     p.add_argument('--hero', type=lambda v: tuple(map(int, v.split('-'))),
                    help='FIRST-LAST frames where the main logo faces the camera (sharpest one is used)')
+    p.add_argument('--logo', type=Path, help='clean wordmark PNG with alpha, drawn white over the blurred one')
     p.add_argument('--radius', type=float, default=0.0265, help='m (250 ml slim can)')
     p.add_argument('--height', type=float, default=0.134, help='m')
     p.add_argument('--mass', type=float, default=0.012, help='kg (empty can)')
@@ -319,6 +351,8 @@ def main():
         subprocess.run(['ffmpeg', '-v', 'error', '-i', str(a.video), '-vf', 'fps=15', f'{tmp}/f_%03d.jpg'], check=True)
         frames = sorted(Path(tmp).glob('f_*.jpg'))
         tex, pano = label_texture(frames, a.hero)
+        if a.logo:
+            tex = paste_logo(tex, a.logo)
         cv2.imwrite(str(a.out / 'label.png'), tex)
         cv2.imwrite(str(a.out / 'panorama.jpg'), pano)
         for name, spec in (('bottom', a.bottom), ('top', a.top)):
