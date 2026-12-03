@@ -10,6 +10,7 @@ string H03_CAMERA_NO_FRAMES="H03"      # wrist D435 color/depth stopped (only ch
 string H04_BATTERY_LOW="H04"           # /battery_state 10 s median below the limit
 string H05_DATA_LOST="H05"             # /scan, /odom or /joint_states stopped, or a controller is not active
 string H06_LOCALIZATION_STALE="H06"    # map -> odom too old, or PC-Pi clock offset too large
+string H07_ESTOP="H07"                 # emergency stop requested (/estop)
 
 # Mission (planning_master reports, mission state machine retries or escalates)
 string F10_NOTHING_FOUND="F10"         # full arm scan found no object
@@ -22,6 +23,7 @@ string F30_CANNOT_PLACE="F30"          # bin not found or full
 string F31_PLACE_MISSED="F31"          # object fell outside the bin
 string F40_NO_PATH="F40"               # planner found no path
 string F41_TRACKING_FAILED="F41"       # blocked, stuck or timed out while following
+string F90_MODULE_ERROR="F90"          # no result, rejected, aborted by someone else, inconsistent result, or pick/place timeout (D4, D6)
 
 string code
 string detail
