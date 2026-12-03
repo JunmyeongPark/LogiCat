@@ -250,7 +250,7 @@ def write_obj(out, radius, height, n=64):
         caps[name] = tris
     with open(out / 'can.mtl', 'w') as fh:
         for name in ('label', 'top', 'bottom'):
-            fh.write(f'newmtl {name}\nKd 1 1 1\nKs 1 1 1\nNs 400\nPr 0.12\nPm {0.3 if name == "label" else 0.9}\nmap_Kd {name}.png\n\n')
+            fh.write(f'newmtl {name}\nKd 1 1 1\nKs 1 1 1\nNs 400\nPr 0.12\nPm {0.05 if name == "label" else 0.9}\nmap_Kd {name}.png\n\n')
     with open(out / 'can.obj', 'w') as fh:
         fh.write('# can asset unwrapped from video (meters, Z up, base at z=0)\nmtllib can.mtl\n')
         fh.writelines(f'v {x:.6f} {y:.6f} {z:.6f}\n' for x, y, z in v)
@@ -299,7 +299,7 @@ def write_usda(out, radius, height, mass, v, vt, side, caps):
             }}
         }}'''
     parts = [mesh(n, f, t, m) for n, f, t, m in
-             (('Label', side, 'label', .3), ('Top', caps['top'], 'top', .8), ('Bottom', caps['bottom'], 'bottom', .8))]
+             (('Label', side, 'label', .05), ('Top', caps['top'], 'top', .8), ('Bottom', caps['bottom'], 'bottom', .8))]
     meshes = [p[0] for p in parts]
     mats = [p[1] for p in parts]
     (out / 'can.usda').write_text(f'''#usda 1.0

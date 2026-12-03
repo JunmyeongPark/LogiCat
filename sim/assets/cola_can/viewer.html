@@ -17,11 +17,13 @@ sc.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.
 const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 10);
 cam.up.set(0, 0, 1); cam.position.set(0.35, 0.2, 0.18);
 const ctl = new OrbitControls(cam, r.domElement); ctl.target.set(0, 0, 0.067); ctl.autoRotate = true; ctl.update();
-const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 1, 2); sc.add(d);
+sc.add(new THREE.HemisphereLight(0xffffff, 0x666666, 1.6));
+const d = new THREE.DirectionalLight(0xffffff, 1.6); d.position.set(1, 1, 2); sc.add(d);
+const d2 = new THREE.DirectionalLight(0xffffff, 0.8); d2.position.set(-1, -1, 1); sc.add(d2);
 const tl = new THREE.TextureLoader();
 const tex = s => { const t = tl.load(s); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 const mat = {
-  label: new THREE.MeshPhysicalMaterial({map: tex('label.png'), metalness: 0.3, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05}),
+  label: new THREE.MeshPhysicalMaterial({map: tex('label.png'), metalness: 0.05, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05}),
   top: new THREE.MeshPhysicalMaterial({map: tex('top.png'), metalness: 0.9, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05}),
   bottom: new THREE.MeshPhysicalMaterial({map: tex('bottom.png'), metalness: 0.9, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05}),
 };

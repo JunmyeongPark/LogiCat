@@ -56,7 +56,7 @@ def Xform "Can" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
             def Shader "Surface" {
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor.connect = </Can/Looks/Label/Tex.outputs:rgb>
-                float inputs:metallic = 0.3
+                float inputs:metallic = 0.05
                 float inputs:roughness = 0.12
                 float inputs:clearcoat = 1
                 float inputs:clearcoatRoughness = 0.05

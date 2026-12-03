@@ -3,7 +3,7 @@ Kd 1 1 1
 Ks 1 1 1
 Ns 400
 Pr 0.12
-Pm 0.3
+Pm 0.05
 map_Kd label.png
 
 newmtl top
