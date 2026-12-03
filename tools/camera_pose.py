@@ -9,7 +9,8 @@ The D435 lenses are not at the body center. The chain used here:
 So the color lens sits about 32 mm to the left of the body center.
 
 Joint angles: --joints j1 j2 j3 j4 (URDF rad), or read from the arm (OpenCR running usb_to_dxl, DYNAMIXEL ID 11-14):
-rad = (tick - 2048) * 2pi/4096 - offset, offset = (pi/2, 0, 0, -0.733) (joint1 faces front at 270 deg; joint4 horn -42 deg).
+rad = (tick - 2048) * 2pi/4096 - offset, offset = (pi/2, 0, 0, LOGICAT_JOINT4_OFFSET or 0) (joint1 faces front at 270 deg;
+-0.733 on a robot whose joint4 horn is one 8-bolt hole off, same variable as the driver xacro).
 Signs of joint2-4 were checked against the camera image (2026-12-02): motor + = URDF +.
 
     source /opt/ros/lyrical/setup.bash && python3 tools/camera_pose.py                 # read the arm
@@ -29,7 +30,7 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
 XACRO = REPO / "turtlebot3_manipulation_description" / "urdf" / "turtlebot3_manipulation.urdf.xacro"
-JOINT_OFFSETS = np.array([np.pi / 2, 0.0, 0.0, -0.733])  # joint4 horn one 8-bolt hole off (tools/calibrate_zero.py)
+JOINT_OFFSETS = np.array([np.pi / 2, 0.0, 0.0, float(os.environ.get("LOGICAT_JOINT4_OFFSET", "0") or 0)])  # per robot, as the driver xacro
 ARM_IDS = [11, 12, 13, 14]
 
 # depth_to_color extrinsics of this D435 (p_color = R p_depth + t, optical frames), read 2026-12-02
