@@ -1,0 +1,14 @@
+# Place executor (PC). Same swappable implementation as ExecutePick.
+# Goal
+string object_class            # what is held, FloorObject.CLASS_*
+string bin_class               # RecycleBin.BIN_*
+geometry_msgs/PoseStamped place_pose    # base_link; where to release (bin opening centre)
+string task_text               # e.g. "put the can into the can bin"
+float32 timeout                # [s], 0 = server default
+---
+# Result
+bool success                   # released and gripper empty
+FaultCode fault                # F30 cannot place, F31 missed, F22 dropped before the bin, or ""
+---
+# Feedback
+string phase                   # "reach", "release", "retract", "verify"

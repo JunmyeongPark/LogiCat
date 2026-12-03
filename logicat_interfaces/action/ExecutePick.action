@@ -1,0 +1,20 @@
+# Pick executor (PC). Swappable implementation: SmolVLA policy or IK script, chosen in planning_master.
+# planning_master calls it only after its own grasp check passed (object in reach, base still, gripper
+# empty, class decided). Field set = proposal for the VLA plan's D9 (planning master interface).
+# Goal
+string object_class            # FloorObject.CLASS_*
+uint8 posture                  # FloorObject.POSTURE_*
+geometry_msgs/PoseStamped object_pose   # base_link; position = centre on the floor, yaw = long axis
+float32 grasp_height           # height to grasp above the floor [m] (VLA plan D8: top part)
+int16 gripper_goal_current     # raw DYNAMIXEL units (VLA plan A1: can 90, bottle 90, carton 60); 0 = default
+string task_text               # policy instruction, e.g. "pick up the can"
+float32 timeout                # [s], 0 = server default
+---
+# Result
+bool success                   # holding the object (gripper current/position check, VLA plan A4)
+FaultCode fault                # F20 cannot grasp, F21 missed, H01/H02 motor, or ""
+float32 gripper_position       # after closing [m]
+float32 gripper_effort         # after closing [A]
+---
+# Feedback
+string phase                   # "approach", "close", "lift", "verify"

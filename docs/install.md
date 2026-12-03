@@ -36,7 +36,7 @@ source src/tools/lyrical_env.bash
 ros2 pkg prefix turtlebot3_manipulation_bringup
 ```
 
-`colcon list`에는 [동봉 패키지 10개](packages.md)가 표시됩니다. Cartographer 빌드 시 `map_builder.lua`, `lua.hpp`, `cartographer_ros/node.h`가 필요합니다. 설치 실패 시 `apt-cache policy ros-lyrical-cartographer ros-lyrical-cartographer-ros ros-lyrical-cartographer-ros-msgs`로 해당 OS의 후보 버전을 확인하고, Lua 개발 헤더와 Cartographer 패키지를 설치합니다. GPU 호스트에서 검증한 Lua 개발 패키지는 `liblua5.2-dev`입니다.
+`colcon list`에는 [동봉 패키지 11개](packages.md)가 표시됩니다. Cartographer 빌드 시 `map_builder.lua`, `lua.hpp`, `cartographer_ros/node.h`가 필요합니다. 설치 실패 시 `apt-cache policy ros-lyrical-cartographer ros-lyrical-cartographer-ros ros-lyrical-cartographer-ros-msgs`로 해당 OS의 후보 버전을 확인하고, Lua 개발 헤더와 Cartographer 패키지를 설치합니다. GPU 호스트에서 검증한 Lua 개발 패키지는 `liblua5.2-dev`입니다.
 
 ## 3. 하드웨어 없이 제어 확인
 
