@@ -36,7 +36,7 @@ slam_toolbox:
     restamp_tf: false
     min_laser_range: 0.12 # Cartographer TRAJECTORY_BUILDER_2D.min_range
     max_laser_range: 3.5  # Cartographer max_range (TurtleBot3 default). The LDS-03 driver reports 0.05-12 m;
-                          # revisit for large rooms (docs/slam정리.md 4.4).
+                          # revisit for large rooms.
     minimum_time_interval: 0.5
     transform_timeout: 0.2
     tf_buffer_duration: 30.0

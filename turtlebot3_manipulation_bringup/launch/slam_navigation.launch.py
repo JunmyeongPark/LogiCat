@@ -33,7 +33,7 @@ def nav2_params(context):
     # The live Cartographer /map holds occupancy probabilities, not the 0/100 of a saved map: confident walls
     # come out at about 75, never 100. With the default lethal_cost_threshold (100) the static layer marks
     # them free and the global costmap loses every wall the LiDAR obstacle layer cannot see. 65 matches
-    # occupied_thresh of saved maps (docs/slam정리.md 4.4). It is a costmap-level parameter that the
+    # occupied_thresh of saved maps. It is a costmap-level parameter that the
     # static layer reads, not a static_layer parameter.
     p['global_costmap']['global_costmap']['ros__parameters']['lethal_cost_threshold'] = int(arg('lethal_cost_threshold'))
 

@@ -116,7 +116,7 @@ cd ~/waffle_mpx
 
 ## LiDAR Auto SLAM과 실물 자율주행
 
-LiDAR와 바퀴 odom만으로 지도를 만들고(Cartographer), Nav2로 주행하며, explore_lite로 미탐색 영역을 찾아가는 구성입니다. 설계와 근거는 [SLAM 정리](docs/slam정리.md), 실물 실행 명령과 설정은 [자율주행 실행 가이드](docs/자율주행_실행가이드.md), 현재 상태와 다음 작업은 [인수인계](docs/handoff.md)에 있습니다.
+LiDAR와 바퀴 odom만으로 지도를 만들고(Cartographer), Nav2로 주행하며, explore_lite로 미탐색 영역을 찾아가는 구성입니다.
 
 `scene.py` 옵션:
 
@@ -154,11 +154,6 @@ Cartographer는 LiDAR와 바퀴 odom만 쓰고(IMU 끔), Nav2 비용 지도도 `
 Isaac은 평가용으로 차체(`base_footprint`)의 실제 자세를 `/isaac/ground_truth/pose`(프레임 `isaac_world`)로 냅니다. TF에는 넣지 않으므로 로봇 스택은 이 값을 쓰지 않습니다.
 
 ### 실물 로봇
-
-실물 실행 명령과 설정은 [자율주행 실행 가이드](docs/자율주행_실행가이드.md)에 모았습니다.
-- 터미널 설정과 주소, 시계 확인
-- bringup, 녹화, Cartographer, Nav2, 탐색·목표·경유점 주행, 멈추기와 종료
-- 설정 값과 문제 해결
 
 ```bash
 # Pi: bringup (팔이 주행 자세로 움직임. 하드웨어 없이 제어 구성만 볼 때는 mode:=mock)
