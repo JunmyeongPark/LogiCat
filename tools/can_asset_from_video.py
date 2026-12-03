@@ -114,6 +114,51 @@ def paste_logo(tex, logo_png, region=(0.22, 0.85, 0.18, 0.47), px_aspect=1.0, ro
     return np.roll(out, -roll, axis=1)
 
 
+def ean13_modules(code12):
+    """95 bar modules (1 = black) of an EAN-13 for the 12 given digits (check digit added)."""
+    d = [int(c) for c in code12]
+    d.append((10 - sum(x * (3 if i % 2 else 1) for i, x in enumerate(d)) % 10) % 10)
+    L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011']
+    G = [''.join('1' if c == '0' else '0' for c in l)[::-1] for l in L]
+    R = [''.join('1' if c == '0' else '0' for c in l) for l in L]
+    par = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'][d[0]]
+    bits = '101' + ''.join((L if p_ == 'L' else G)[x] for p_, x in zip(par, d[1:7])) + '01010' \
+        + ''.join(R[x] for x in d[7:]) + '101'
+    return np.array([int(b) for b in bits])
+
+
+def paste_barcode(tex, region=(0.11, 0.226, 0.18, 0.48), code='880109400001'):
+    """Replace the warped, blurred barcode with a clean upright rectangle: white label, black EAN-13 bars running
+    across the can (the code reads top -> bottom, as printed on the can)."""
+    h, w = tex.shape[:2]
+    x0, x1, y0, y1 = int(region[0] * w), int(region[1] * w), int(region[2] * h), int(region[3] * h)
+    hsv = cv2.cvtColor(tex[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    pale = (hsv[..., 1] < 90).astype(np.uint8)
+    pale = cv2.morphologyEx(pale, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    ys, xs = np.nonzero(pale)
+    if len(xs) < 300:
+        print('barcode not found, skipping')
+        return tex
+    bx0, bx1 = (np.percentile(xs, [8, 99.5]) + x0).astype(int)     # low pct: skip the slanted left edge
+    by0, by1 = (np.percentile(ys, [1, 99]) + y0).astype(int)
+    print(f'barcode box x {bx0}-{bx1}, y {by0}-{by1}')
+    red = np.median(tex[y0:y1, x0:x1][hsv[..., 1] > 150], axis=0)
+    out = tex.copy()
+    m = np.zeros((h, w), np.float32)                     # erase the old one (wider than the box: it was slanted)
+    m[by0 - 3:by1 + 3, int(region[0] * w):bx1 + 3] = 1
+    m = cv2.GaussianBlur(m, (0, 0), 2)[..., None]
+    out = (m * red + (1 - m) * out).astype(np.uint8)
+    out[by0:by1, bx0:bx1] = 250                          # white label
+    qz = max(2, (by1 - by0) // 14)                       # quiet zone
+    bars = ean13_modules(code)
+    ys_ = np.linspace(by0 + qz, by1 - qz, len(bars) + 1)
+    mx = max(2, (bx1 - bx0) // 10)
+    for k, b in enumerate(bars):
+        if b:
+            out[int(round(ys_[k])):int(round(ys_[k + 1])), bx0 + mx:bx1 - mx] = 25
+    return out
+
+
 def lid_brightness(img, target=185):
     """Lids: flatten the photo's shading to an even bright silver."""
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
@@ -231,10 +276,11 @@ def can_profile(R, H):
     """(z, r, v) rings bottom -> top of a slim drinks can: rounded heel, straight body, necked-in shoulder,
     rolled rim, then the rim's inner wall down to the recessed lid. v = label texture row (1 = top)."""
     rings = [(0.0, .84 * R), (.0015, .93 * R), (.004, .985 * R), (.007, R),          # heel
-             (H - .014, R), (H - .010, .975 * R), (H - .006, .90 * R),               # shoulder / neck
-             (H - .003, .855 * R), (H - .001, .85 * R), (H, .835 * R)]               # rim (outer)
+             (H - .013, R), (H - .010, .975 * R), (H - .0065, .91 * R),              # shoulder
+             (H - .0035, .865 * R),                                                  # neck: narrowest
+             (H - .002, .875 * R), (H - .0008, .9 * R), (H, .895 * R)]               # seamed rim flares out again
     rings = [(z, r, z / H) for z, r in rings]
-    rings += [(H, .80 * R, 1.0), (H - .0035, .795 * R, 1.0)]                          # rim inner wall, down to lid
+    rings += [(H, .835 * R, 1.0), (H - .0035, .825 * R, 1.0)]                         # rim inner wall, down to lid
     bottom_inner = [(0.0, .80 * R, 0.0), (.003, .78 * R, 0.0)]                         # stand ring, up to the dome
     return rings, bottom_inner
 
@@ -383,6 +429,13 @@ def main():
             asp = (A_OUT / (2 * math.pi * a.radius)) / (H_OUT / a.height)
             tex = paste_logo(tex, a.logo, px_aspect=asp)                                   # front wordmark
             tex = paste_logo(tex, a.logo, (0.34, 0.59, 0.07, 0.25), asp, roll=A_OUT // 2)  # small one on the back
+        tex = paste_barcode(tex)
+        # bare aluminium where the paint stops: neck-to-rim at the top, heel at the bottom (soft edge)
+        rows = np.arange(H_OUT)[:, None, None].astype(np.float32)
+        top_px = H_OUT * .004 / a.height
+        bot_px = H_OUT * (1 - .003 / a.height)
+        alu = np.clip(np.maximum(top_px - rows, rows - bot_px) / 2 + .5, 0, 1)
+        tex = (alu * np.array([200, 202, 206]) + (1 - alu) * tex).astype(np.uint8)
         cv2.imwrite(str(a.out / 'label.png'), tex)
         cv2.imwrite(str(a.out / 'panorama.jpg'), pano)
         for name, spec in (('bottom', a.bottom), ('top', a.top)):
