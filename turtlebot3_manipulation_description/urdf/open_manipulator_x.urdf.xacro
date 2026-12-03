@@ -144,7 +144,7 @@ https://github.com/ROBOTIS-GIT/open_manipulator/blob/kinetic-devel/open_manipula
       <child link="${prefix}link5"/>
       <origin xyz="0.124 0.0 0.0" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1" lower="${wrist_lower}" upper="${1.35 if floor_pick else pi*0.65}" />
+      <limit velocity="4.8" effort="1" lower="${wrist_lower}" upper="${2.083 if floor_pick else pi*0.65}" />
       <dynamics damping="0.1"/>
     </joint>
 

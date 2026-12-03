@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_pose import ARM_IDS, JOINT_OFFSETS, CameraPose, read_arm_joints  # noqa: E402
 from floor_objects import fit_plane, points_from_depth  # noqa: E402
 
-OBS = np.array([0.0, -0.446, -1.072, 1.252])
+OBS = np.array([0.0, -0.446, -1.072, 1.985])  # observation pose with the joint4 offset applied
 STEP = 0.2
 POSES = [OBS] + [OBS + s * STEP * np.eye(4)[k] for k in (1, 2, 3) for s in (-1, 1)]
 

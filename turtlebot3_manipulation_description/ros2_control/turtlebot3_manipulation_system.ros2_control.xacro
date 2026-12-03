@@ -18,8 +18,8 @@
             <param name="dxl_joints_profile_velocity">500</param>
             <param name="dxl_gripper_profile_acceleration">20</param>
             <param name="dxl_gripper_profile_velocity">200</param>
-            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero; joint1 motor is mounted 90 deg rotated on LogiCat -->
-            <param name="joint_position_offsets">${pi*0.5 if floor_pick else 0.0} 0.0 0.0 0.0</param>
+            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero; on LogiCat the joint1 motor is mounted 90 deg rotated and the joint4 horn one 8-bolt hole off (-42 deg, tools/calibrate_zero.py 2026-12-03) -->
+            <param name="joint_position_offsets">${pi*0.5 if floor_pick else 0.0} 0.0 0.0 ${-0.733 if floor_pick else 0.0}</param>
           </xacro:unless>
         </hardware>
         <xacro:wheel_interfaces prefix="${prefix}"/>
@@ -167,7 +167,7 @@
     <joint name="${prefix}joint4">
       <command_interface name="position">
         <param name="min">${wrist_lower}</param>
-        <param name="max">${1.35 if floor_pick else pi*0.65}</param>
+        <param name="max">${2.083 if floor_pick else pi*0.65}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">0.0</param>

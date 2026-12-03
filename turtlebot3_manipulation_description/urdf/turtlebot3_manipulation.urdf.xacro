@@ -56,7 +56,7 @@
   </joint>
 
   <xacro:property name="floor_pick" value="${'$(arg project3_cameras)'.lower() == 'true'}"/>
-  <xacro:property name="wrist_lower" value="${-1.30 if '$(arg project3_cameras)'.lower() == 'true' else -pi*0.57}"/>
+  <xacro:property name="wrist_lower" value="${-0.567 if '$(arg project3_cameras)'.lower() == 'true' else -pi*0.57}"/>
   <xacro:open_manipulator_x prefix="$(arg prefix)" project3_cameras="$(arg project3_cameras)" wrist_lower="${wrist_lower}" floor_pick="${floor_pick}"/>
 
   <xacro:turtlebot3_manipulation_system
