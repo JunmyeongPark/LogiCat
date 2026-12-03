@@ -25,7 +25,9 @@ import numpy as np
 A_OUT = 2048                  # label texture width (360 deg)
 NS = A_OUT // 3               # strip width = 120 deg
 DEG_PER_PX = 360.0 / A_OUT
-LABEL_TOP, LABEL_BOT = 0.36, 0.975      # label band as a fraction of the bottle height (from the top)
+# measured on the bottle (cm): height 17, body dia 5.3, label 0.3..10.6 from the base, red cap 2.5 high / 10 cm round,
+# white top 1.5 high, clear cover over the white dome reaching 0.4 down over the red cap
+LABEL_TOP, LABEL_BOT = (17 - 10.6) / 17, (17 - 0.3) / 17   # label band as a fraction of the height (from the top)
 
 # side photos: image number -> rough bottle box (x0, x1, y0, y1) as fractions of the image
 SIDE_BOXES = {3385: (.28, .63, .14, .92), 3386: (.30, .70, .06, .91), 3387: (.22, .58, .10, .90),
@@ -139,21 +141,25 @@ def disc_texture(path, guess):
 
 
 def bottle_profile(R, H):
-    """Segments bottom -> top: list of (material, [(z, r, v)]). Fractions measured from the 6 side photos
-    (width / height per row, median over the views); v is the label texture row (label segment only)."""
-    zf = lambda f: H * (1 - f)                   # profile was measured from the top
-    lab = lambda f: (f - LABEL_TOP) / (LABEL_BOT - LABEL_TOP)
-    seg = []
-    seg.append(('clear', [(0, .62 * R, 0), (.0015, .80 * R, 0), (zf(.975) * .7, .93 * R, 0), (zf(.975), .95 * R, 0)]))
-    label = [(.975, .95), (.95, .97), (.92, .92), (.86, .92), (.82, .97), (.78, .985), (.6, 1), (.46, 1),
-             (.42, .985), (.39, .94), (.36, .86)]
-    seg.append(('label', [(zf(f), k * R, 1 - lab(f)) for f, k in label]))
-    seg.append(('clear', [(zf(.36), .86 * R, 0), (zf(.335), .72 * R, 0), (zf(.31), .58 * R, 0), (zf(.30), .53 * R, 0),
-                          (zf(.29), .53 * R, 0), (zf(.285), .62 * R, 0), (zf(.275), .62 * R, 0), (zf(.27), .55 * R, 0)]))
-    seg.append(('cap', [(zf(.27), .55 * R, 0), (zf(.265), .61 * R, 0), (zf(.24), .62 * R, 0), (zf(.12), .60 * R, 0),
-                        (zf(.08), .58 * R, 0), (zf(.07), .50 * R, 0)]))
-    seg.append(('dome', [(zf(.07), .46 * R, 0), (zf(.03), .46 * R, 0), (zf(.012), .42 * R, 0), (zf(.003), .30 * R, 0)]))
-    return seg
+    """Segments bottom -> top: (material, [(z, r, v)]). Written in the measured cm (height 17, body radius 2.65)
+    and scaled to H, R; body shape inside the label (slight waist near the base) from the photo silhouettes.
+    v is the label texture row (label segment only)."""
+    zc = lambda c: c / 17 * H
+    rc = lambda c: c / 2.65 * R
+    lab = lambda c: (c - 0.3) / 10.3
+    cap_r = 10 / math.pi / 2                     # red cap: 10 cm round
+    seg = [('clear', [(0, .62), (.05, .80), (.2, .93), (.3, .95)]),
+           ('label', [(.3, .95), (.8, .97), (1.4, .92), (2.4, .92), (3.1, .97), (3.8, .985), (6, 1), (8.5, 1),
+                      (9.4, .985), (10.0, .94), (10.6, .86)]),
+           ('clear', [(10.6, .86), (11.2, .72), (11.8, .58), (12.2, .53), (12.4, .53), (12.45, .62), (12.7, .62),
+                      (12.75, .55), (13.0, .55)]),
+           ('cap', [(13.0, .55), (13.1, cap_r / 2.65), (15.5, cap_r / 2.65), (15.5, .50)]),
+           ('dome', [(15.5, .47), (16.45, .47), (16.65, .42), (16.75, .30), (16.78, 0)]),      # white dome
+           ('cover', [(15.1, cap_r / 2.65 + .012), (16.7, .605), (16.88, .56), (16.97, .47), (17, .40)])]  # clear cover
+    out = []
+    for mat, prof in seg:
+        out.append((mat, [(zc(z), rc(k * 2.65), lab(z) if mat == 'label' else 0) for z, k in prof]))
+    return out
 
 
 def lathe(seg, n=72):
@@ -186,7 +192,7 @@ def lathe(seg, n=72):
 
 # name: (texture or None, rgb, opacity, roughness, metallic)
 MATERIALS = {'label': ('label.png', None, 1.0, .25, 0.), 'clear': (None, (.92, .96, 1.0), .25, .05, 0.),
-             'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.95, .95, .95), .55, .15, 0.),
+             'cap': (None, (.80, .05, .06), 1.0, .35, 0.), 'dome': (None, (.96, .96, .96), 1.0, .3, 0.), 'cover': (None, (.95, .97, 1.0), .2, .03, 0.),
              'base': ('base.png', None, .45, .05, 0.), 'top': ('top.png', None, .8, .15, 0.)}
 
 
@@ -267,18 +273,18 @@ def Xform "Bottle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI
     {{
         uniform token axis = "Z"
         double radius = {radius}
-        double height = {height * .73}
+        double height = {height * 13 / 17}
         uniform token purpose = "guide"
-        double3 xformOp:translate = (0, 0, {height * .73 / 2})
+        double3 xformOp:translate = (0, 0, {height * 13 / 17 / 2})
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }}
     def Cylinder "CapCollision" (prepend apiSchemas = ["PhysicsCollisionAPI"])
     {{
         uniform token axis = "Z"
-        double radius = {radius * .6}
-        double height = {height * .27}
+        double radius = {radius * 1.59 / 2.65}
+        double height = {height * 4 / 17}
         uniform token purpose = "guide"
-        double3 xformOp:translate = (0, 0, {height * (1 - .27 / 2)})
+        double3 xformOp:translate = (0, 0, {height * 15 / 17})
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }}
     def Scope "Visual"
@@ -297,8 +303,8 @@ def main():
     p.add_argument('out', type=Path)
     p.add_argument('--top', default='3391:.40,.65,.15', help='IMG:cx,cy,r (fractions of image width, height, width) cap seen from above')
     p.add_argument('--base', default='3392:.40,.64,.17', help='IMG:cx,cy,r bottom seen from below')
-    p.add_argument('--radius', type=float, default=0.028, help='body radius, m')
-    p.add_argument('--height', type=float, default=0.185, help='overall height incl. cap, m')
+    p.add_argument('--radius', type=float, default=0.0265, help='body radius, m (5.3 cm dia)')
+    p.add_argument('--height', type=float, default=0.17, help='overall height incl. cap, m')
     p.add_argument('--mass', type=float, default=0.26, help='kg (full)')
     a = p.parse_args()
     a.photos = Path(os.path.expanduser(a.photos))
