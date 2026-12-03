@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Cola Can Asset</title>
+<style>html,body{margin:0;height:100%;background:#20232a;overflow:hidden;font-family:sans-serif}#i{position:absolute;left:12px;top:10px;color:#ccc;font-size:13px}</style></head>
+<body><div id="i">드래그: 회전 · 휠: 확대 (python3 -m http.server 로 이 폴더를 띄워서 열기)</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const r = new THREE.WebGLRenderer({antialias: true});
+r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight);
+r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1;
+document.body.appendChild(r.domElement);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x20232a);
+sc.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;  // reflections for gloss
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 10);
+cam.up.set(0, 0, 1); cam.position.set(0.35, 0.2, 0.18);
+const ctl = new OrbitControls(cam, r.domElement); ctl.target.set(0, 0, 0.067); ctl.autoRotate = true; ctl.update();
+const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 1, 2); sc.add(d);
+const tl = new THREE.TextureLoader();
+const tex = s => { const t = tl.load(s); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+const mat = {
+  label: new THREE.MeshPhysicalMaterial({map: tex('label.png'), metalness: 0.3, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05}),
+  top: new THREE.MeshPhysicalMaterial({map: tex('top.png'), metalness: 0.9, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05}),
+  bottom: new THREE.MeshPhysicalMaterial({map: tex('bottom.png'), metalness: 0.9, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05}),
+};
+new OBJLoader().load('can.obj', g => {
+  g.traverse(o => { if (o.isMesh) { o.material = mat[o.material.name] || mat.label; o.material.side = THREE.DoubleSide; } });
+  sc.add(g);
+});
+const grid = new THREE.GridHelper(0.3, 15, 0x555555, 0x333333); grid.rotation.x = Math.PI / 2; sc.add(grid);
+addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); });
+r.domElement.addEventListener('pointerdown', () => ctl.autoRotate = false);
+(function a() { requestAnimationFrame(a); ctl.update(); r.render(sc, cam); })();
+</script></body></html>

@@ -1,18 +1,24 @@
 newmtl label
 Kd 1 1 1
-Ks 0.6 0.6 0.6
-Ns 80
+Ks 1 1 1
+Ns 400
+Pr 0.12
+Pm 0.3
 map_Kd label.png
 
 newmtl top
 Kd 1 1 1
-Ks 0.6 0.6 0.6
-Ns 80
+Ks 1 1 1
+Ns 400
+Pr 0.12
+Pm 0.9
 map_Kd top.png
 
 newmtl bottom
 Kd 1 1 1
-Ks 0.6 0.6 0.6
-Ns 80
+Ks 1 1 1
+Ns 400
+Pr 0.12
+Pm 0.9
 map_Kd bottom.png
 

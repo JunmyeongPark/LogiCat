@@ -57,7 +57,9 @@ def Xform "Can" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor.connect = </Can/Looks/Label/Tex.outputs:rgb>
                 float inputs:metallic = 0.3
-                float inputs:roughness = 0.35
+                float inputs:roughness = 0.12
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.05
                 token outputs:surface
             }
             def Shader "St" {
@@ -78,7 +80,9 @@ def Xform "Can" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor.connect = </Can/Looks/Top/Tex.outputs:rgb>
                 float inputs:metallic = 0.8
-                float inputs:roughness = 0.35
+                float inputs:roughness = 0.2
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.05
                 token outputs:surface
             }
             def Shader "St" {
@@ -99,7 +103,9 @@ def Xform "Can" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor.connect = </Can/Looks/Bottom/Tex.outputs:rgb>
                 float inputs:metallic = 0.8
-                float inputs:roughness = 0.35
+                float inputs:roughness = 0.2
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.05
                 token outputs:surface
             }
             def Shader "St" {
