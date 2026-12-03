@@ -91,58 +91,70 @@ def strip_width(tex_path):
     return first / PX_PER_CM
 
 
-def walls(out):
-    """the four walls as fine grids, counter-clockwise seen from above, each starting at a corner; returns
-    {name: (points[rows][cols], uvs)}. The side walls start at a grooved edge (brown strip at their left)."""
-    x, y = W / 2, D / 2
-    seq = [('front', (-x, -y), (x, -y), (0, -1)), ('side_text', (x, -y), (x, y), (1, 0)),
-           ('back', (x, y), (-x, y), (0, 1)), ('side_barcode', (-x, y), (-x, -y), (-1, 0))]
-    widths = {k: strip_width(out / f'{k}.png') for k in ('side_text', 'side_barcode')}
-    zs = np.linspace(0, H, int(round(H / STEP_V)) + 1)
+def strip_texture(side_png, out_png, width_cm=0.6):
+    """texture for a pressed corner: the strip's vertical text column, centred on the strip's brown"""
+    img = cv2.imread(str(side_png))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    lim = int(.8 * PX_PER_CM)
+    white = (hsv[:, :lim, 1] < 70) & (hsv[:, :lim, 2] > 170)
+    col = white[80:-80].sum(0).astype(float)
+    tw = int(.2 * PX_PER_CM)                               # text column ~2 mm wide
+    c0 = int(np.argmax(np.convolve(col, np.ones(tw), 'valid')))
+    txt = img[:, max(0, c0 - 2):c0 + tw + 3].copy()
+    yellow = (hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] > 150)
+    brown = np.median(img[:, :lim][~white & ~yellow[:, :lim]], axis=0)
+    w = int(width_cm * PX_PER_CM)
+    out = np.empty((img.shape[0], w, 3), np.uint8)
+    out[:] = brown
+    x0 = (w - txt.shape[1]) // 2
+    ty = cv2.cvtColor(txt, cv2.COLOR_BGR2HSV)
+    txt[(ty[..., 0] >= 12) & (ty[..., 0] <= 40) & (ty[..., 1] > 110)] = brown    # yellow paint creeping in
+    out[:, x0:x0 + txt.shape[1]] = txt
+    cv2.imwrite(str(out_png), out)
+    print(f'{out_png.name}: text column at {c0 / PX_PER_CM:.2f} cm, centred')
+    return width_cm
 
-    prev_dir = {}
-    for k, (name, p0, p1, n) in enumerate(seq):
-        q0, q1 = seq[k - 1][1], seq[k - 1][2]
-        ln = math.hypot(q1[0] - q0[0], q1[1] - q0[1])
-        prev_dir[name] = ((q1[0] - q0[0]) / ln, (q1[1] - q0[1]) / ln)
+
+def walls(out):
+    """walls as grids, counter-clockwise seen from above. Two corners (start of each side wall) are pressed:
+    cut flat across, from w(z) along the side to CHAMFER_FRONT * w(z) along the wide face before it, w(z) = the
+    brown strip width at that height. Every row of a wall spans exactly between its cut edges.
+    Returns {name: (points[rows][cols], uvs)} incl. 'cut_<side>' surfaces with their own texture."""
+    x, y = W / 2, D / 2
+    seq = [('front', (-x, -y), (x, -y)), ('side_text', (x, -y), (x, y)),
+           ('back', (x, y), (-x, y)), ('side_barcode', (-x, y), (-x, -y))]
+    widths = {k: strip_width(out / f'{k}.png') for k in ('side_text', 'side_barcode')}
+    tex_w = {k: strip_texture(out / f'{k}.png', out / f'cut_{k}.png') for k in widths}
+    zs = np.linspace(0, H, int(round(H / STEP_V)) + 1)
+    wz = lambda k, z: float(np.interp(H - z, np.linspace(0, H, len(widths[k])), widths[k]))
     res = {}
-    for k, (name, p0, p1, n) in enumerate(seq):
-        L = W if name in ('front', 'back') else D
-        us = np.linspace(0, L, int(round(L / STEP_U)) + 1)
-        nxt = seq[(k + 1) % 4]
-        prv = seq[k - 1]
-        pts, uv = [], []
+    for k, (name, p0, p1) in enumerate(seq):
+        L = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        e = ((p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L)
+        nxt = seq[(k + 1) % 4][0]
+        ncol = int(round(L / STEP_U)) + 1
+        pts, uv, cpts, cuv = [], [], [], []
         for z in zs:
-            row, rowuv = [], []
-            for sdist in us:
-                px = p0[0] + (p1[0] - p0[0]) * sdist / L
-                py = p0[1] + (p1[1] - p0[1]) * sdist / L
-                dx = dy = 0.0
-                # pressed (chamfered) corner: the brown strip is a flat cut across the corner, reaching w(z) along
-                # the side and CHAMFER_FRONT * w(z) along the neighbouring wide face
-                if name in widths:                         # this wall starts at a pressed corner
-                    wz = np.interp(H - z, np.linspace(0, H, len(widths[name])), widths[name])
-                    if sdist < wz:
-                        lam = sdist / wz
-                        cx_, cy_ = p0
-                        e_s = ((p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L)  # along this wall
-                        a_ = CHAMFER_FRONT * wz
-                        # point on the previous (wide) wall, a_ back from the corner
-                        pp = prev_dir[name]
-                        qx, qy = cx_ - pp[0] * a_, cy_ - pp[1] * a_
-                        sx, sy = cx_ + e_s[0] * wz, cy_ + e_s[1] * wz
-                        px, py = qx + (sx - qx) * lam, qy + (sy - qy) * lam
-                if nxt[0] in widths:                       # this wall ends at a pressed corner
-                    wz = np.interp(H - z, np.linspace(0, H, len(widths[nxt[0]])), widths[nxt[0]])
-                    a_ = CHAMFER_FRONT * wz
-                    if L - sdist < a_:                     # cut away: sits on the chamfer's edge
-                        px = p1[0] - (p1[0] - p0[0]) / L * a_
-                        py = p1[1] - (p1[1] - p0[1]) / L * a_
-                row.append((px + dx, py + dy, z))
-                rowuv.append((sdist / L, z / H))
-            pts.append(row)
-            uv.append(rowuv)
+            s0 = wz(name, z) if name in widths else 0.0
+            s1 = L - CHAMFER_FRONT * wz(nxt, z) if nxt in widths else L
+            ss = np.linspace(s0, s1, ncol)
+            pts.append([(p0[0] + e[0] * t, p0[1] + e[1] * t, z) for t in ss])
+            uv.append([(t / L, z / H) for t in ss])
+            if name in widths:                             # the cut across this wall's start corner
+                w_ = wz(name, z)
+                pk = seq[k - 1]
+                Lp = math.hypot(pk[2][0] - pk[1][0], pk[2][1] - pk[1][1])
+                ep = ((pk[2][0] - pk[1][0]) / Lp, (pk[2][1] - pk[1][1]) / Lp)
+                q = (p0[0] - ep[0] * CHAMFER_FRONT * w_, p0[1] - ep[1] * CHAMFER_FRONT * w_)
+                r = (p0[0] + e[0] * w_, p0[1] + e[1] * w_)
+                lam = np.linspace(0, 1, 7)
+                cpts.append([(q[0] + (r[0] - q[0]) * l, q[1] + (r[1] - q[1]) * l, z) for l in lam])
+                # text centred: the cut's width w_ maps onto the middle of the strip texture
+                span = min(1.0, w_ * 1.0 / tex_w[name]) if tex_w[name] else 1
+                cuv.append([(.5 + (l - .5) * span, z / H) for l in lam])
         res[name] = (pts, uv)
+        if cpts:
+            res['cut_' + name] = (cpts, cuv)
     return res
 
 
@@ -165,7 +177,7 @@ def write(out, mass):
     # top / bottom: fans over the walls' top / bottom rim (so the pressed corners are notched there too)
     for name, ri, up in (('top', -1, True), ('bottom', 0, False)):
         rim = []
-        for wname in ('front', 'side_text', 'back', 'side_barcode'):
+        for wname in ('front', 'cut_side_text', 'side_text', 'back', 'cut_side_barcode', 'side_barcode'):
             rim += wl[wname][0][ri][:-1]
         b = len(v) + 1
         z = rim[0][2]
@@ -197,7 +209,7 @@ def write(out, mass):
         f.append(((p, p), (q, q), (top, top)))
     groups['straw'] = f
 
-    mats = {k: (f'{k}.png', 1.0, .45) for k in FACES}
+    mats = {k: (f'{k}.png', 1.0, .45) for k in list(FACES) + ['cut_side_text', 'cut_side_barcode']}
     mats['straw'] = (None, .55, .1)
     with open(out / 'carton.mtl', 'w') as fh:
         for k, (tex, op, rough) in mats.items():

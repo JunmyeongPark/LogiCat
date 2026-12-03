@@ -23,7 +23,7 @@ const d2 = new THREE.DirectionalLight(0xffffff, 0.8); d2.position.set(-1, -1, 1)
 const tl = new THREE.TextureLoader();
 const tex = s => { const t = tl.load(s); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 const mat = {};
-for (const k of ['front', 'back', 'side_text', 'side_barcode', 'top', 'bottom'])
+for (const k of ['front', 'back', 'side_text', 'side_barcode', 'top', 'bottom', 'cut_side_text', 'cut_side_barcode'])
   mat[k] = new THREE.MeshPhysicalMaterial({map: tex(k + '.png'), roughness: 0.45, clearcoat: 0.3});
 mat.straw = new THREE.MeshPhysicalMaterial({color: 0xf4f6fa, roughness: 0.1, transmission: 0.6, transparent: true, opacity: 0.8});
 new OBJLoader().load('carton.obj', g => {

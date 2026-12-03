@@ -46,6 +46,22 @@ d 1.0
 Pr 0.45
 map_Kd bottom.png
 
+newmtl cut_side_text
+Kd 1 1 1
+Ks .5 .5 .5
+Ns 120
+d 1.0
+Pr 0.45
+map_Kd cut_side_text.png
+
+newmtl cut_side_barcode
+Kd 1 1 1
+Ks .5 .5 .5
+Ns 120
+d 1.0
+Pr 0.45
+map_Kd cut_side_barcode.png
+
 newmtl straw
 Kd 1 1 1
 Ks .5 .5 .5
