@@ -1,4 +1,4 @@
-"""주행 구역 장면을 Isaac Sim 창으로 열고 로봇과 소품(말차에몽·초코에몽·플라스틱 병)을 무작위로 놓는다.
+"""주행 구역 장면을 Isaac Sim 창으로 열고 로봇과 소품(말차에몽·초코에몽·포켓몬 병)을 무작위로 놓는다.
 F8: 충돌 형상 표시 켜기/끄기, F9: 장면(보이는 면) 숨기기/보이기, F10: 다시 무작위 배치."""
 import argparse
 from pathlib import Path
@@ -7,13 +7,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
 ap.add_argument('--layout', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/layout.yaml')
 ap.add_argument('--robot', type=Path, default=Path.home() / 'waffle_mpx/simulation/waffle.usda')
-PROPS = Path(__file__).resolve().parent / 'assets/props'
-ap.add_argument('--props', type=Path, nargs='+', default=[PROPS / 'matcha_emong/matcha_emong.usda',
-                                                          PROPS / 'choco_emong/choco_emong.usda',
-                                                          PROPS / 'pet_bottle/pet_bottle.usda'])
+ASSETS = Path(__file__).resolve().parent / 'assets'  # sim/assets 브랜치의 사진 기반 에셋
+ap.add_argument('--props', type=Path, nargs='+', default=[ASSETS / 'matchaemon/carton.usda',
+                                                          ASSETS / 'chocoemon/carton.usda',
+                                                          ASSETS / 'pokemon_bottle/bottle.usda'])
 ap.add_argument('--count', type=int, default=6)
 ap.add_argument('--seed', type=int, default=None)
 args = ap.parse_args()
+args.props = [p for p in args.props if p.exists()] or exit('소품 USD가 없습니다: --props로 경로를 주세요')
 
 from isaacsim import SimulationApp
 app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
