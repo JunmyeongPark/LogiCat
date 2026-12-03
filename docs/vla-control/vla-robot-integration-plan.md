@@ -43,6 +43,7 @@
 | 3 | 로봇은 물체의 **상대 위치를 안다** | 상대 위치를 정책 입력으로 줄지 정한다(D6) |
 | 4 | 물체의 **윗부분을 잡아** 손목 카메라 시야를 최대한 확보한다 | teacher의 잡는 높이를 물체 위쪽으로 옮긴다. 지금 캔 데이터는 높이 134 mm 캔을 7.5–10 cm에서 잡는다(B0) |
 | 5 | **(팀 결정 2026-12-03) 정보 흐름:** RGB → **VLM이 물체를 찾는다** → 물체 위치와 yaw를 **planning master**에 전달 → planning master가 **path planning과 VLA**에 전달한다 | VLA는 위치·yaw를 planning master에게서 받는다(D6 ①). planning master와 주고받을 메시지 형식·좌표계를 정해야 한다(D9) |
+| 6 | **(사용자 결정 2026-12-03) 충돌 확인과 궤적 계산은 MoveIt 기본(OMPL) 대신 cuMotion을 쓴다** | 이 PC에 Isaac ROS 5.0 cuMotion(lyrical)이 설치돼 있고, `gpu.launch.py profile:=cumotion`과 `move_group.launch.py cumotion:=true`가 저장소에 있다. 확인한 것은 mock 컨트롤러와 단독 스크립트까지이고 실물은 아직이다. 계획 모델(`isaac_ros/prepare_planner.py`)을 지금 URDF(joint3 −1.08, joint4 2.083, 손목 카메라)로 다시 만들고 바닥을 장애물로 넣어야 한다. VLA가 낸 관절 궤적을 검사하는 데 cuMotion을 쓸 수 있는지는 확인하지 않았다 |
 
 ## 이미 된 것
 
