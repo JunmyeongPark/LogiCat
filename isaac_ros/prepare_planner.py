@@ -86,6 +86,8 @@ def rigid_group(name):
 ignore={}
 srdf=next((Path(__file__).resolve().parents[1]/'turtlebot3_manipulation_moveit_config/config').glob('*.srdf'))
 pairs={frozenset((el.get('link1'),el.get('link2'))) for el in ET.parse(srdf).findall('disable_collisions')}
+# The wrist bracket and camera sit on link5 right next to joint4; their inflated spheres overlap link4 at every pose.
+pairs|={frozenset(('link4','wrist_bracket')),frozenset(('link4','camera_link'))}
 for i,a in enumerate(spheres):
     excluded=[b for b in list(spheres)[i+1:] if rigid_group(a)==rigid_group(b) or frozenset((a,b)) in pairs]
     if excluded: ignore[a]=excluded

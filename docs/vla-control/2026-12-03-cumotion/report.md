@@ -19,3 +19,10 @@ PC 작업공간에서는 bringup 패키지를 빌드할 수 없다(Pi 하드웨�
 - 궤적이 바닥 상자를 피하는지 일부러 확인하는 시험(바닥 가까운 목표)과 Execute는 하지 않았다.
 - 충돌 구가 실제보다 크다(그리퍼 쪽 반지름 약 3 cm). 바닥 가까이 집는 자세가 충돌로 거부될 수 있다.
 - **VLA 출력 궤적 검사:** cuMotion ROS 액션에는 궤적 검사 기능이 없다. libcumotion C++의 `RobotWorldInspector`(서버 로그에도 "Robot-world inspector initialized")로 검사 노드를 만들어 A3에 붙인다.
+
+## 2단계: VLA 출력 궤적 충돌 검사 (2026-12-03)
+- `isaac_ros/cumotion_check/`: libcumotion의 `RobotWorldInspector`를 C로 감싼 라이브러리(`build.sh`)와 Python 래퍼(`cumotion_check.py`, ctypes). 관절값 묶음(N×4)을 넣으면 점마다 **자기 충돌, 바닥 충돌, 팔(link2부터)과 바닥 사이 최소 거리**를 돌려준다. 플래너와 같은 구 모델, `add_floor.py`와 같은 바닥 상자를 쓴다.
+- **모델 수정:** 손목 브래킷·카메라 구가 link4와 늘 겹쳐서 home에서도 자기 충돌로 나왔다. `prepare_planner.py`의 무시 목록에 이 두 쌍을 넣고 모델을 다시 만들었다. cuMotion 서버도 다음 실행부터 고친 모델을 쓴다.
+- **바닥 거리:** 차체 구가 바닥과 3 cm 거리로 늘 가장 가까워서 팔의 거리를 가렸다. 그래서 움직이는 링크의 구만 센다.
+- **결과(`tests/test_cumotion_check.py`):** home, observe, 시뮬 시작 자세는 충돌 없음. 팔을 멀리 앞으로 숙인 자세(0, 1.2, 0, 1.2)는 바닥 충돌(−0.019 m). 팔을 차체 가까이 접어 내리면 그리퍼·손목이 차체 윗면과 Pi 카메라에 닿는다고 나오는데, 기하로 보아 실제 충돌로 판단한다(RViz로 눈 확인은 안 함).
+- 그리퍼는 모델에서 0.01 m로 고정이라 그리퍼 벌림 변화는 검사하지 않는다. 50점 묶음 검사 시간은 재지 않았다.

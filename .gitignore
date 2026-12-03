@@ -12,3 +12,4 @@ __pycache__/
 /learning_runs/
 /simulation/
 learning/smolvla/runs/
+isaac_ros/cumotion_check/libcumotion_check.so
