@@ -192,14 +192,16 @@ def bottle_profile(R, H):
     """Segments bottom -> top: (material, [(z, r, v, hexness)]). Measured in cm (height 17, body 5.3 across the
     flats, label 0.3..10.6, red cap 2.5 high / 10 cm round, white top 1.5, clear cover radius 1.1 reaching 0.4 cm
     down into the red cap) and scaled to H, R. hexness 1 = hexagonal body section (r is then the apothem),
-    0 = round; the shoulder blends from one to the other. Waist near the base from the photo silhouettes."""
+    0 = round; round up to 1.5 cm from the base, then blends into the hexagon by ~2.7 cm; the shoulder
+    blends back to round. Waist near the base from the photo silhouettes."""
     zc = lambda c: c / 17 * H
     rc = lambda c: c / 2.65 * R
     lab = lambda c: (c - 0.3) / 10.3
     cap_r = 10 / math.pi / 2
     B = 2.65
-    seg = [('clear', [(0, .62 * B, 1), (.05, .80 * B, 1), (.2, .93 * B, 1), (.3, .95 * B, 1)]),
-           ('label', [(.3, .95 * B, 1), (.8, .97 * B, 1), (1.4, .92 * B, 1), (2.4, .92 * B, 1), (3.1, .97 * B, 1),
+    seg = [('clear', [(0, .62 * B, 0), (.05, .80 * B, 0), (.2, .93 * B, 0), (.3, .95 * B, 0)]),
+           ('label', [(.3, .95 * B, 0), (.8, .97 * B, 0), (1.4, .92 * B, 0), (1.5, .92 * B, 0),     # round up to 1.5 cm
+                      (1.8, .92 * B, .25), (2.1, .92 * B, .6), (2.4, .92 * B, .88), (2.7, .935 * B, 1), (3.1, .97 * B, 1),
                       (3.8, .985 * B, 1), (6, B, 1), (8.5, B, 1), (9.4, .985 * B, 1), (10.0, .94 * B, 1),
                       (10.6, .86 * B, 1)]),
            ('clear', [(10.6, .86 * B, 1), (11.2, .72 * B, .5), (11.8, .58 * B, 0), (12.2, .53 * B, 0),
