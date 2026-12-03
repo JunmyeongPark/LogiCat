@@ -27,6 +27,10 @@ class CollisionChecker:
         lib.cc_joint_names.argtypes = [ctypes.c_void_p]
         lib.cc_check.argtypes = [ctypes.c_void_p, _D, ctypes.c_int, _I, _I, _D]
         lib.cc_destroy.argtypes = [ctypes.c_void_p]
+        lib.cc_num_spheres.argtypes = [ctypes.c_void_p]
+        lib.cc_sphere_frame.restype = ctypes.c_char_p
+        lib.cc_sphere_frame.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.cc_spheres.argtypes = [ctypes.c_void_p, _D, _D, _D]
         xrdf, urdf = Path(model_dir) / "arm.xrdf", Path(model_dir) / "arm.urdf"
         for f in (xrdf, urdf):
             if not f.is_file():
@@ -44,6 +48,14 @@ class CollisionChecker:
         self._lib.cc_check(self._h, q.ctypes.data_as(_D), n, s.ctypes.data_as(_I), w.ctypes.data_as(_I),
                            d.ctypes.data_as(_D))
         return {"self": s.astype(bool), "floor": w.astype(bool), "floor_dist": d}
+
+    def spheres(self, q):
+        """(frame names, centers n x 3 in the base frame, radii n) for one configuration, for visualization."""
+        n = self._lib.cc_num_spheres(self._h)
+        q = np.ascontiguousarray(q, dtype=np.float64)
+        xyz, r = np.zeros((n, 3)), np.zeros(n)
+        self._lib.cc_spheres(self._h, q.ctypes.data_as(_D), xyz.ctypes.data_as(_D), r.ctypes.data_as(_D))
+        return [self._lib.cc_sphere_frame(self._h, i).decode() for i in range(n)], xyz, r
 
     def __del__(self):
         if getattr(self, "_h", None):

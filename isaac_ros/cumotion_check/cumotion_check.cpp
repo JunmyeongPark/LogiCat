@@ -64,5 +64,27 @@ void cc_check(void *h, const double *q, int n, int *self_hit, int *world_hit, do
   }
 }
 
+int cc_num_spheres(void *h) { return static_cast<Checker *>(h)->inspector->numWorldCollisionSpheres(); }
+
+const char *cc_sphere_frame(void *h, int i) {
+  static thread_local std::string name;
+  name = static_cast<Checker *>(h)->inspector->worldCollisionSphereFrameName(i);
+  return name.c_str();
+}
+
+// Sphere centers (base frame, n x 3) and radii for one configuration q (dof), for visualization.
+void cc_spheres(void *h, const double *q, double *xyz, double *radius) {
+  auto c = static_cast<Checker *>(h);
+  Eigen::VectorXd x = Eigen::Map<const Eigen::VectorXd>(q, c->robot->numCSpaceCoords());
+  std::vector<Eigen::Vector3d> pos;
+  std::vector<double> rad;
+  c->inspector->worldCollisionSpherePositions(x, pos);
+  c->inspector->worldCollisionSphereRadii(rad);
+  for (size_t i = 0; i < pos.size(); ++i) {
+    for (int k = 0; k < 3; ++k) xyz[3 * i + k] = pos[i][k];
+    radius[i] = rad[i];
+  }
+}
+
 void cc_destroy(void *h) { delete static_cast<Checker *>(h); }
 }
