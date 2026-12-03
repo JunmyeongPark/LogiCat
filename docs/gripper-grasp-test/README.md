@@ -40,3 +40,5 @@ python3 tools/gripper_report.py RUN1 RUN2 --out docs/gripper-grasp-test/<날짜>
 ```
 
 `<날짜>/data/` 아래 원본(`meta.json`, `trials.csv`, `ts/`)으로 같은 리포트를 다시 만들 수 있다.
+
+- 그리퍼 명령값과 실제 벌림 폭(캘리퍼스 실측, 2026-12-03): [2026-12-03-jaw-width/report.md](2026-12-03-jaw-width/report.md)
