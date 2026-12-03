@@ -22,7 +22,7 @@ import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
-NS = "/camera/wrist_d435"
+NS = "/camera"  # bringup robot.launch.py: camera_namespace "", camera_name "camera"
 
 
 def decode_color(msg):

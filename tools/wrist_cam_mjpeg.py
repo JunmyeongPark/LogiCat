@@ -66,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--topic", default="/camera/wrist_d435/color/image_raw")
+    ap.add_argument("--topic", default="/camera/color/image_raw")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--quality", type=int, default=80)
     a = ap.parse_args()
