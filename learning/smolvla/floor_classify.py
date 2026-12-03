@@ -6,6 +6,9 @@ the next-token logits of the class words are compared (one forward pass, no form
 
     source ~/waffle_mpx/src/tools/lyrical_env.bash && ROS_DOMAIN_ID=42 HF_HUB_OFFLINE=1 \\
         ~/.venvs/smolvla/bin/python learning/smolvla/floor_classify.py            # Enter = one shot, q = quit
+
+With --apply (plan step A1) the nearest object's class sets the gripper Goal Current on the bringup node
+(`gripper_goal_current` parameter, feat/gripper-current driver) and prints the SmolVLA task sentence. Nothing moves.
 """
 import argparse
 import os
@@ -25,7 +28,7 @@ from common import ARM_DIM, SMOLVLM2_DIR, load_smolvla, tokenizer  # noqa: E402
 from floor_objects import find_objects  # noqa: E402
 from shape_fit import class_likelihood  # noqa: E402
 from live_wrist import A3  # noqa: E402
-from smolvla_branch import SmolVLABranch  # noqa: E402
+from smolvla_branch import SmolVLABranch, material_to_task  # noqa: E402
 from wrist_deproject import Receiver  # noqa: E402
 
 CLASSES = ["can", "bottle", "carton"]
@@ -34,6 +37,43 @@ QUESTIONS = [  # probabilities of both are averaged (geometric mean); together t
     "Is this an aluminum drink can (may be crushed), a plastic PET bottle, or a paper milk carton? "
     "Answer with one word: can, bottle, or carton.",
 ]
+
+
+GOAL_CURRENT = {"can": 90, "bottle": 90, "carton": 60}  # raw (1 raw = 2.69 mA), docs/gripper-grasp-test on feat/gripper-current
+GRIPPER_NODE = "/turtlebot3manipulationsystem"
+
+
+def pick_target(objs, probs, classes, min_prob):
+    """Nearest object and its class. Returns (index, class or None, reason); class None = do not apply anything.
+    shortcut: nearest object = target, until the planning master sends which object to pick (D9)."""
+    if not objs:
+        return None, None, "no objects"
+    i = min(range(len(objs)), key=lambda k: float(np.linalg.norm(objs[k]["xyz"])))
+    c = int(np.argmax(probs[i]))
+    if objs[i]["shape"] == "unknown shape":
+        return i, None, "unknown shape"
+    if probs[i][c] < min_prob:
+        return i, None, f"low probability {classes[c]} {probs[i][c]:.2f} < {min_prob:.2f}"
+    return i, classes[c], "ok"
+
+
+def set_goal_current(node, client, raw, timeout=3.0):
+    """Set gripper_goal_current on the bringup node. Returns 'ok' or why it failed (the driver rejects 0..300 outside)."""
+    from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+    from rcl_interfaces.srv import SetParameters
+
+    if not client.wait_for_service(timeout_sec=timeout):
+        return f"service {GRIPPER_NODE}/set_parameters not found (bringup running? same ROS_DOMAIN_ID?)"
+    req = SetParameters.Request(parameters=[Parameter(
+        name="gripper_goal_current", value=ParameterValue(type=ParameterType.PARAMETER_INTEGER, integer_value=raw))])
+    fut = client.call_async(req)
+    t_end = time.time() + timeout
+    while not fut.done() and time.time() < t_end:  # the node is spun by another thread
+        time.sleep(0.01)
+    if not fut.done():
+        return "no reply"
+    r = fut.result().results[0]
+    return "ok" if r.successful else f"rejected: {r.reason}"
 
 
 def square_crop(color_bgr, bbox, margin, size):
@@ -85,6 +125,8 @@ def main():
     ap.add_argument("--ignore-bottom", type=float, default=0.0)
     ap.add_argument("--save-dir", type=Path, default=HERE / "runs" / "floor_classify")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--apply", action="store_true", help="set the gripper Goal Current for the nearest object (A1)")
+    ap.add_argument("--min-prob", type=float, default=0.8, help="below this, --apply sets nothing")
     a = ap.parse_args()
     a.save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -101,10 +143,14 @@ def main():
     rclpy.init()
     node = rclpy.create_node("floor_classify")
     rx = Receiver(node)
+    if a.apply:
+        from rcl_interfaces.srv import SetParameters
+        gripper_cli = node.create_client(SetParameters, f"{GRIPPER_NODE}/set_parameters")
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     while rx.latest()[2] is None or len(rx.depths) < rx.depths.maxlen:
         time.sleep(0.05)
-    print("ready. Enter = detect + classify, q = quit. Nothing is sent to the robot.", flush=True)
+    print("ready. Enter = detect + classify, q = quit. "
+          + ("--apply: sets the gripper Goal Current only (no motion)." if a.apply else "Nothing is sent to the robot."), flush=True)
 
     k = 0
     while True:
@@ -119,6 +165,7 @@ def main():
         objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a), rx.mask)
         t_det = time.perf_counter() - t
         img = color.copy()
+        probs = []
         if not objs:
             print(f"no objects (floor inliers {ratio:.0%}, camera {d:.2f} m above floor)")
         else:
@@ -152,6 +199,13 @@ def main():
                 x1, y1, x2, y2 = o["bbox"]
                 cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)
                 cv2.putText(img, f"[{i}] {label}", (x1, max(15, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        i, cls, why = pick_target(objs, probs, a.classes, a.min_prob)
+        if cls is None:
+            print(f"  target: none applied ({why})" + (f", object [{i}]" if i is not None else ""))
+        else:
+            raw = GOAL_CURRENT[cls]
+            res = set_goal_current(node, gripper_cli, raw) if a.apply else "not sent (no --apply)"
+            print(f"  target [{i}] {cls}: goal current {raw} raw -> {res}; task \"{material_to_task(cls)}\"", flush=True)
         cv2.imwrite(str(a.save_dir / f"{k:03d}_scene.jpg"), img)
         print(f"  saved {a.save_dir}/{k:03d}_*.jpg", flush=True)
         k += 1

@@ -27,7 +27,7 @@ from common import ARM_DIM, SMOLVLM2_DIR, load_smolvla, tokenizer  # noqa: E402
 from smolvla_branch import FrontConfig, SmolVLABranch, material_to_task, parse_material  # noqa: E402
 
 A3 = FrontConfig(front_rope_base=10_000, embed_scale=False, attention="causal", use_state=False, image_format="smolvla_special")
-QUESTION = ('What material is the main object on the floor: plastic, paper, or can? '
+QUESTION = ('What is the main object on the floor: can, bottle, or carton? '
             'Answer in JSON like {"material": "can"}.')
 
 
@@ -89,7 +89,7 @@ def main():
         t_lang = time.perf_counter() - t
 
         m = parse_material(text)
-        task = material_to_task(m["material"]) if m["ok"] else "pick the item and place it in the bin"
+        task = material_to_task(m["material"]) if m["ok"] else "pick up the object"
         tt = tk([task + "\n"], padding="max_length", padding_side="right", max_length=p.config.tokenizer_max_length,
                 truncation=True, return_tensors="pt")
         b_act = {OBS_LANGUAGE_TOKENS: tt["input_ids"].cuda(), OBS_LANGUAGE_ATTENTION_MASK: tt["attention_mask"].bool().cuda(),

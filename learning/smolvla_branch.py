@@ -30,7 +30,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-MATERIALS = ("plastic", "paper", "can")
+MATERIALS = ("can", "bottle", "carton")  # same names as floor_classify.CLASSES
 
 
 @dataclass
@@ -356,5 +356,5 @@ def parse_material(text: str) -> dict:
 
 
 def material_to_task(material: str) -> str:
-    """JSON material -> SmolVLA task sentence."""
-    return f"pick the {material} item and place it in the {material} bin"
+    """JSON material -> SmolVLA task sentence. Matches the Isaac dataset task ("pick up the can"); placing is not in it yet (D4)."""
+    return f"pick up the {material}"
