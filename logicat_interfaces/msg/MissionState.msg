@@ -15,6 +15,13 @@ uint8 TASK_SEARCH_VIEWPOINT=1
 uint8 TASK_OBJECT=2
 uint8 TASK_BIN=3
 uint8 TASK_RETREAT=4
+uint8 TASK_HOME=5           # back to the start pose after the last object
+
+# Mission phase (docs/mission-flow.md)
+uint8 PHASE_ROUTE=0         # toward the bins along the route viewpoints, recording objects
+uint8 PHASE_DELIVER=1       # bin materials known: carry the recorded objects
+uint8 PHASE_EXPLORE=2       # not all objects seen: frontier exploration
+uint8 PHASE_RETURN=3        # all placed (or nothing left to find): back to the start
 
 # path_tracker driving mode (passed to Nav2 FollowPath as controller / goal checker ids)
 uint8 MODE_NONE=0
@@ -28,6 +35,7 @@ uint8 task_kind
 int32 target_id           # FloorObject.id for TASK_OBJECT, bin index for TASK_BIN, -1 otherwise
 uint8 attempt             # attempts at the current task
 uint8 tracking_mode
+uint8 phase
 uint8 objects_found
 uint8 objects_placed
 uint8 objects_goal
