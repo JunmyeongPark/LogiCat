@@ -115,16 +115,38 @@ class TeleopRelay(Node):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--urdf", type=Path, required=True, help="Follower URDF with position limits")
-    parser.add_argument("--waffle", action="store_true", help="Capture initial positions and drive Waffle position controllers")
-    parser.add_argument("--follower-state", default="/joint_states")
-    parser.add_argument("--arm-command", default="/arm_controller/joint_trajectory")
-    parser.add_argument("--gripper-command", default="/gripper_controller/joint_trajectory")
-    parser.add_argument("--signs", type=int, choices=(-1, 1), nargs=4)
-    parser.add_argument("--offsets", type=float, nargs=4, help="Follower offsets in rad")
-    parser.add_argument("--gripper-open", type=float, help="Leader open position in unwrapped rad")
-    parser.add_argument("--gripper-closed", type=float, help="Leader closed position in unwrapped rad")
+    parser = argparse.ArgumentParser(
+        description="리더 관절 상태를 팔로워 목표로 변환합니다.",
+        usage=(
+            "%(prog)s --waffle --urdf FOLLOWER_URDF "
+            "[--follower-state TOPIC] [--arm-command TOPIC] [--gripper-command TOPIC]\n"
+            "       %(prog)s --urdf FOLLOWER_URDF --signs S1 S2 S3 S4 "
+            "--offsets Q1 Q2 Q3 Q4 --gripper-open RAD --gripper-closed RAD"
+        ),
+        epilog=("Waffle 모드는 두 팔의 초기 관절값을 자동으로 읽습니다. "
+                "팔로워를 observe에 정착시킨 뒤 실행하세요. "
+                "입력 팔 관절 단위는 rad, 그리퍼 단위는 m입니다."),
+    )
+    parser.add_argument("--urdf", type=Path, required=True, metavar="FOLLOWER_URDF",
+                        help="팔로워 관절 한계가 들어 있는 URDF 파일")
+    waffle = parser.add_argument_group("Waffle 위치 제어")
+    waffle.add_argument("--waffle", action="store_true",
+                        help="두 팔의 초기값을 기준으로 리더 변화량을 위치 컨트롤러에 전송")
+    waffle.add_argument("--follower-state", default="/joint_states", metavar="TOPIC",
+                        help="팔로워 상태 토픽 (기본 /joint_states)")
+    waffle.add_argument("--arm-command", default="/arm_controller/joint_trajectory", metavar="TOPIC",
+                        help="팔 명령 토픽 (기본 /arm_controller/joint_trajectory)")
+    waffle.add_argument("--gripper-command", default="/gripper_controller/joint_trajectory", metavar="TOPIC",
+                        help="그리퍼 명령 토픽 (기본 /gripper_controller/joint_trajectory)")
+    legacy_args = parser.add_argument_group("기존 목표 발행 모드 (--waffle 없이 사용)")
+    legacy_args.add_argument("--signs", type=int, choices=(-1, 1), nargs=4, metavar="SIGN",
+                             help="팔 4축의 방향")
+    legacy_args.add_argument("--offsets", type=float, nargs=4, metavar="RAD",
+                             help="팔 4축의 위치 오프셋")
+    legacy_args.add_argument("--gripper-open", type=float, metavar="RAD",
+                             help="리더 그리퍼가 열린 모터 각도")
+    legacy_args.add_argument("--gripper-closed", type=float, metavar="RAD",
+                             help="리더 그리퍼가 닫힌 모터 각도")
     args = parser.parse_args(remove_ros_args()[1:])
     legacy = (args.signs, args.offsets, args.gripper_open, args.gripper_closed)
     if args.waffle:

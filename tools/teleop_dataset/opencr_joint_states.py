@@ -36,13 +36,13 @@ def wrap_delta(position, origin):
     return (position - origin + TICKS // 2) % TICKS - TICKS // 2
 
 
-def calibrated_positions(samples, zeros, signs, follower_grip):
+def calibrated_positions(samples, zeros, signs, gripper_ticks):
     positions = [wrap_delta(sample[0], zero) * sign * RAD_PER_TICK
                  for sample, zero, sign in zip(samples, zeros, signs)]
-    if follower_grip is not None:
-        opened, closed = follower_grip
-        span = abs(wrap_delta(closed, opened))
-        fraction = min(abs(wrap_delta(samples[4][0], opened)) / span, 1.0)
+    if gripper_ticks is not None:
+        opened, closed = gripper_ticks
+        span = wrap_delta(closed, opened)
+        fraction = min(max(wrap_delta(samples[4][0], opened) / span, 0.0), 1.0)
         positions[4] = 0.019 + fraction * (-0.010 - 0.019)
     return positions
 
@@ -100,7 +100,7 @@ class OpenCRReadOnly(Node):
 
         positions = calibrated_positions(samples, self.args.zeros, self.args.signs, self.args.gripper_ticks)
         velocity = [v * sign * RAD_S_PER_VELOCITY for (_, v, _), sign in zip(samples, self.args.signs)]
-        if self.args.role == "follower":
+        if self.args.gripper_ticks is not None:
             # Raw gripper angular velocity cannot populate a linear JointState velocity.
             velocity = []
         effort = [current * AMPERE_PER_CURRENT for _, _, current in samples]
@@ -114,22 +114,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     parser.add_argument("--role", required=True, choices=("leader", "follower"))
-    parser.add_argument("--zeros", type=int, nargs=5, required=True,
-                        help="Measured zero ticks for joint1–4 and gripper")
-    parser.add_argument("--signs", type=int, nargs=5, choices=(-1, 1), required=True)
-    parser.add_argument("--gripper-ticks", type=int, nargs=2, metavar=("OPEN", "CLOSED"))
+    parser.add_argument("--zeros", type=int, nargs=5, default=[2048] * 5,
+                        help="Zero ticks for joint1–4 and gripper (default: 2048 each)")
+    parser.add_argument("--signs", type=int, nargs=5, choices=(-1, 1), default=[1] * 5,
+                        help="Encoder direction per joint (default: +1 each)")
+    parser.add_argument("--gripper-ticks", type=int, nargs=2, metavar=("OPEN", "CLOSED"),
+                        help="Convert gripper position to metres using these endpoints")
+    parser.add_argument("--read-gripper-tick", action="store_true",
+                        help="Print one raw gripper encoder reading and exit")
     parser.add_argument("--hz", type=int, default=30, choices=range(1, 51), metavar="1..50")
     parser.add_argument("--probe-goals", action="store_true", help="Test acknowledgement without motor actuation")
     args = parser.parse_args()
     if args.probe_goals and args.role != "follower":
         parser.error("only the follower can probe goals")
-    if args.role == "follower":
-        if args.gripper_ticks is None or not 0 < abs(wrap_delta(*args.gripper_ticks)) < TICKS // 2:
-            parser.error("follower requires distinct open/closed gripper ticks within half a turn")
-    elif args.gripper_ticks is not None:
-        parser.error("leader publishes gripper angles, omit --gripper-ticks")
+    if args.gripper_ticks is not None and not 0 < abs(wrap_delta(*args.gripper_ticks)) < TICKS // 2:
+        parser.error("gripper requires distinct open/closed ticks within half a turn")
+    if args.role == "follower" and args.gripper_ticks is None and not args.read_gripper_tick:
+        parser.error("follower requires --gripper-ticks OPEN CLOSED")
 
-    with serial.Serial(args.port, 115200, timeout=0.015, write_timeout=0.015, exclusive=True) as port:
+    timeout = .25 if args.read_gripper_tick else .015
+    with serial.Serial(args.port, 115200, timeout=timeout, write_timeout=.015, exclusive=True) as port:
+        if args.read_gripper_tick:
+            port.reset_input_buffer()
+            port.write(b"s")
+            try:
+                print(parse_snapshot(port.readline(128))[-1][0] % TICKS)
+            except ValueError as error:
+                parser.exit(1, f"{error}\n")
+            return
         rclpy.init()
         try:
             node = OpenCRReadOnly(args, port)

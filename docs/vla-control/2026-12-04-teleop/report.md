@@ -480,3 +480,7 @@ python3 /tmp/logicat-follower-base-only.Pvadhy/tools/teleop_dataset/follower_hol
 [BTP_OMX_Lerobot](https://github.com/krinew/BTP_OMX_Lerobot)은 4축 OpenMANIPULATOR-X 두 대, Dynamixel SDK와 카메라를 연결하는 설정 및 녹화 경로 참고 자료다. [LeRobot 공식 OMX 가이드](https://huggingface.co/docs/lerobot/main/en/omx)는 하드웨어 어댑터와 카메라 옵션을 제공한다. [ARBot §3](https://arxiv.org/html/2602.06273)은 OMX에서 위치 기반 제어 프레임워크를 검증했으나 본 사용자 연구와 데이터 수집은 PiPER에서 수행했다.
 
 수집용 팔로워의 우선 구현안은 LogiCat의 기존 위치 명령 경로를 재사용해 `observe`에 진입한 뒤 리더의 관절 위치를 전달하고, 실측 전류는 원본 녹화에 포함하는 것이다. 기존 하드웨어 플러그인이 팔 4축·그리퍼 위치 명령 인터페이스를 제공하는 것을 소스에서 확인했다. 시작 자세 도달·정착, 리더 연결, 목표 단절 시 유지와 안전한 종료를 하나의 운용 진입점으로 묶는 구현과 실물 검증이 남아 있다. 이번에는 자료 대조와 기록만 수행했다.
+
+### 팔로워 Waffle bringup 초기화 진단
+
+Pi에서 실행 중인 bringup 로그를 읽었다. `robot_description`은 발행자와 구독자가 동일 토픽에서 발견됐고, controller manager가 시작 시 `Received robot description from topic`을 기록했다. 이후 OpenCR 조회에서 `There is no status packet!`, `OpenCR Model Number 0`, `Failed to initialize hardware 'TurtleBot3ManipulationSystem'`이 순서대로 나타났다. 이후 반복 경고의 문구와 달리 최초 실패 지점은 OpenCR 하드웨어 응답이다. 현재 보드 펌웨어는 실행 중인 bringup과 USB 포트를 공유할 수 없어 별도로 확인하지 않았다. 시험 스케치가 올라가 있다면 Waffle 호환 3 Mbps 이미지로 교체한 뒤 bringup을 재시작한다.
