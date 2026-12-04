@@ -1,6 +1,6 @@
 # 미션 운영 방식 변경 계획: 함 먼저, 기록한 물체는 나중에 수거
 
-작성일: 2026-12-04. 상태: **계획(구현 전)**. 작업 브랜치: `planning/bin-first-mission`.
+작성일: 2026-12-04. 상태: **1단계(규칙·인터페이스) 확정, 2단계 전** (12-04). 작업 브랜치: `planning/bin-first-mission`.
 
 - 1–4절은 팀에서 정한 새 미션 운영안입니다.
 - 5–7절은 지금 코드를 기준으로 정리한 작업 계획입니다(Codex 분석을 바탕으로 사실 확인 후 고침).
@@ -98,12 +98,20 @@
 
 ### 1단계 — 미션 규칙과 인터페이스 확정
 
-- [ ] 상태 전이 흐름을 **함 방향 경로 확보 → 함 도착·재질 확인 → 기록 물체 수거 → 출발점 복귀** 순서로 재정의합니다.
-- [ ] 물체 상태를 `미발견 / 지도 기록 / 경로 정리 중 / 임시 이동 / 운반 중 / 투입 완료`처럼 추적할지 결정합니다.
-- [ ] 물체 세 개를 모두 발견했는지, 각 함의 재질을 확인했는지, 각 물체가 투입됐는지를 미션 종료 조건에 반영합니다.
-- [ ] AprilTag ID와 함 재질의 대응표를 설정 파일로 관리할 형식을 정합니다. ID 값은 추후 지정할 수 있도록 설정값으로 분리합니다.
-- [ ] 함의 대략적인 좌표, 출발점 좌표와 방향, 탐색·검출 유효 거리, 임시 적치 위치를 설정값으로 둘 위치를 정합니다.
-- [ ] 경로를 막는 물체의 임시 이동 동작을 담당 구현과 연결할 입력·결과 규약을 정합니다.
+> 확정안(12-04): `docs/state-machine-changes.html`의 **Mission Flow** 탭(`#flow`). 결정은 탭 10절(D9–D22), 메시지·action은 `logicat_interfaces`에 반영했습니다(빌드, `logicat_mission` gtest 62개 통과: 상태 기계 58 + 바닥 기하 4. 집계는 `colcon test-result --test-result-base build/logicat_mission/test_results`). 남은 것: D16 주행 중 팔 자세(2단계 전), D20 태그 ID·크기 값.
+
+- [x] 상태 전이 흐름을 **함 방향 경로 확보 → 함 도착·재질 확인 → 기록 물체 수거 → 출발점 복귀** 순서로 재정의합니다.
+  → 미션 단계 5개(ADVANCE · BINS · COLLECT · EXPLORE · RETURN), 새 상태 CLEAR_PATH · BIN_CHECK · EXPLORE, 새 task BIN_VIEW · HOME, 전이 N1–N19(탭 3·5절).
+- [x] 물체 상태를 `미발견 / 지도 기록 / 경로 정리 중 / 임시 이동 / 운반 중 / 투입 완료`처럼 추적할지 결정합니다.
+  → 추적함. `FloorObject.STATUS_CLEARING=5`, `STATUS_RELOCATED=6` 추가, 미발견은 종류별 칸 상태. 함 상태는 `RecycleBin.status`(UNKNOWN · CHECKING · CONFIRMED · FAILED)와 `tag_id`(탭 6절). `tag_id`는 CONFIRMED일 때만 유효합니다(태그 0번이 필드 기본값과 같으므로).
+- [x] 물체 세 개를 모두 발견했는지, 각 함의 재질을 확인했는지, 각 물체가 투입됐는지를 미션 종료 조건에 반영합니다.
+  → 탭 7절. 함 태그를 끝내 못 읽으면 F32로 정지(소거법 안 씀, D10), 탐색 뒤에도 못 찾으면 복귀 후 부분 완료(F50, D14). 못 찾은 종류는 F50 `detail`에 쉼표로 이어 적습니다(예: `bottle,carton`). `MissionState.bins_confirmed` 추가.
+- [x] AprilTag ID와 함 재질의 대응표를 설정 파일로 관리할 형식을 정합니다. ID 값은 추후 지정할 수 있도록 설정값으로 분리합니다.
+  → `planning_master.bin_check.tag_ids` · `tag_materials`(같은 순서의 목록 두 개, 탭 8절). 값은 미정(D20).
+- [x] 함의 대략적인 좌표, 출발점 좌표와 방향, 탐색·검출 유효 거리, 임시 적치 위치를 설정값으로 둘 위치를 정합니다.
+  → 함 대략 위치 `target_planner.bin_poses`(기존), 출발점 `mission.home_pose`(없으면 첫 RUN 위치, D15), 유효 거리 `observer.max_range`, 임시 적치 `clear_path.drop_back`(탭 8절). 읽는 코드가 생길 때 `mission.yaml`에 넣습니다.
+- [x] 경로를 막는 물체의 임시 이동 동작을 담당 구현과 연결할 입력·결과 규약을 정합니다.
+  → `logicat_interfaces/action/RelocateObject.action`(D22). 내려놓는 기준은 하나입니다: 물체 중심이 남은 경로(`keep_clear`)에서 `clear_distance` 이상 떨어진 곳. 지나온 경로 위는 됩니다(2절 3행). `drop_hint`는 지나온 경로에서 `drop_back` 이상 뒤이면서 이 기준을 지키는 첫 점입니다. 한 번 옮긴 물체가 다시 막으면 옮기지 않고 돌아갑니다(N4). 담당자가 미션 쪽과 맞춰 바꿀 수 있습니다.
 
 ### 2단계 — 탐색·지도 기록 기능 추가
 
