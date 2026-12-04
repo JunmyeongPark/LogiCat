@@ -5,7 +5,8 @@
 // (occupied or unknown map cells). Frontier = free map cells not seen yet that touch seen ones; clusters shorter
 // than min_frontier are dropped as in explore_lite (turtlebot3_manipulation_bringup/config/explore.yaml).
 // Each frontier cell is scored by what a scan from there would add:
-//   cost = distance to the robot [m] - gain * unseen floor within range_max [m^2] / range_max [m]
+//   cost = distance to the robot [m] - gain * unseen floor within reach [m^2] / reach [m]
+// (reach = the farthest point of the view polygon).
 // and the goal stands `standoff` back from it, facing the unseen floor.
 // CoverageMap wraps it for planning_master: /map in, /coverage out (OccupancyGrid: walls 100, seen floor 0,
 // not seen -1, so explore_lite or RViz can read it), FrontierSource for target_planner.
@@ -28,17 +29,22 @@ namespace logicat_mission
 
 struct CoverageParams
 {
-  // The coverage cone must lie inside the cone where objects are detected reliably, with a margin of about an
-  // object radius: floor counted as seen must not hide an object whose centre was just outside the detection.
-  double half_fov{0.49};         // rad (28 deg); D435 colour is ~69 deg wide, detection near the edge is partial
-  double range_min{0.15};        // m from the camera: closer floor is not in the image
-  double range_max{0.8};         // m: below the reliable detection range (measure it on the robot)
+  // Floor the wrist camera sees in the observation pose, as a polygon in the camera's ground frame (x forward
+  // along the camera heading, y left, origin = the point on the floor under the camera) [m]. Measured 2026-12-04
+  // on the robot (team): camera 0.453 m above the floor, optical axis 57.6 deg down, colour 69 x 42 deg ->
+  // trapezoid 0.091..0.610 m ahead, half width 0.295 near and 0.485 far; the closed jaw hides the near right
+  // part (image u > 400 px, v > 250 px -> right of 8.6 deg and nearer than 0.278 m).
+  std::vector<std::pair<double, double>> view{
+    {0.091, 0.295}, {0.091, -0.065}, {0.278, -0.080}, {0.278, -0.365}, {0.610, -0.485}, {0.610, 0.485}};
+  // Floor counts as seen only this far inside the polygon (about an object radius): an object whose centre was
+  // just outside the image must not sit on "seen" floor.
+  double view_margin{0.03};
   int free_below{50};            // map value [0, free_below): free floor
   int occupied_from{65};         // map value >= occupied_from: wall / box (Nav2 lethal threshold)
   double min_frontier{0.35};     // m of frontier length (robot width 0.32 m), as explore.yaml
   double gain{1.0};              // weight of frontier length in the cost
-  double standoff{0.45};         // m: stand up to this far before the frontier, facing it
-  double min_standoff{0.27};     // m: not closer (camera 0.12 ahead of base_link sees from range_min 0.15)
+  double standoff{0.40};         // m: stand up to this far before the frontier, facing it
+  double min_standoff{0.15};     // m: not closer (the view starts ~0.06 m ahead of base_link)
   double skip_radius{0.3};       // m: goals near an unreachable goal are not offered again
   // Robot footprint at a goal (nav2.yaml: x -0.21..0.10, y +-0.158 about base_link) plus a margin: the goal
   // must fit facing the frontier, as /is_path_valid will check it.
@@ -70,6 +76,8 @@ public:
   std::vector<std::pair<double, double>> static_path(
     const Pose2D & from, const Pose2D & to, double inflation = 0.158, double goal_radius = 0.30) const;
 
+  // Point in the camera ground frame inside the view polygon (with the margin).
+  bool view_contains(double f, double l) const {return in_view(f, l);}
   // walls 100, seen floor 0, not seen -1
   nav_msgs::msg::OccupancyGrid to_msg() const;
   size_t seen_cells() const;
@@ -78,6 +86,9 @@ private:
   bool cell(double x, double y, int & cx, int & cy) const;
   std::pair<double, double> unseen_around(int cx, int cy) const;
   bool fits(double x, double y, double yaw) const;
+  bool in_view(double f, double l) const;        // camera ground frame, with the margin
+  bool line_of_sight(double x0, double y0, double x1, double y1) const;
+  double reach() const;
   int value(int cx, int cy) const {return map_.data[cy * width() + cx];}
   bool free(int cx, int cy) const;
   bool seen(int cx, int cy) const {return seen_[cy * width() + cx] != 0;}

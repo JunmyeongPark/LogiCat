@@ -58,10 +58,12 @@ TEST(Coverage, view_marks_floor_in_range_and_gives_a_frontier_ahead)
   g.mark_footprint(Pose2D{0.1, 0.5, 0.0});
   EXPECT_GT(g.seen_cells(), 0u);
   EXPECT_EQ(coverage_at(g, 0.6, 0.5), 0);    // 0.4 m ahead: seen
-  EXPECT_EQ(coverage_at(g, 0.25, 0.5), -1);  // closer than range_min
+  EXPECT_EQ(coverage_at(g, 0.25, 0.5), -1);  // nearer than the view (0.091 m)
+  EXPECT_EQ(coverage_at(g, 0.36, 0.3), -1);  // hidden by the jaw (near right)
+  EXPECT_EQ(coverage_at(g, 0.36, 0.7), 0);   // near left is seen
   g.mark_footprint(Pose2D{0.1, 0.5, 0.0});
   EXPECT_EQ(coverage_at(g, 0.1, 0.5), 0);    // the robot stood there
-  EXPECT_EQ(coverage_at(g, 1.6, 0.5), -1);   // beyond range_max
+  EXPECT_EQ(coverage_at(g, 1.6, 0.5), -1);   // beyond the view (0.61 m)
   EXPECT_EQ(coverage_at(g, 0.025, 0.5), 100);
   const auto f = g.next_frontier(Pose2D{0.2, 0.5, 0.0});
   ASSERT_TRUE(f.has_value());
@@ -72,7 +74,7 @@ TEST(Coverage, view_marks_floor_in_range_and_gives_a_frontier_ahead)
 TEST(Coverage, walls_stop_the_view)
 {
   CoverageParams p;
-  p.range_max = 1.8;
+  p.view = {{0.1, 0.5}, {0.1, -0.5}, {1.8, -0.9}, {1.8, 0.9}};
   CoverageGrid g(p);
   g.set_map(make_map(1.0));
   g.mark_view(0.2, 0.5, 0.0);
@@ -98,9 +100,8 @@ TEST(Coverage, skipped_goal_is_not_offered_again)
 TEST(Coverage, all_seen_no_frontier)
 {
   CoverageParams p;
-  p.range_max = 2.5;
-  p.half_fov = M_PI;  // look all around
-  p.range_min = 0.0;
+  p.view = {{-2.5, -2.5}, {2.5, -2.5}, {2.5, 2.5}, {-2.5, 2.5}};  // look all around
+  p.view_margin = 0.0;
   CoverageGrid g(p);
   g.set_map(make_map());
   g.mark_view(0.5, 0.5, 0.0);

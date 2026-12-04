@@ -1,5 +1,6 @@
 // search: observation pose, joint1 scan, Detect per step, camera pose from the floor plane, map registration.
-// docs 4.4. Base stands still. Result: Event SearchResult with fault
+// docs 4.4. Base stands still. While bins are searched (detect_bins), a few more steps in the bin-look pose
+// follow: the observation pose looks too steeply down to read a bin tag farther than ~0.5 m (2026-12-04). Result: Event SearchResult with fault
 //   ""  objects or bins registered (the state machine decides S1 / S2 / S5 / S6),
 //   F10 nothing seen, F11 only unclear objects (object_id = nearest), F12 no floor plane in any step,
 //   an H code from the perception (H03), or Error (Detect server missing, arm failed).
@@ -58,7 +59,13 @@ private:
   uint64_t request_id_{0};
   bool running_{false};
   bool detect_bins_{false};
-  std::vector<double> plan_;
+  struct Step
+  {
+    double joint1{0.0};
+    bool bin_look{false};
+  };
+  std::vector<Step> plan_;
+  std::vector<double> bin_angles_;      // rad
   size_t step_{0};
   size_t valid_steps_{0};
   size_t objects_seen_{0};

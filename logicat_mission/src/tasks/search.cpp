@@ -26,6 +26,7 @@ Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotio
 {
   angles_ = degrees_param(node_, "search.joint1_angles_deg", {-60.0, -30.0, 0.0, 30.0, 60.0});
   narrow_angles_ = degrees_param(node_, "search.narrow_angles_deg", {-15.0, 0.0, 15.0});
+  bin_angles_ = degrees_param(node_, "search.bin_look_angles_deg", {-30.0, 0.0, 30.0});
   settle_ = node_.declare_parameter("search.settle", settle_);
   frames_ = static_cast<int>(node_.declare_parameter("search.frames", static_cast<int64_t>(frames_)));
 }
@@ -36,7 +37,15 @@ void Search::start(uint64_t request_id, bool detect_bins, bool narrow)
   request_id_ = request_id;
   running_ = true;
   detect_bins_ = detect_bins;
-  plan_ = narrow ? narrow_angles_ : angles_;
+  plan_.clear();
+  for (double a : narrow ? narrow_angles_ : angles_) {
+    plan_.push_back(Step{a, false});
+  }
+  if (detect_bins && !narrow) {
+    for (double a : bin_angles_) {
+      plan_.push_back(Step{a, true});
+    }
+  }
   step_ = 0;
   valid_steps_ = 0;
   objects_seen_ = 0;
@@ -71,7 +80,8 @@ void Search::next_step()
       });
     return;
   }
-  arm_.observe(plan_[step_], [this, id](bool ok, const std::string & why) {
+  const auto step = plan_[step_];
+  auto moved = [this, id](bool ok, const std::string & why) {
       if (id != request_id_ || !running_) {
         return;
       }
@@ -89,7 +99,12 @@ void Search::next_step()
             detect();
           }
         });
-    });
+    };
+  if (step.bin_look) {
+    arm_.look_for_bins(step.joint1, moved);
+  } else {
+    arm_.observe(step.joint1, moved);
+  }
 }
 
 void Search::detect()
@@ -126,7 +141,7 @@ void Search::on_detect(const Detect::Result & r)
   const auto tf = robot_.lookup(robot_.map_frame(), r.header.frame_id, rclcpp::Time(r.header.stamp));
   if (r.floor_valid && tf) {  // F12 for this angle otherwise: skip it (docs 7)
     ++valid_steps_;
-    if (view_cb_) {
+    if (view_cb_ && !plan_[step_].bin_look) {  // the coverage view polygon is the observation pose's
       view_cb_(*tf);
     }
     const auto robot = robot_.pose();

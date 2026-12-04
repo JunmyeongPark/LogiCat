@@ -72,6 +72,7 @@ planning_master:
       drive_pose: [0.0, -1.0, 0.7, 0.3]
       observe_pose: [0.0, -0.446, -1.072, 1.985]   # URDF geometry: camera 57 deg down on both robots (joint offsets per robot, LOGICAT_JOINT*_OFFSET)
       carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): drive pose for now
+      bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
     grip:                    # gripper_left_joint [m]: closed -0.010, open 0.019
@@ -85,6 +86,7 @@ planning_master:
     search:
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
+      bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
       settle: 0.5            # s after each arm step before Detect
       frames: 0              # depth frames per Detect, 0 = server default
     pick:
@@ -133,15 +135,16 @@ planning_master:
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
       topic: /coverage       # walls 100, seen floor 0, not seen -1
-      half_fov_deg: 28.0     # inside the reliable detection cone (D435 colour ~69 deg) with a margin
-      range_min: 0.15        # m from the camera
-      range_max: 0.8         # m: below the range where objects are detected reliably (measure on the robot)
+      # Floor seen in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-04 on the
+      # robot (0.453 m, 57.6 deg down, colour 69x42 deg), the closed jaw hides the near right part.
+      view_polygon: [0.091, 0.295, 0.091, -0.065, 0.278, -0.080, 0.278, -0.365, 0.610, -0.485, 0.610, 0.485]
+      view_margin: 0.03      # m inside the polygon (an object radius)
       free_below: 50         # Cartographer /map: free cells are below this
       occupied_from: 65
       min_frontier: 0.35     # m, as explore.yaml
       gain: 1.0
-      standoff: 0.45         # m: stand between min_standoff and this far before a frontier, facing it
-      min_standoff: 0.27     # camera ~0.12 m ahead of base_link + range_min
+      standoff: 0.40         # m: stand between min_standoff and this far before a frontier, facing it
+      min_standoff: 0.15     # the view starts ~0.06 m ahead of base_link
       skip_radius: 0.3
       footprint_back: 0.21   # a frontier goal must fit the footprint (nav2.yaml) facing the frontier
       footprint_front: 0.10

@@ -60,32 +60,77 @@ bool CoverageGrid::free(int cx, int cy) const
   return v >= 0 && v < p_.free_below;
 }
 
+double CoverageGrid::reach() const
+{
+  double r = 0.0;
+  for (const auto & [f, l] : p_.view) {
+    r = std::max(r, std::hypot(f, l));
+  }
+  return r > 0.0 ? r : 1.0;
+}
+
+// Inside the view polygon (any simple polygon) and at least view_margin from its edges.
+bool CoverageGrid::in_view(double f, double l) const
+{
+  const auto & v = p_.view;
+  bool inside = false;
+  double edge = std::numeric_limits<double>::max();
+  for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++) {
+    const auto [fi, li] = v[i];
+    const auto [fj, lj] = v[j];
+    if ((li > l) != (lj > l) && f < (fj - fi) * (l - li) / (lj - li) + fi) {
+      inside = !inside;
+    }
+    const double df = fj - fi, dl = lj - li;
+    const double len2 = df * df + dl * dl;
+    const double t = len2 > 0.0 ? std::clamp(((f - fi) * df + (l - li) * dl) / len2, 0.0, 1.0) : 0.0;
+    edge = std::min(edge, std::hypot(f - (fi + t * df), l - (li + t * dl)));
+  }
+  return inside && edge >= p_.view_margin;
+}
+
+// Walls, boxes and unknown cells block the view (boxes are lower than the camera, but what is behind them close
+// to the floor is hidden).
+bool CoverageGrid::line_of_sight(double x0, double y0, double x1, double y1) const
+{
+  const double d = std::hypot(x1 - x0, y1 - y0);
+  const double step = map_.info.resolution * 0.5;
+  for (double r = 0.0; r < d; r += step) {
+    int cx, cy;
+    if (!cell(x0 + (x1 - x0) * r / d, y0 + (y1 - y0) * r / d, cx, cy)) {
+      return false;
+    }
+    const int v = value(cx, cy);
+    if (v < 0 || v >= p_.occupied_from) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void CoverageGrid::mark_view(double x, double y, double heading)
 {
-  if (!has_map()) {
+  if (!has_map() || p_.view.size() < 3) {
     return;
   }
-  const double res = map_.info.resolution;
-  // Rays close enough that neighbouring rays at range_max are less than a cell apart.
-  const int rays = std::max(3, static_cast<int>(std::ceil(2.0 * p_.half_fov * p_.range_max / res)) + 1);
-  const double step = res * 0.5;
-  for (int i = 0; i < rays; ++i) {
-    const double a = heading - p_.half_fov + 2.0 * p_.half_fov * i / (rays - 1);
-    const double c = std::cos(a);
-    const double s = std::sin(a);
-    for (double r = 0.0; r <= p_.range_max; r += step) {
-      int cx, cy;
-      if (!cell(x + r * c, y + r * s, cx, cy)) {
-        break;
+  const double c = std::cos(heading);
+  const double s = std::sin(heading);
+  const double r = reach();
+  int x0, y0, x1, y1;
+  cell(x - r, y - r, x0, y0);
+  cell(x + r, y + r, x1, y1);
+  x0 = std::max(x0, 0);
+  y0 = std::max(y0, 0);
+  x1 = std::min(x1, width() - 1);
+  y1 = std::min(y1, height() - 1);
+  for (int cy = y0; cy <= y1; ++cy) {
+    for (int cx = x0; cx <= x1; ++cx) {
+      if (!free(cx, cy) || seen(cx, cy)) {
+        continue;
       }
-      const int v = value(cx, cy);
-      if (v < 0 || v >= p_.free_below) {  // wall, box or unknown: the view stops here
-        if (v >= p_.occupied_from || v < 0) {
-          break;
-        }
-        continue;  // uncertain cell between free and occupied: see past it, do not mark it
-      }
-      if (r >= p_.range_min) {
+      const double dx = wx(cx) - x;
+      const double dy = wy(cy) - y;
+      if (in_view(c * dx + s * dy, -s * dx + c * dy) && line_of_sight(x, y, wx(cx), wy(cy))) {
         seen_[cy * width() + cx] = 1;
       }
     }
@@ -207,7 +252,7 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       if (skipped) {
         continue;
       }
-      const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / p_.range_max;
+      const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / reach();
       if (cost < best_cost) {
         best_cost = cost;
         best = goal;
@@ -247,18 +292,19 @@ bool CoverageGrid::fits(double x, double y, double yaw) const
   return inside > 0 && seen_inside >= p_.goal_seen_fraction * inside;
 }
 
-// Unseen free floor within range_max of a cell: area [m^2] and the direction of its centre.
+// Unseen free floor within reach of a cell: area [m^2] and the direction of its centre.
 std::pair<double, double> CoverageGrid::unseen_around(int cx, int cy) const
 {
   const double res = map_.info.resolution;
-  const int n = static_cast<int>(std::ceil(p_.range_max / res));
+  const double r = reach();
+  const int n = static_cast<int>(std::ceil(r / res));
   double sx = 0.0, sy = 0.0;
   size_t count = 0;
   for (int dy = -n; dy <= n; ++dy) {
     for (int dx = -n; dx <= n; ++dx) {
       const int x = cx + dx;
       const int y = cy + dy;
-      if (x < 0 || y < 0 || x >= width() || y >= height() || std::hypot(dx, dy) * res > p_.range_max ||
+      if (x < 0 || y < 0 || x >= width() || y >= height() || std::hypot(dx, dy) * res > r ||
         !free(x, y) || seen(x, y))
       {
         continue;
@@ -390,9 +436,17 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
 : node_(node), robot_(robot)
 {
   CoverageParams p;
-  p.half_fov = node_.declare_parameter("coverage.half_fov_deg", p.half_fov * 180.0 / M_PI) * M_PI / 180.0;
-  p.range_min = node_.declare_parameter("coverage.range_min", p.range_min);
-  p.range_max = node_.declare_parameter("coverage.range_max", p.range_max);
+  std::vector<double> flat;
+  for (const auto & [f, l] : p.view) {
+    flat.push_back(f);
+    flat.push_back(l);
+  }
+  flat = node_.declare_parameter("coverage.view_polygon", flat);
+  p.view.clear();
+  for (size_t i = 0; i + 1 < flat.size(); i += 2) {
+    p.view.emplace_back(flat[i], flat[i + 1]);
+  }
+  p.view_margin = node_.declare_parameter("coverage.view_margin", p.view_margin);
   p.free_below = static_cast<int>(node_.declare_parameter("coverage.free_below", static_cast<int64_t>(p.free_below)));
   p.occupied_from =
     static_cast<int>(node_.declare_parameter("coverage.occupied_from", static_cast<int64_t>(p.occupied_from)));
