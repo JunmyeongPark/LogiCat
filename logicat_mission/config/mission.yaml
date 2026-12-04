@@ -48,6 +48,7 @@ planning_master:
       grasp_retries: 3       # F21
       fine_approach: 2
       faults_per_mission: 3
+      frontier_goals: 20     # frontier drives per mission (E1), then home (docs/mission-flow.md)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -109,9 +110,30 @@ planning_master:
       obstacle_radius: 0.05
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
-      # bin_classes: ["can", "plastic", "paper"]    # bins from the config file (docs 4.1), same rule for []
+      # Route toward the bins (docs/mission-flow.md): the viewpoints above, the LAST one looks at the bins.
+      # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
       # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
+      # bin_tag_ids: [0, 1, 2]                       # AprilTag id -> material, decided later
+      # bin_tag_classes: ["can", "plastic", "paper"]
+      # bin_classes: [...]                           # old style: material fixed by the config (no tags)
+      bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
+      one_per_class: true    # one object of each class: a second sighting moves the first one
+      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
+
+    coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
+      map_topic: /map
+      topic: /coverage       # walls 100, seen floor 0, not seen -1
+      half_fov_deg: 34.0     # D435 colour ~69 deg
+      range_min: 0.15        # m from the camera
+      range_max: 0.9         # m: objects detected reliably up to here (measure on the robot)
+      self_radius: 0.25      # m around the camera counted as seen (the robot stands there)
+      free_below: 50         # Cartographer /map: free cells are below this
+      occupied_from: 65
+      min_frontier: 0.35     # m, as explore.yaml
+      gain: 1.0
+      standoff: 0.35
+      skip_radius: 0.3
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.
