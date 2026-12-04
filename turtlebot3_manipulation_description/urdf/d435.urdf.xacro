@@ -78,10 +78,13 @@ aluminum peripherial evaluation case.
         <geometry><box size="${d435_cam_depth} ${d435_cam_width} ${d435_cam_height}"/></geometry>
       </collision>
       <inertial>
-        <!-- The following are not reliable values, and should not be used for modeling -->
-        <mass value="0.072" />
-        <origin xyz="0 0 0" />
-        <inertia ixx="0.003881243" ixy="0.0" ixz="0.0" iyy="0.000498940" iyz="0.0" izz="0.003879257" />
+        <!-- 12-02: 원래 값 (ixx 0.00388) 은 72 g 짜리 몸통으로 나올 수 없는 값 (약 74 배) 이라, 손목에 달린 뒤로는
+          시뮬 손목 동역학을 망침. 72 g 균질 상자 (깊이 x 폭 x 높이 = 25.05 x 90 x 25 mm) 로 다시 계산,
+          중심은 충돌 상자 가운데: I = m/12 (a^2 + b^2) -->
+        <!-- 12-02 실측 71 g: 위 72 g 상자의 관성을 71/72 배 -->
+        <mass value="0.071" />
+        <origin xyz="${0.0149 - d435_cam_depth/2 - d435_mesh_x_offset} ${-d435_cam_depth_py} 0" />
+        <inertia ixx="5.1672222e-05" ixy="0.0" ixz="0.0" iyy="7.3958333e-06" iyz="0.0" izz="5.1672222e-05" />
       </inertial>
     </link>
 

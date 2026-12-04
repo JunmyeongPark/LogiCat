@@ -1,0 +1,67 @@
+newmtl label
+Kd 1.000 1.000 1.000
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.25
+Pm 0.0
+map_Kd label.png
+
+newmtl clear
+Kd 0.920 0.960 1.000
+Ks 1 1 1
+Ns 400
+d 0.25
+Pr 0.05
+Pm 0.0
+
+newmtl cap
+Kd 0.800 0.050 0.060
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.35
+Pm 0.0
+
+newmtl dome
+Kd 0.960 0.960 0.960
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.3
+Pm 0.0
+
+newmtl ring
+Kd 0.970 0.970 0.960
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.4
+Pm 0.0
+
+newmtl cover
+Kd 0.950 0.970 1.000
+Ks 1 1 1
+Ns 400
+d 0.2
+Pr 0.03
+Pm 0.0
+
+newmtl base
+Kd 1.000 1.000 1.000
+Ks 1 1 1
+Ns 400
+d 0.45
+Pr 0.05
+Pm 0.0
+map_Kd base.png
+
+newmtl top
+Kd 1.000 1.000 1.000
+Ks 1 1 1
+Ns 400
+d 1.0
+Pr 0.3
+Pm 0.0
+map_Kd top.png
+

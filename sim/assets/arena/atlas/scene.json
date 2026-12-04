@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "sceneId": "wsess_b8ddde2b890f4ceb8abdea8d26c699c6",
+  "frames": [
+    {
+      "imageAsset": {
+        "assetId": "asset_31e1e42986314a8c88fce5fe732a7f99",
+        "url": "01-tile-10.png"
+      },
+      "camera": {
+        "intrinsics": {
+          "fx": 1394.5911865234375,
+          "fy": 1394.5911865234375,
+          "cx": 640,
+          "cy": 360,
+          "width": 1280,
+          "height": 720
+        },
+        "extrinsics": {
+          "position": [
+            5.02896588742733,
+            0.5509625673294067,
+            2.1707655549049383
+          ],
+          "quaternion": [
+            -0.11065945214722979,
+            0.9495302203975248,
+            0.19236428264467725,
+            0.22168181920243651
+          ],
+          "coordinateSystem": "rub"
+        }
+      },
+      "depth": {
+        "confidenceAsset": {
+          "assetId": "asset_be320beab09994db649e31440ec0e020",
+          "url": "01-tile-10-confidence.png"
+        },
+        "depthAsset": {
+          "assetId": "asset_c37ab61ea4836aa441aed1d8aa677440",
+          "url": "01-tile-10-depth.exr"
+        }
+      }
+    },
+    {
+      "imageAsset": {
+        "assetId": "asset_381eae0ff85f4c4faa93cefc7869f3d2",
+        "url": "02-tile-11.png"
+      },
+      "camera": {
+        "intrinsics": {
+          "fx": 1397.8060302734375,
+          "fy": 1397.805908203125,
+          "cx": 640,
+          "cy": 360,
+          "width": 1280,
+          "height": 720
+        },
+        "extrinsics": {
+          "position": [
+            4.721737623214722,
+            0.5402795076370239,
+            1.961229801177979
+          ],
+          "quaternion": [
+            -0.11205867850506594,
+            0.930238636769811,
+            0.19661821410212554,
+            0.28886018956518156
+          ],
+          "coordinateSystem": "rub"
+        }
+      },
+      "depth": {
+        "confidenceAsset": {
+          "assetId": "asset_f726bcb2fc72bdeae613df97591fc2b3",
+          "url": "02-tile-11-confidence.png"
+        },
+        "depthAsset": {
+          "assetId": "asset_c7508830b80bac266c9be97a384a1f5c",
+          "url": "02-tile-11-depth.exr"
+        }
+      }
+    },
+    {
+      "imageAsset": {
+        "assetId": "asset_4af4f8ca8d724404b948555e1651abb4",
+        "url": "03-tile-12.png"
+      },
+      "camera": {
+        "intrinsics": {
+          "fx": 1398.0013427734375,
+          "fy": 1398.0013427734375,
+          "cx": 640,
+          "cy": 360,
+          "width": 1280,
+          "height": 720
+        },
+        "extrinsics": {
+          "position": [
+            4.40937557220459,
+            0.5377210378646851,
+            1.6590008258819582
+          ],
+          "quaternion": [
+            -0.11725356503173746,
+            0.8870362964157747,
+            0.20191235840432023,
+            0.39830843557717843
+          ],
+          "coordinateSystem": "rub"
+        }
+      },
+      "depth": {
+        "confidenceAsset": {
+          "assetId": "asset_6718227d5f8c26fab0cdf7a4a2d54609",
+          "url": "03-tile-12-confidence.png"
+        },
+        "depthAsset": {
+          "assetId": "asset_e2cfa23f8ef100dddd1ea1c2cdc0f4c8",
+          "url": "03-tile-12-depth.exr"
+        }
+      }
+    },
+    {
+      "imageAsset": {
+        "assetId": "asset_2b0410509d424afb8dd13f74757917c5",
+        "url": "04-tile-13.png"
+      },
+      "camera": {
+        "intrinsics": {
+          "fx": 1392.7725830078125,
+          "fy": 1392.772705078125,
+          "cx": 640,
+          "cy": 360,
+          "width": 1280,
+          "height": 720
+        },
+        "extrinsics": {
+          "position": [
+            4.189414310455323,
+            0.5348506569862366,
+            1.4224099159240726
+          ],
+          "quaternion": [
+            -0.123708318668239,
+            0.8516919446496015,
+            0.20378461079987423,
+            0.46667860001547246
+          ],
+          "coordinateSystem": "rub"
+        }
+      },
+      "depth": {
+        "confidenceAsset": {
+          "assetId": "asset_6c4f978420140f32ada4156ada49b136",
+          "url": "04-tile-13-confidence.png"
+        },
+        "depthAsset": {
+          "assetId": "asset_7697ee77d4d6f4ce0bcb715c28096394",
+          "url": "04-tile-13-depth.exr"
+        }
+      }
+    }
+  ],
+  "prompt": "",
+  "cachedCaption": null
+}
