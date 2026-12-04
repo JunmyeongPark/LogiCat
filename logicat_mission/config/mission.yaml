@@ -160,6 +160,7 @@ planning_master:
       planner_id: "GridBased"              # keep this id when the plugin becomes Smac State Lattice
       is_path_valid_service: "/is_path_valid"
       approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
+      footprint_skip_start: 0.10           # footprint check from this far along the path (start = where the robot stands)
     path_tracker:
       follow_path_action: "/follow_path"
       backup_action: "/backup"

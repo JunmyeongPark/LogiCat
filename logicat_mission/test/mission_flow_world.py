@@ -18,6 +18,7 @@ Exits 0 when every scenario ends DONE with 3 placed and back home, 1 otherwise. 
 """
 import argparse
 import heapq
+import json
 import math
 import os
 import signal
@@ -47,6 +48,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState, PointCloud2
 from sensor_msgs_py import point_cloud2
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
@@ -59,12 +61,13 @@ RES = 0.03
 INSCRIBED = 0.158
 FOOT = (-0.21, 0.10, 0.158)        # nav2.yaml footprint: x back, x front, half width
 OBJ_R = 0.05
-SPEED, TURN = 0.4, 1.5             # m/s, rad/s: faster than the robot to keep the test short
+SPEED, TURN = 0.20, 1.0            # m/s, rad/s (follow_path: 0.20 m/s, Approach 0.06 m/s)
 HFOV, VFOV = math.radians(34.5), math.radians(21.0)
 TAG_Z, TAG_RANGE = 0.083, 1.6
 
 # ---- worlds (2.0 x 2.3 m maze, start bottom left, bins along the top wall) ---------------------------------------
-BINS = [('can', 0, 0.45, 2.15), ('plastic', 1, 1.0, 2.15), ('paper', 2, 1.55, 2.15)]   # place facing +y
+# (material, tag id, x, y, yaw the robot faces to place [deg]); bins are 0.2 x 0.2 m unless the world says bin_size
+BINS = [('can', 0, 0.45, 2.15, 90.0), ('plastic', 1, 1.0, 2.15, 90.0), ('paper', 2, 1.55, 2.15, 90.0)]
 WORLDS = {
     'normal': dict(walls=[(0.0, 1.05, 1.35, 1.10), (0.80, 0.30, 1.005, 0.37), (0.30, 1.50, 0.37, 1.705)],
                    objects=[('can', 1.40, 0.55, 0.13), ('bottle', 1.75, 1.40, 0.18), ('carton', 0.80, 1.55, 0.12)],
@@ -80,6 +83,46 @@ WORLDS = {
                  route=[(0.75, 0.50, 0.0), (1.40, 0.55, 34.0), (1.72, 1.45, 90.0), (1.00, 1.70, 90.0)],
                  start=(0.30, 0.30, 17.0)),
 }
+# The scanned arena (sim/assets/arena_clean/layout.yaml, maps/arena_clean) shifted by ARENA_OFFSET into this grid:
+# outer fence 1.888 x 2.2 m, two wall stubs, bins along the north fence, two standing 20.5 x 7 cm boxes.
+ARENA_OFFSET = (1.30, 1.68)
+
+
+def _arena():
+    ox, oy = ARENA_OFFSET
+    seg = [((-1.225, -1.605), (0.663, -1.605)), ((0.663, -1.605), (0.663, 0.595)), ((0.663, 0.595), (-1.225, 0.595)),
+           ((-1.225, 0.595), (-1.225, -1.605)), ((-1.225, -0.865), (-0.81, -0.865)), ((0.663, -0.115), (0.227, -0.115))]
+    walls = [(min(a[0], b[0]) + ox - 0.015, min(a[1], b[1]) + oy - 0.015, max(a[0], b[0]) + ox + 0.015,
+              max(a[1], b[1]) + oy + 0.015) for a, b in seg]
+    boxes = [(1.05 - 0.1025, 0.93 - 0.035, 1.05 + 0.1025, 0.93 + 0.035), (0.65 - 0.035, 1.73 - 0.1025, 0.65 + 0.035, 1.73 + 0.1025)]
+    return dict(walls=walls + boxes, boxes=boxes, arena=True,
+                bins=[('can', 0, 0.45, 2.10, 90.0), ('plastic', 1, 1.00, 2.10, 90.0), ('paper', 2, 1.55, 2.10, 90.0)],
+                objects=[('can', 1.60, 0.48, 0.13), ('bottle', 0.70, 1.28, 0.18), ('carton', 1.70, 1.73, 0.12)],
+                route=[(1.00, 0.45, 30.0), (1.20, 1.25, 90.0), (1.00, 1.65, 90.0)], start=(0.35, 0.33, 0.0))
+
+
+WORLDS['arena'] = _arena()
+
+# Project 3 maze drawn from the plan (branch claude/map-239457, sim/assets/arena_p3/layout.yaml, maps/arena_p3):
+# 2.25 x 1.9 m, stubs I1 (south) and I2 (north), bins on the east wall with the opening to the west, the three
+# pickup spots of the plan for the objects, two standing 20.5 x 7 cm boxes. Same frame as the layout (offset 0).
+P3_DIR = REPO / '.claude/worktrees/map-239457/sim/assets/arena_p3'
+
+
+def _p3():
+    seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
+           ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
+    walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
+             for a, b in seg]
+    boxes = [(0.45 - 0.1025, 1.35 - 0.035, 0.45 + 0.1025, 1.35 + 0.035), (1.55 - 0.035, 1.60 - 0.1025, 1.55 + 0.035, 1.60 + 0.1025)]
+    return dict(walls=walls + boxes, boxes=boxes, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
+                draw_bins=False, bin_size=(0.196, 0.246),
+                bins=[('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)],
+                objects=[('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)],
+                route=[(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)], start=(0.55, 0.55, 0.0))
+
+
+WORLDS['p3'] = _p3()
 WORLDS['dynamic'] = dict(WORLDS['normal'], dynamic=(1.30, 0.72, 1.505, 0.79, 1.2))  # box appears on the 2nd drive, 0.3 s in
 WORLDS['miss'] = dict(WORLDS['normal'], miss=True)
 
@@ -117,7 +160,9 @@ class World(Node):
         self.drives = 0
         self.events, self.mission, self.hw = [], None, None
         cb = ReentrantCallbackGroup()
-        self.nx, self.ny = int(math.ceil(2.0 / RES)), int(math.ceil(2.3 / RES))
+        w, h = spec.get('size', (2.0, 2.3))
+        self.nx, self.ny = int(math.ceil(w / RES)), int(math.ceil(h / RES))
+        self.bins = spec.get('bins', BINS)
         self.static_occ = self.rasterize(self.walls, bins=True)
 
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -131,6 +176,8 @@ class World(Node):
         self.cmd_out = self.create_publisher(__import__('geometry_msgs.msg', fromlist=['TwistStamped']).TwistStamped,
                                              '/cmd_vel', 10)
         self.create_timer(0.05, self.publish_state)
+        self.world_pub = self.create_publisher(String, '/world/objects', 10)   # for sim/view_mission.py
+        self.create_timer(0.2, self.publish_world)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
         self.publish_static()
@@ -173,9 +220,19 @@ class World(Node):
                 x, y = (cx + 0.5) * RES, (cy + 0.5) * RES
                 o = cx in (0, self.nx - 1) or cy in (0, self.ny - 1)
                 o = o or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in walls)
-                o = o or (bins and any(abs(x - bx) <= 0.1 and abs(y - by) <= 0.1 for _, _, bx, by in BINS))
+                o = o or (bins and any(self.in_bin(x, y, b) for b in self.bins))
                 occ[cy * self.nx + cx] = o
         return occ
+
+    def in_bin(self, x, y, b):
+        sx, sy = self.spec.get('bin_size', (0.2, 0.2))   # depth along the facing direction, width across it
+        c, s_ = math.cos(math.radians(b[4])), math.sin(math.radians(b[4]))
+        f, l = c * (x - b[2]) + s_ * (y - b[3]), -s_ * (x - b[2]) + c * (y - b[3])
+        return abs(f) <= sx / 2 and abs(l) <= sy / 2
+
+    def tag_point(self, b):   # front face centre, toward the robot
+        d = self.spec.get('bin_size', (0.2, 0.2))[0] / 2 + 0.002
+        return b[2] - d * math.cos(math.radians(b[4])), b[3] - d * math.sin(math.radians(b[4]))
 
     def occupied(self, x, y, lidar=True):
         cx, cy = int(x // RES), int(y // RES)
@@ -246,6 +303,21 @@ class World(Node):
         js.velocity = [0.0] * len(js.name)
         self.js_pub.publish(js)
 
+    def publish_world(self):
+        with self.lock:
+            msg = dict(scenario=self.name, arena=bool(self.spec.get('arena') or self.spec.get('arena_usd')),
+                       offset=list(ARENA_OFFSET) if self.spec.get('arena') else [0.0, 0.0],
+                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], state=o['state']) for o in self.objects.values()],
+                       bins=[dict(cls=b[0], tag=b[1], x=b[2], y=b[3], yaw=b[4], tag_xy=list(self.tag_point(b)))
+                             for b in self.bins],
+                       bin_size=list(self.spec.get('bin_size', (0.2, 0.2))), draw_bins=self.spec.get('draw_bins', True),
+                       arena_usd=self.spec.get('arena_usd', ''), size=list(self.spec.get('size', (2.0, 2.3))),
+                       walls=[list(w) for w in self.walls if w not in self.spec.get('boxes', [])],
+                       boxes=[list(b) for b in self.spec.get('boxes', [])],
+                       dynamic=list(self.dynamic) if self.dynamic else None,
+                       mission=(self.mission.state_line if self.mission else ''))
+        self.world_pub.publish(String(data=json.dumps(msg)))
+
     def list_controllers(self, req, res):
         res.controller = [ControllerState(name=n, state='active') for n in
                           ('joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller')]
@@ -292,7 +364,7 @@ class World(Node):
     def recorded(self, o):
         return any(math.hypot(px - o['x'], py - o['y']) < 0.08 for px, py in self.floor_obstacles)
 
-    def drive_to(self, x, y, yaw, should_stop, check_lidar=True):
+    def drive_to(self, x, y, yaw, should_stop, check_lidar=True, speed=SPEED):
         """Move the pose there; False if should_stop() or the LiDAR-seen box blocks the next step."""
         while True:
             if should_stop():
@@ -307,7 +379,7 @@ class World(Node):
                     self.pose = [x, y, yaw]
                     self.twist = (0.0, 0.0)
                     return True
-                step = SPEED * 0.05
+                step = speed * 0.05
                 nx_, ny_ = (px + dx / dist * step, py + dy / dist * step) if dist > step else (x, y)
                 nyaw = pyaw + max(-TURN * 0.05, min(TURN * 0.05, dyaw))
                 if check_lidar and self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
@@ -404,7 +476,29 @@ class World(Node):
             cells.append(c)
             c = parent[c]
         cells.reverse()
-        return [((cx + 0.5) * RES, (cy + 0.5) * RES) for cx, cy in cells]
+        pts = [((cx + 0.5) * RES, (cy + 0.5) * RES) for cx, cy in cells]
+
+        def clear_line(a, b):   # keeps the inscribed clearance all along (like Nav2's smoother on the costmap)
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / (RES / 2)))
+            for k in range(n + 1):
+                x, y = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
+                cx, cy = int(x // RES), int(y // RES)
+                if not (0 <= cx < self.nx and 0 <= cy < self.ny) or dist[cy * self.nx + cx] < INSCRIBED:
+                    if math.hypot(x - start[0], y - start[1]) > 0.12:
+                        return False
+            return True
+        keep, i = [pts[0]], 0
+        while i < len(pts) - 1:
+            j = len(pts) - 1
+            while j > i + 1 and not clear_line(pts[i], pts[j]):
+                j -= 1
+            keep.append(pts[j])
+            i = j
+        dense = [keep[0]]
+        for a, b in zip(keep, keep[1:]):
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.03))
+            dense += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1)]
+        return dense
 
     def compute_path(self, gh):
         g = gh.request.goal.pose
@@ -461,31 +555,60 @@ class World(Node):
         return t
 
     def follow_path(self, gh):
+        """Differential drive, pure pursuit (0.15 m lookahead): 0.20 m/s, 0.06 m/s in the Approach controller; turns
+        in place when the path points more than 45 deg away; ends on the last pose and turns to its heading. Stops
+        and holds (collision monitor: /cmd_vel_nav moves, /cmd_vel zero) when the LiDAR-seen box is in the way."""
         me = self.follow_goal
         self.drives += 1
         self.maybe_spawn_dynamic()
-        poses = gh.request.path.poses
+        poses = [(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation)) for p in gh.request.path.poses]
+        approach = gh.request.controller_id == 'Approach'
+        vmax, look, dt = (0.06 if approach else 0.20), 0.15, 0.05
         superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
-        for i, p in enumerate(poses):
-            remaining = sum(math.hypot(poses[k + 1].pose.position.x - poses[k].pose.position.x,
-                                       poses[k + 1].pose.position.y - poses[k].pose.position.y)
-                            for k in range(i, len(poses) - 1))
+        near = 0
+        while True:
+            if superseded():
+                self.twist = (0.0, 0.0)
+                return self.finish(gh, FollowPath.Result())
+            with self.lock:
+                x, y, yaw = self.pose
+            while near + 1 < len(poses) and (math.hypot(poses[near + 1][0] - x, poses[near + 1][1] - y)
+                                             <= math.hypot(poses[near][0] - x, poses[near][1] - y) + 0.005):
+                near += 1
+            remaining = math.hypot(poses[near][0] - x, poses[near][1] - y) + sum(
+                math.hypot(poses[k + 1][0] - poses[k][0], poses[k + 1][1] - poses[k][1]) for k in range(near, len(poses) - 1))
             fb = FollowPath.Feedback()
             fb.tracking_feedback.remaining_path_length = float(remaining)
             fb.tracking_feedback.distance_to_goal = float(remaining)
             gh.publish_feedback(fb)
-            while True:
-                r = self.drive_to(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation), superseded)
-                if r is None:           # held by the collision monitor until cancelled
-                    self.cmd_nav.publish(self.twist_msg(0.08))
-                    self.cmd_out.publish(self.twist_msg(0.0))
-                    time.sleep(0.05)
-                    continue
-                break
-            if not r:
+            gx, gy, gyaw = poses[-1]
+            if remaining < 0.01:   # on the goal: turn to its heading, done
+                if self.drive_to(gx, gy, gyaw, superseded, check_lidar=False):
+                    gh.succeed()
+                    return FollowPath.Result()
                 return self.finish(gh, FollowPath.Result())
-        gh.succeed()
-        return FollowPath.Result()
+            tgt = next(((px, py) for px, py, _ in poses[near:] if math.hypot(px - x, py - y) >= look), (gx, gy))
+            alpha = math.atan2(math.sin(math.atan2(tgt[1] - y, tgt[0] - x) - yaw), math.cos(math.atan2(tgt[1] - y, tgt[0] - x) - yaw))
+            if abs(alpha) > math.radians(45):
+                v, w = 0.0, math.copysign(TURN, alpha)
+            else:
+                v = min(vmax, 0.02 + remaining)
+                w = max(-TURN, min(TURN, 2.0 * v * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
+            nyaw = yaw + w * dt
+            nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
+            if math.hypot(gx - nx_, gy - ny_) < v * dt and near >= len(poses) - 3:
+                nx_, ny_ = gx, gy
+            if self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
+                self.twist = (0.0, 0.0)          # collision monitor holds the robot until the goal is cancelled
+                self.cmd_nav.publish(self.twist_msg(max(v, 0.08)))
+                self.cmd_out.publish(self.twist_msg(0.0))
+                time.sleep(dt)
+                continue
+            with self.lock:
+                self.pose = [nx_, ny_, nyaw]
+                self.twist = (v, w)
+                self.check_bumps()
+            time.sleep(dt)
 
     def finish(self, gh, result):
         if gh.is_cancel_requested:
@@ -501,7 +624,7 @@ class World(Node):
         tx, ty = x - d * math.cos(yaw), y - d * math.sin(yaw)
         if self.footprint_hits(tx, ty, yaw, objects=True):
             return self.finish(gh, BackUp.Result())
-        ok = self.drive_to(tx, ty, yaw, lambda: gh.is_cancel_requested)
+        ok = self.drive_to(tx, ty, yaw, lambda: gh.is_cancel_requested, speed=max(gh.request.speed, 0.03))
         return self.finish(gh, BackUp.Result()) if not ok else (gh.succeed() or BackUp.Result())
 
     def spin(self, gh):
@@ -553,10 +676,12 @@ class World(Node):
                 res.detections.append(Detection(object_class=o['cls'], position=Point(x=p[0], y=p[1], z=p[2]),
                                                 height=float(o['h']), confidence=0.9))
         if gh.request.detect_bins:
-            for cls, tag, bx, by in BINS:
-                tx, ty = bx, by - 0.12          # front face centre (bins face -y)
+            for b in self.bins:
+                cls, tag = b[0], b[1]
+                tx, ty = self.tag_point(b)
+                fc, fs = math.cos(math.radians(b[4])), math.sin(math.radians(b[4]))
                 p = self.visible(q, t, tx, ty, TAG_Z)
-                if p is not None and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE and t.y < ty:
+                if p is not None and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE and (t.x - tx) * fc + (t.y - ty) * fs < 0:
                     pf = rot(q, (tx - t.x, ty - t.y, -t.z), inverse=True)   # floor point below the tag
                     res.detections.append(Detection(object_class='bin_tag', tag_id=tag,
                                                     position=Point(x=pf[0], y=pf[1], z=pf[2]), confidence=0.9))
@@ -607,7 +732,7 @@ class World(Node):
         elif k:
             with self.lock:
                 x, y, _ = self.pose
-            near = min(BINS, key=lambda b: math.hypot(b[2] - x, b[3] - y))
+            near = min(self.bins, key=lambda b: math.hypot(b[2] - x, b[3] - y))
             if BIN_OF[self.objects[k]['cls']] == gh.request.bin_class == near[0]:
                 self.objects[k]['state'] = 'placed'
                 self.held = None
@@ -631,7 +756,7 @@ class World(Node):
 
 def mission_overrides(spec, path):
     vp = [v for x, y, a in spec['route'] for v in (float(x), float(y), float(a))]
-    bins = [v for _, _, x, y in BINS for v in (x + 0.06, y - 0.05, 90.0)]   # approximate, 8 cm off
+    bins = [v for b in spec.get('bins', BINS) for v in (b[2] + 0.06, b[3] - 0.05, b[4])]   # approximate, 8 cm off
     o = {
         'hardware_state_machine': {'ros__parameters': {
             'watch': ['/odom:nav_msgs/msg/Odometry', '/joint_states:sensor_msgs/msg/JointState'],

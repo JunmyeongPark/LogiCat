@@ -17,6 +17,7 @@ PathPlannerConfig read_config(rclcpp::Node & node)
   c.is_path_valid_service = node.declare_parameter("path_planner.is_path_valid_service", c.is_path_valid_service);
   c.check_footprint = node.declare_parameter("path_planner.check_footprint", c.check_footprint);
   c.approach_lead = node.declare_parameter("path_planner.approach_lead", c.approach_lead);
+  c.footprint_skip_start = node.declare_parameter("path_planner.footprint_skip_start", c.footprint_skip_start);
   return c;
 }
 }  // namespace
@@ -85,7 +86,19 @@ void PathPlanner::check_footprint(uint64_t request_id)
     return;
   }
   auto req = std::make_shared<IsPathValid::Request>();
+  // From start_skip on: the first poses carry the path's heading while the robot still stands at its own heading;
+  // turning there is the controller's and the collision monitor's job (Nav2 checks from the pose nearest the
+  // robot, so a box beside the start pose would fail every plan).
   req->path = path_;
+  const auto & s0 = path_.poses.front().pose.position;
+  size_t first = 0;
+  while (first + 1 < path_.poses.size() &&
+    std::hypot(path_.poses[first].pose.position.x - s0.x, path_.poses[first].pose.position.y - s0.y) <
+    config_.footprint_skip_start)
+  {
+    ++first;
+  }
+  req->path.poses.erase(req->path.poses.begin(), req->path.poses.begin() + static_cast<long>(first));
   req->max_cost = 254;          // a lethal cell under the footprint; inscribed/inflated cells are not contact
   req->consider_unknown_as_obstacle = false;
   req->footprint = "";          // the costmap's own footprint

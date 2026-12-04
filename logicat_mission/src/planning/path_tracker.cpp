@@ -89,7 +89,27 @@ void PathTracker::recheck_path()
     return;
   }
   auto req = std::make_shared<nav2_msgs::srv::IsPathValid::Request>();
-  req->path = path_;                 // planner_server checks from the pose nearest the robot onward
+  // From 0.10 m ahead of the pose nearest the robot: the poses right at the robot carry the path's heading while
+  // the robot may still be turning onto it (the collision monitor covers that).
+  req->path = path_;
+  if (const auto r = robot_.pose()) {
+    size_t near = 0;
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < path_.poses.size(); ++i) {
+      const double d = std::hypot(path_.poses[i].pose.position.x - r->x, path_.poses[i].pose.position.y - r->y);
+      if (d < best) {
+        best = d;
+        near = i;
+      }
+    }
+    size_t first = near;
+    while (first + 1 < path_.poses.size() &&
+      std::hypot(path_.poses[first].pose.position.x - r->x, path_.poses[first].pose.position.y - r->y) < 0.10)
+    {
+      ++first;
+    }
+    req->path.poses.erase(req->path.poses.begin(), req->path.poses.begin() + static_cast<long>(first));
+  }
   req->max_cost = 254;               // same rule as the planner's footprint check
   req->consider_unknown_as_obstacle = false;
   req->footprint = "";

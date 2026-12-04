@@ -23,6 +23,7 @@ struct PathPlannerConfig
   std::string is_path_valid_service{"/is_path_valid"};  // footprint check of the whole path
   bool check_footprint{true};
   double approach_lead{0.12};   // object / bin goals: plan to this far before the goal, then a straight segment
+  double footprint_skip_start{0.10};  // footprint check from this far along the path (the robot stands at the start)
 };
 
 class PathPlanner
