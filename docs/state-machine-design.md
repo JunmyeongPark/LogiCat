@@ -353,7 +353,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | ID | 이벤트 | 가드 | 동작 | 다음 |
 |---|---|---|---|---|
 | G1 | `hw.not_run` | – | 진행 중 요청 모두 취소, 차체 정지. 팔은 그대로(토크 유지) | WAIT |
-| G2 | `grip.lost` | 상태가 PATH_PLANNING·PATH_TRACKING | `holding` 해제, 그 물체를 DETECTED(위치 모름)로, fault F22 | FAULT |
+| G2 | `grip.lost` | 상태가 PATH_PLANNING·PATH_TRACKING | `holding` 해제, 그 물체를 DETECTED(위치 모름)로, 로봇 앞 0.10 m 중심 0.30 m 원의 탐색 영역을 "안 봄"으로 되돌림(관측 무효화), fault F22 | FAULT |
 | G3 | `mission.reset` | – | 진행 중 요청 모두 취소, context 지움 | WAIT |
 
 **WAIT** (진입: 없음)
@@ -368,18 +368,20 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 
 | ID | 이벤트 | 가드 | 동작 | 다음 |
 |---|---|---|---|---|
-| S1 | `search.result` | fault "" ∧ 안 들고 있음 ∧ 집을 물체 있음(CONFIRMED, unknown 아님, UNREACHABLE 아님) | target_planner가 고름, task = OBJECT | PATH_PLANNING |
-| S2 | `search.result` | fault "" ∧ `holding` ∧ 그 종류 재활용함을 앎 | task = BIN | PATH_PLANNING |
+| S1 | `search.result` | (fault "" ∨ (fault F10 ∧ 경로 단계 아님)) ∧ 안 들고 있음 ∧ 집을 물체 있음(CONFIRMED, unknown 아님, UNREACHABLE 아님; 이번 스캔에서 못 봤어도 기록된 물체 포함) | target_planner가 고름, task = OBJECT | PATH_PLANNING |
+| S2 | `search.result` | (fault "" ∨ F10) ∧ `holding` ∧ 그 종류 재활용함을 앎 | task = BIN | PATH_PLANNING |
 | S3 | `search.result` | fault F11 ∧ 그 물체 `reobserve_count < search.max_reobserve` | task = OBJECT + `reobserve`, `reobserve_count`++ | PATH_PLANNING |
 | S4 | `search.result` | fault F11 ∧ 다시 보기 소진 | 그 물체를 UNREACHABLE(분류 불가)로, 이어서 S5·S6 판단 | S5·S6 |
-| S5 | `search.result` | (fault F10 ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 남음 | `viewpoint_index`++, task = SEARCH_VIEWPOINT | PATH_PLANNING |
-| S6 | `search.result` | (fault F10 ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 없음 | 결과 보고 | DONE |
+| S5 | `search.result` | ((fault F10 ∧ S1·S2·S13에 해당 안 함) ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 남음 | `viewpoint_index`++, task = SEARCH_VIEWPOINT | PATH_PLANNING |
+| S6 | `search.result` | ((fault F10 ∧ S1·S2·S13에 해당 안 함) ∨ (fault "" ∧ 쓸 목표 없음)) ∧ 탐색 지점 없음 | 결과 보고 | DONE |
 | S7 | `search.result` | fault F12 | fault F12 | FAULT |
 | S8 | `search.timeout` | – | 요청 취소, fault F12(detail: timeout) | FAULT |
 | S9 | `search.error` | – | fault F90[D4] | FAULT |
 | S10 | `search.result` | fault가 H 코드(H03 카메라 끊김) | 코드 그대로(9.2.2 규칙 5, 복구 안 함) | FAULT |
 
-**PATH_PLANNING** (진입: `unstick` 표시가 있으면 먼저 돌 수 있는 방향으로 회전 빼내기(실패해도 계속), 그다음 경로 요청. OBJECT·BIN은 `attempt`번째 접근 방향(0°, +30°, −30°, +60°, −60°). RETREAT는 이 상태를 거치지 않는다)
+> F10(이번 스캔에서 아무것도 못 봄)이어도 이미 아는 것으로 할 일이 남을 수 있습니다(2026-12-04). 함 앞에서 태그만 보는 스캔(TagOnly)은 원래 물체를 찾지 않습니다. 그래서 다음 순서로 봅니다. 들고 있으면 함을 알 때 S2, 경로 단계에서 모르면 S13입니다. 빈손이면 경로 단계가 아닐 때 기록된 물체로 S1입니다. 그 밖에는 S5·S6입니다. 경로 단계의 빈손은 전과 같이 기록하고 지나갑니다(S5). 이 규칙이 없을 때는 함 앞에서 물체를 든 채 E2로 시작점에 돌아가 0개로 끝났습니다(docs/sm-scenario-random.md 발견 1).
+
+**PATH_PLANNING** (진입: 회전 원(0.333 m) 안에 기록된 바닥 물체가 있으면 먼저 직진으로 비킴: 앞이 비었으면 전진, 아니면 후진(실패해도 계속). 들고 있고 앞이 막혔으면 대신 `plan.result`(put_down)로 X4를 요청([mission-flow.md](mission-flow.md) "회전 여유", 2026-12-04). 그다음 `unstick` 표시가 있으면 돌 수 있는 방향으로 회전 빼내기(실패해도 계속), 그다음 경로 요청. OBJECT·BIN은 `attempt`번째 접근 방향(0°, +30°, −30°, +60°, −60°). RETREAT는 이 상태를 거치지 않는다)
 
 | ID | 이벤트 | 가드 | 동작 | 다음 |
 |---|---|---|---|---|
@@ -391,6 +393,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | P6 | `plan.result` | Nav2 코드 = START_OCCUPIED(로봇이 장애물 칸 위) ∧ 처음[D3] | `unstick` 표시 | PATH_PLANNING(다시) |
 | P7 | `plan.timeout` | – | 요청 취소, `plan.result` 실패와 같게 P2–P5로[D1] | P2–P5 |
 | P8 | `plan.error` | – | fault F90 | FAULT |
+| X4 | `plan.result` put_down | 들고 있음 ∧ 들고 있는 물체를 회전 때문에 내려놓은 적 없음 | `turn_drops`에 기록, `dropping`(바꿔 들기 대상 없음) | PLACE(후진 → 돌아서 바닥에 내려놓기). X5: 성공하면 후진 뒤 K5([mission-flow.md](mission-flow.md)) |
 
 **PATH_TRACKING** (진입: OBJECT·BIN은 남은 거리 `approach.distance`까지 NORMAL, 그 뒤 APPROACH. SEARCH_VIEWPOINT는 NORMAL. RETREAT는 Nav2 `BackUp`으로 `retreat.distance`)
 
@@ -414,7 +417,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 |---|---|---|---|---|
 | C1 | `pick.result` | CHECK ∧ NOT_IN_REACH ∧ 미세 접근 < `pick.max_fine_approach` | 새 관측으로 접근 자세 다시 계산, task = OBJECT(같은 물체), 미세 접근++ | PATH_PLANNING |
 | C2 | `pick.result` | CHECK ∧ NOT_IN_REACH ∧ 미세 접근 소진 | F20으로 보고 C4·C5와 같게 | C4·C5 |
-| C3 | `pick.result` | CHECK ∧ NOT_FOUND | 물체를 DETECTED(옮겨짐)로 | SEARCH(제자리) |
+| C3 | `pick.result` | CHECK ∧ NOT_FOUND | 물체를 DETECTED(옮겨짐)로, 기록 위치 중심 0.25 m 원의 탐색 영역을 "안 봄"으로 되돌림 | SEARCH(제자리) |
 | C4 | `pick.result` | CHECK ∧ CANNOT_GRASP(F20) ∧ `attempt + 1 < plan.max_attempts` | `attempt`++(다른 방향에서 접근) | PATH_PLANNING |
 | C5 | `pick.result` | CHECK ∧ F20 ∧ 소진 | 물체를 UNREACHABLE로, 이어서 P3과 같게 | PATH_PLANNING / SEARCH |
 | C6 | `pick.result` | CHECK ∧ CLASS_UNKNOWN | S3·S4와 같게 | PATH_PLANNING / S5·S6 |
@@ -424,6 +427,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | C10 | `pick.result` | fault가 H 코드 | – | FAULT |
 | C11 | `pick.timeout` | – | 요청(실행기 포함) 취소, fault F90(detail: timeout)[D6] | FAULT |
 | C12 | `pick.error` | – | fault F90 | FAULT |
+| C13 | `pick.result` | CHECK ∧ NO_VIEW(다시 관측에 바닥 평면·TF 없음) | fault F12. 물체는 확인하지 못했을 뿐 옮겨진 근거가 없으므로 위치를 그대로 둠(2026-12-04, 전에는 C3) | FAULT |
 
 **PLACE** (진입: place 모듈 요청: 놓기 가능 검사 → 통과하면 `ExecutePlace`)
 
@@ -433,8 +437,8 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | L2 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 출처가 설정 | fault F30(설정 좌표가 틀림) | FAULT |
 | L3 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 < objects_goal` | `holding` 해제, 물체 PLACED, `objects_placed`++, task = RETREAT, `after_retreat` = NEXT | PATH_TRACKING |
 | L4 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 ≥ objects_goal` | 같음, `after_retreat` = DONE | PATH_TRACKING |
-| L5 | `place.result` | EXECUTE ∧ F31 | `holding` 해제, 떨어진 물체를 새 물체(DETECTED)로 | SEARCH(제자리) |
-| L6 | `place.result` | EXECUTE ∧ F22 | G2와 같게 | FAULT |
+| L5 | `place.result` | EXECUTE ∧ F31 | `holding` 해제, 떨어진 물체를 새 물체(DETECTED)로, 함 중심(로봇 앞 `bin_distance`) 0.30 m 원의 탐색 영역을 "안 봄"으로. 바닥 내려놓기(X1·X4) 중이면 로봇 앞 `place.floor_x` 중심 0.25 m 원 | SEARCH(제자리) |
+| L6 | `place.result` | EXECUTE ∧ F22 | `holding` 해제, 물체를 DETECTED로, 탐색 영역은 L5와 같게 되돌림, fault F22 | FAULT |
 | L7 | `place.result` | fault가 H 코드 | – | FAULT |
 | L8 | `place.timeout` | – | 요청 취소, fault F90(detail: timeout)[D6] | FAULT |
 | L9 | `place.error` | – | fault F90 | FAULT |
@@ -443,7 +447,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 
 | ID | 이벤트 | 가드 | 동작 | 다음 |
 |---|---|---|---|---|
-| R1 | `recovery.result` | ok ∧ F 코드(F30 제외) ∧ `fault_count ≤ fault.max_per_mission` | – | `holding`이면 task = BIN → PATH_PLANNING, 아니면 SEARCH(제자리) |
+| R1 | `recovery.result` | ok ∧ F 코드(F30 제외) ∧ `fault_count ≤ fault.max_per_mission` | 접근 방향 시도(`attempt`)를 0으로 되돌림. P5로 다 쓴 task를 그대로 다시 계획하면 마지막 방향만 되풀이해 바로 실패하기 때문(2026-12-04) | `holding`이면 task = BIN → PATH_PLANNING, 아니면 SEARCH(제자리). 정지 스캔을 끈 실물 기본(`search.scan_at_stops: false`)에서는 기록으로 다음 일을 정하되, F22(G2·L6 떨어뜨림)였으면 떨어진 자리를 보도록 SEARCH(2026-12-04) |
 | R2 | `recovery.result` | ok ∧ (H 코드 ∨ F30 ∨ 횟수 초과) | `recoverable` = false 발행 → 상위 SM이 FAULT로 가고 G1로 WAIT | FAULT 유지 |
 | R3 | `recovery.result` | failed | 같음 | FAULT 유지 |
 | R4 | `recovery.timeout` / `recovery.error` | – | 같음 | FAULT 유지 |

@@ -945,14 +945,25 @@ footer{color:var(--muted);font-size:13px;padding:14px 4px}
   <h2>5. 전이 행렬</h2>
   <p class="lead">지금 상태(행)에서 다음 상태(열)로 가는 전이 행 ID를 모두 적었습니다. 빈칸은 갈 수 없는 경로입니다. 한 행이 가드에 따라 여러 칸에 나오기도 합니다(예: K5는 후진 뒤 할 일에 따라 PATH_PLANNING, SEARCH, DONE).</p>
   <div class="table-wrap"><table class="matrix"><thead><tr><th>지금 상태 ↓ / 다음 상태 →</th><th>WAIT</th><th>SEARCH</th><th>PATH_<br>PLANNING</th><th>PATH_<br>TRACKING</th><th>PICK</th><th>PLACE</th><th>FAULT</th><th>DONE</th></tr></thead><tbody>
-<tr><th>WAIT</th><td class="mx global">G3</td><td class="mx go">W2 · W3</td><td class="mx go">W2</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx go">W1</td></tr>
+<tr><th>WAIT</th><td class="mx global">G3</td><td class="mx go">W2 · W3</td><td class="mx go">W2 <b class="grp">D7</b></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx go">W1</td></tr>
 <tr><th>SEARCH</th><td class="mx global">G1 · G3</td><td class="mx empty"></td><td class="mx go">S1–S5</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">S7–S10</td><td class="mx go">S4 · S6</td></tr>
-<tr><th>PATH_PLANNING</th><td class="mx global">G1 · G3</td><td class="mx go">P3 · P7</td><td class="mx self">P2–P4 · P6 · P7</td><td class="mx go">P1</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">G2 · P5 · P7 · P8</td><td class="mx go">P4 · P7</td></tr>
-<tr><th>PATH_TRACKING</th><td class="mx global">G1 · G3</td><td class="mx go">K1 · K4 · K5 · K10</td><td class="mx go">K5–K8 · K10</td><td class="mx empty"></td><td class="mx go">K2</td><td class="mx go">K3</td><td class="mx fault">G2 · K9 · K11</td><td class="mx go">K5 · K10</td></tr>
-<tr><th>PICK</th><td class="mx global">G1 · G3</td><td class="mx go">C2 · C3 · C5 · C6 · C9</td><td class="mx go">C1 · C2 · C4–C6</td><td class="mx go">C7</td><td class="mx self">C8</td><td class="mx empty"></td><td class="mx fault">C10–C12</td><td class="mx empty"></td></tr>
-<tr><th>PLACE</th><td class="mx global">G1 · G3</td><td class="mx go">L1 · L5</td><td class="mx empty"></td><td class="mx go">L3 · L4</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">L2 · L6–L9</td><td class="mx empty"></td></tr>
+<tr><th>PATH_PLANNING</th><td class="mx global">G1 · G3</td><td class="mx go">P3 · P7 <b class="grp">D1</b></td><td class="mx self">P2–P4 · P6 <b class="grp">D3</b> · P7 <b class="grp">D1</b></td><td class="mx go">P1</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">G2 · P5 · P7 <b class="grp">D1</b> · P8 <b class="grp">D4</b></td><td class="mx go">P4 · P7 <b class="grp">D1</b></td></tr>
+<tr><th>PATH_TRACKING</th><td class="mx global">G1 · G3</td><td class="mx go">K1 · K4 · K5 · K10</td><td class="mx go">K5–K7 · K8 <b class="grp">D2</b> · K10</td><td class="mx empty"></td><td class="mx go">K2</td><td class="mx go">K3</td><td class="mx fault">G2 · K9 · K11 <b class="grp">D4</b></td><td class="mx go">K5 · K10</td></tr>
+<tr><th>PICK</th><td class="mx global">G1 · G3</td><td class="mx go">C2 · C3 · C5 · C6 · C9</td><td class="mx go">C1 · C2 · C4–C6</td><td class="mx go">C7 <b class="grp">D5</b></td><td class="mx self">C8</td><td class="mx empty"></td><td class="mx fault">C10 <b class="grp">D6</b> · C11–C12 <b class="grp">D4</b></td><td class="mx empty"></td></tr>
+<tr><th>PLACE</th><td class="mx global">G1 · G3</td><td class="mx go">L1 · L5</td><td class="mx empty"></td><td class="mx go">L3 · L4</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">L2 · L6–L7 <b class="grp">D4</b> · L8 <b class="grp">D6</b> · L9 <b class="grp">D4</b></td><td class="mx empty"></td></tr>
 <tr><th>FAULT</th><td class="mx global">G1 · G3</td><td class="mx go">R1</td><td class="mx go">R1</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">R2–R4 (머묾)</td><td class="mx empty"></td></tr>
-<tr><th>DONE</th><td class="mx global">G3</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td></tr>
+<tr><th>DONE</th><td class="mx global">G3</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty">DONE 유지 <b class="grp">D8</b></td></tr>
+</tbody></table></div>
+  <p class="lead"><b>D표시:</b> 전이 셀에 붙은 D번호는 아래 정책 표의 동작이 해당 전이에서 적용됨을 뜻합니다. D7은 재개(W2) 시 그리퍼 실측값을 쓰는 시작 정책이라 WAIT 행의 W2에 적용됩니다. D4는 action 결과 누락·거부·외부 취소 시 F90으로 끝내는 공통 오류 처리입니다.</p>
+  <div class="table-wrap"><table class="reasons"><thead><tr><th>정책</th><th>표에서 적용되는 전이</th><th>행동</th></tr></thead><tbody>
+<tr><td><b class="grp">D1</b></td><td>PATH_PLANNING: P7</td><td>계획 시간 초과를 경로 없음으로 취급하고 목표 대체·건너뜀 규칙으로 처리합니다.</td></tr>
+<tr><td><b class="grp">D2</b></td><td>PATH_TRACKING: K8</td><td>추종 시간 초과를 막힘으로 취급해 재계획·막힘 복구를 진행합니다.</td></tr>
+<tr><td><b class="grp">D3</b></td><td>PATH_PLANNING: P6</td><td>시작 위치가 장애물 칸이면 빼내기를 한 번 시도한 뒤 다시 계획합니다.</td></tr>
+<tr><td><b class="grp">D4</b></td><td>P8, K11, C12, L9 (공통)</td><td>결과 누락·거부·외부 취소 등 실행 결과를 신뢰할 수 없으면 F90으로 전환하고 재시도하지 않습니다.</td></tr>
+<tr><td><b class="grp">D5</b></td><td>PICK → PATH_TRACKING: C7</td><td>성공과 fault가 함께 보고되면 동작 성공으로 보고 다음 단계로 진행합니다.</td></tr>
+<tr><td><b class="grp">D6</b></td><td>PICK/PLACE → FAULT: C10, L8</td><td>집기·놓기 시간 초과는 F90으로 처리합니다. 복구할 때 그리퍼를 확인합니다.</td></tr>
+<tr><td><b class="grp">D7</b></td><td>WAIT → PATH_PLANNING: W2</td><td>미션 재개 때 기억된 값보다 그리퍼의 현재 실측 상태를 우선합니다.</td></tr>
+<tr><td><b class="grp">D8</b></td><td>DONE 유지</td><td>끝난 미션은 재시작·하드웨어 재가동 뒤에도 DONE에 남습니다.</td></tr>
 </tbody></table></div>
 </section>
 
