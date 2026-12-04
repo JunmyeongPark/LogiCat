@@ -70,9 +70,9 @@ double CoverageGrid::reach() const
 }
 
 // Inside the view polygon (any simple polygon) and at least view_margin from its edges.
-bool CoverageGrid::in_view(double f, double l) const
+bool CoverageGrid::in_view(double f, double l, bool drive) const
 {
-  const auto & v = p_.view;
+  const auto & v = drive ? p_.drive_view : p_.view;
   bool inside = false;
   double edge = std::numeric_limits<double>::max();
   for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++) {
@@ -108,14 +108,17 @@ bool CoverageGrid::line_of_sight(double x0, double y0, double x1, double y1) con
   return true;
 }
 
-void CoverageGrid::mark_view(double x, double y, double heading)
+void CoverageGrid::mark_view(double x, double y, double heading, bool drive)
 {
-  if (!has_map() || p_.view.size() < 3) {
+  if (!has_map() || (drive ? p_.drive_view : p_.view).size() < 3) {
     return;
   }
   const double c = std::cos(heading);
   const double s = std::sin(heading);
-  const double r = reach();
+  double r = reach();
+  for (const auto & [f, l] : p_.drive_view) {
+    r = std::max(r, drive ? std::hypot(f, l) : 0.0);
+  }
   int x0, y0, x1, y1;
   cell(x - r, y - r, x0, y0);
   cell(x + r, y + r, x1, y1);
@@ -130,7 +133,7 @@ void CoverageGrid::mark_view(double x, double y, double heading)
       }
       const double dx = wx(cx) - x;
       const double dy = wy(cy) - y;
-      if (in_view(c * dx + s * dy, -s * dx + c * dy) && line_of_sight(x, y, wx(cx), wy(cy))) {
+      if (in_view(c * dx + s * dy, -s * dx + c * dy, drive) && line_of_sight(x, y, wx(cx), wy(cy))) {
         seen_[cy * width() + cx] = 1;
       }
     }
@@ -478,10 +481,10 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
     });
 }
 
-void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera)
+void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive)
 {
   const auto & t = map_from_camera.transform.translation;
-  grid_.mark_view(t.x, t.y, camera_heading(map_from_camera));
+  grid_.mark_view(t.x, t.y, camera_heading(map_from_camera), drive);
   if (const auto r = robot_.pose()) {
     grid_.mark_footprint(*r);
   }

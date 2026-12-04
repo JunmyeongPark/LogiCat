@@ -26,6 +26,8 @@ struct FakeQueries : MissionQueries
   std::set<int32_t> unreachable, detected, picked, placed, forgotten;
 
   bool has_pickable_object() const override {return pickable;}
+  int32_t unclear{-1};
+  int32_t unclear_object() const override {return unclear;}
   Task next_object_task() const override {return object_task(next_id);}
   Task object_task(int32_t id) const override
   {
@@ -1185,4 +1187,85 @@ TEST_F(MissionFlow, S16_bin_fronts_cut_off_by_an_unpickable_object_is_F42)
   }
   expect(plan(false), "S16", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F42_ROUTE_BLOCKED);
+}
+
+// ---- objects detected while driving: SEARCH only when an object was lost (scan_at_stops false) ----
+
+class DriveDetect : public ::testing::Test
+{
+protected:
+  FakeQueries q;
+  static MissionLimits limits()
+  {
+    MissionLimits l;
+    l.plan_attempts = 3;
+    l.scan_at_stops = false;
+    return l;
+  }
+  MissionStateMachine sm{q, limits()};
+  Event ev(EventType t, Module m = Module::None)
+  {
+    Event e;
+    e.type = t;
+    e.module = m;
+    e.request_id = sm.context().request_id;
+    return e;
+  }
+  void expect(const Event & e, const std::string & row, uint8_t state)
+  {
+    auto t = sm.handle(e);
+    ASSERT_TRUE(t.has_value()) << "expected row " << row;
+    EXPECT_EQ(t->row, row);
+    EXPECT_EQ(sm.state(), state) << "row " << row << " led to " << mission_state_name(sm.state());
+  }
+  Event plan(bool found)
+  {
+    auto e = ev(EventType::PlanResult, Module::Plan);
+    e.path_found = found;
+    return e;
+  }
+  Event arrived()
+  {
+    auto e = ev(EventType::TrackResult, Module::Track);
+    e.track = TrackOutcome::Arrived;
+    return e;
+  }
+  void SetUp() override
+  {
+    q.bins_ok = false;
+    q.viewpoints = 2;
+    q.home = true;
+  }
+};
+
+TEST_F(DriveDetect, start_and_viewpoints_do_not_stop_to_scan)
+{
+  expect(ev(EventType::HwRun), "S11", MS::PATH_PLANNING);   // straight to the first viewpoint
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "S11", MS::PATH_PLANNING);              // arrived: next viewpoint, no SEARCH
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "S15", MS::PATH_PLANNING);              // route used up: bin front
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "K4", MS::SEARCH);                      // in front of a bin: one look for the tag
+}
+
+TEST_F(DriveDetect, unclear_object_is_looked_at_from_closer)
+{
+  q.unclear = 4;
+  expect(ev(EventType::HwRun), "S3", MS::PATH_PLANNING);
+  EXPECT_TRUE(sm.context().task.reobserve);
+}
+
+TEST_F(DriveDetect, object_lost_at_pick_triggers_a_scan)
+{
+  q.bins_ok = true;
+  q.pickable = true;
+  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "K2", MS::PICK);
+  auto e = ev(EventType::PickResult, Module::Pick);
+  e.stage = CheckStage::Check;
+  e.reason = CheckReason::NotFound;
+  expect(e, "C3", MS::SEARCH);                              // not where it was recorded: scan
 }

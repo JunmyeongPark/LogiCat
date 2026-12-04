@@ -75,7 +75,7 @@ public:
   std::optional<RecycleBin> bin(int32_t index) const;
   int32_t held_object() const {return held_;}
   // An object that blocks S1 because its class is unclear (F11), nearest first; -1 if none.
-  int32_t unclear_object() const;
+  int32_t unclear_object() const override;
   size_t objects_found() const;
 
   // Goal pose of a task with its current attempt (approach direction variant).

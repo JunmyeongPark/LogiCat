@@ -36,6 +36,9 @@ struct CoverageParams
   // part (image u > 400 px, v > 250 px -> right of 8.6 deg and nearer than 0.278 m).
   std::vector<std::pair<double, double>> view{
     {0.091, 0.295}, {0.091, -0.065}, {0.278, -0.080}, {0.278, -0.365}, {0.610, -0.485}, {0.610, 0.485}};
+  // Same in the drive pose (camera 0.378 m high, 27.8 deg down by FK, colour 69 x 42 deg): floor from 0.33 m ahead of
+  // the camera, cut at 1.0 m (detection range while driving; measure on the robot). Jaw not measured in this pose.
+  std::vector<std::pair<double, double>> drive_view{{0.331, 0.323}, {0.331, -0.323}, {1.0, -0.73}, {1.0, 0.73}};
   // Floor counts as seen only this far inside the polygon (about an object radius): an object whose centre was
   // just outside the image must not sit on "seen" floor.
   double view_margin{0.03};
@@ -65,7 +68,7 @@ public:
   bool has_map() const {return !map_.data.empty();}
 
   // One camera view: camera position and heading on the map floor.
-  void mark_view(double x, double y, double heading);
+  void mark_view(double x, double y, double heading, bool drive = false);
   // The robot stands here (scan pose): its footprint counts as seen.
   void mark_footprint(const Pose2D & robot);
   // Next frontier goal (stand-off pose facing the frontier), or nothing.
@@ -86,7 +89,7 @@ private:
   bool cell(double x, double y, int & cx, int & cy) const;
   std::pair<double, double> unseen_around(int cx, int cy) const;
   bool fits(double x, double y, double yaw) const;
-  bool in_view(double f, double l) const;        // camera ground frame, with the margin
+  bool in_view(double f, double l, bool drive = false) const;   // camera ground frame, with the margin
   bool line_of_sight(double x0, double y0, double x1, double y1) const;
   double reach() const;
   int value(int cx, int cy) const {return map_.data[cy * width() + cx];}
@@ -109,7 +112,7 @@ public:
   CoverageMap(rclcpp::Node & node, RobotState & robot);
 
   // Called by search for every scan step with a valid floor plane.
-  void add_view(const geometry_msgs::msg::TransformStamped & map_from_camera);
+  void add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive = false);
 
   std::optional<Pose2D> next_frontier(const Pose2D & robot) const override {return grid_.next_frontier(robot);}
   std::vector<std::pair<double, double>> path_without_objects(const Pose2D & a, const Pose2D & b) const override

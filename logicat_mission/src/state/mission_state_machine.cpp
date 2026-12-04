@@ -73,16 +73,33 @@ std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::strin
     }
     return go(MissionState::PATH_PLANNING, row, reason + ", to the bin");
   }
-  if (ctx_.phase == Phase::Route) {  // bin materials not read yet: they are read at the last route viewpoint
-    return to_bin_view(row, reason + ", bin material unknown");
+  if (ctx_.phase == Phase::Route || !limits_.scan_at_stops) {  // bin materials not read: read them in front of
+    return to_bin_view(row, reason + ", bin material unknown");     // the bins
   }
   ctx_.search_bins = true;
   return go(MissionState::SEARCH, row, reason + ", bin unknown: search for bins");
 }
 
+std::optional<Transition> MissionStateMachine::decide(const std::string & row)
+{
+  update_phase();
+  if (!ctx_.holding && !q_.has_pickable_object()) {
+    const int32_t u = q_.unclear_object();
+    if (u >= 0) {
+      return unclear_object(u, "S3");
+    }
+  }
+  (void)row;
+  return usable_target_or_viewpoint("S1");
+}
+
 std::optional<Transition> MissionStateMachine::next_object_or_search(
   const std::string & row, const std::string & reason)
 {
+  if (!limits_.scan_at_stops) {  // nothing to scan for here: decide from the records
+    (void)reason;
+    return decide(row);
+  }
   update_phase();
   if (ctx_.phase != Phase::Route && q_.has_pickable_object()) {
     if (ctx_.phase == Phase::Explore) {
@@ -397,6 +414,13 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
     return to_bin_or_search("W2", "resume holding an object");
   }
   ctx_.holding = false;  // W3
+  if (!limits_.scan_at_stops) {
+    auto t = decide("W3");
+    if (t) {
+      t->reason = "start or resume: " + t->reason;
+    }
+    return t;
+  }
   return go(MissionState::SEARCH, "W3", "start or resume");
 }
 
@@ -486,6 +510,9 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
           // A frontier is visited once: if the scan from here cannot see it (behind a corner), it would be
           // chosen again and again.
           q_.skip_frontier(ctx_.task);
+        }
+        if (!limits_.scan_at_stops && ctx_.task.target_id < kBinCheck) {  // seen while driving: decide
+          return decide("K4");
         }
         return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");
       case TaskKind::Retreat: return after_retreat("K5");
@@ -584,6 +611,9 @@ std::optional<Transition> MissionStateMachine::handle_pick(const Event & e)
       return go(MissionState::PICK, "C8", "missed, try again");
     }
     q_.mark_unreachable(id, "grasp failed");  // C9
+    if (!limits_.scan_at_stops) {
+      return decide("C9");
+    }
     return go(MissionState::SEARCH, "C9", "missed too often, object skipped");
   }
   if (e.fault.code == FaultCode::F20_CANNOT_GRASP) {
@@ -684,6 +714,9 @@ std::optional<Transition> MissionStateMachine::handle_fault(const Event & e)
   }
   if (ctx_.holding) {  // R1
     return to_bin_or_search("R1", "recovered while holding");
+  }
+  if (!limits_.scan_at_stops) {
+    return decide("R1");
   }
   return go(MissionState::SEARCH, "R1", "recovered");
 }

@@ -79,6 +79,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.swaps = limit("limits.swaps", limits.swaps);
   limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
   limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
+  limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -105,7 +106,15 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
   coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
   targets_->set_frontier_source(coverage_.get());
-  search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf) {coverage_->add_view(tf);});
+  search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
+      coverage_->add_view(tf, v == ViewKind::Drive);
+    });
+  const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
+  if (drive_rate > 0.0) {
+    drive_detect_call_ = std::make_unique<ActionCall<logicat_interfaces::action::Detect>>(
+      *this, get_parameter("perception.detect_action").as_string());
+    drive_detect_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / drive_rate), [this]() {drive_detect();});
+  }
   pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);
   place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_);
 
@@ -135,6 +144,29 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
     });
   timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this]() {tick();});
   publish_state(true);
+}
+
+void PlanningMaster::drive_detect()
+{
+  const auto & c = sm_->context();
+  if (drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING || c.task.kind == TaskKind::Retreat ||
+    tracker_->mode() != MissionState::MODE_NORMAL)
+  {
+    return;
+  }
+  logicat_interfaces::action::Detect::Goal g;
+  g.detect_bins = !targets_->bins_confirmed();
+  g.frames = 1;
+  drive_detect_busy_ = true;
+  drive_detect_call_->send(
+    g,
+    [this](const ActionCall<logicat_interfaces::action::Detect>::Result & r) {
+      drive_detect_busy_ = false;
+      if (r.result && !is_hardware_code(r.result->fault.code)) {
+        search_->register_result(*r.result, ViewKind::Drive, !targets_->bins_confirmed());
+      }
+    },
+    [this](const std::string &) {drive_detect_busy_ = false;});
 }
 
 void PlanningMaster::post(const Event & e)
@@ -202,7 +234,10 @@ void PlanningMaster::enter(const Transition & t)
   switch (t.to) {
     case MissionState::SEARCH:
       // Bin tags are read on every scan until all materials are known (route phase).
-      search_->start(id, c.search_bins || !targets_->bins_confirmed(), t.row == "K1");  // K1: front only
+      // K1: a few angles in front; in front of a bin (bin check): one look for its tag; else the full scan
+      search_->start(id, c.search_bins || !targets_->bins_confirmed(),
+        t.row == "K1" ? ScanMode::Narrow : c.task.target_id >= kBinCheck && t.row == "K4" ? ScanMode::TagOnly :
+        ScanMode::Full);
       arm_deadline(Module::Search, timeouts_.search);
       break;
 

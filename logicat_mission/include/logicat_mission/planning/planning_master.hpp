@@ -93,6 +93,12 @@ private:
   rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
+  // Detection while driving (docs/mission-flow.md): Detect at drive_detect_rate in PATH_TRACKING (NORMAL mode),
+  // results registered like a scan step in the drive pose.
+  void drive_detect();
+  std::unique_ptr<ActionCall<logicat_interfaces::action::Detect>> drive_detect_call_;
+  rclcpp::TimerBase::SharedPtr drive_detect_timer_;
+  bool drive_detect_busy_{false};
 };
 
 }  // namespace logicat_mission

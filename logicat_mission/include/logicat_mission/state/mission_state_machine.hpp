@@ -19,6 +19,7 @@ class MissionQueries
 public:
   virtual ~MissionQueries() = default;
   virtual bool has_pickable_object() const = 0;          // CONFIRMED, class known, not UNREACHABLE
+  virtual int32_t unclear_object() const = 0;            // nearest object whose class is unclear, -1 if none
   virtual Task next_object_task() const = 0;             // nearest pickable object
   virtual Task object_task(int32_t object_id) const = 0; // approach task for this object
   virtual bool knows_bin_for_held_object() const = 0;
@@ -98,6 +99,8 @@ private:
   std::optional<Transition> cannot_grasp(const std::string & row, const std::string & why);
   std::optional<Transition> unclear_object(int32_t object_id, const std::string & row);
   std::optional<Transition> after_retreat(const std::string & row);
+  // Without scanning at stops: what to do next from what was recorded while driving (unclear object first).
+  std::optional<Transition> decide(const std::string & row);
   void update_phase();
   std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);
   std::optional<Transition> explore_or_home(const std::string & row, const std::string & reason);

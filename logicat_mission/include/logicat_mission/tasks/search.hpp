@@ -21,19 +21,28 @@
 namespace logicat_mission
 {
 
+// Full: arm scan in the observation pose (+ bin-look steps while bins are searched); used when an object was lost
+// while picking. Narrow: a few angles in front (K1, looking again from close by). TagOnly: one look in the bin-look
+// pose straight ahead, in front of a bin, to read its tag.
+enum class ScanMode : uint8_t {Full, Narrow, TagOnly};
+// Which camera pose a view was taken in (coverage polygon).
+enum class ViewKind : uint8_t {Observe, Drive, None};
+
 class Search
 {
 public:
   Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
 
-  // `narrow`: a few angles around the front only (K1, looking again from close by).
-  void start(uint64_t request_id, bool detect_bins, bool narrow);
+  void start(uint64_t request_id, bool detect_bins, ScanMode mode);
+  // Register one Detect result (objects, bin tags) taken in a `view` pose; marks coverage for Observe / Drive.
+  // Returns false without a floor plane or TF. Also used for the detections while driving (planning_master).
+  bool register_result(const logicat_interfaces::action::Detect::Result & r, ViewKind view, bool detect_bins);
   void cancel();
   size_t step() const {return step_;}
   size_t total_steps() const {return plan_.size();}
   const std::vector<std::string> & found() const {return found_;}
   // Called for every scan step with a valid floor plane (coverage map of the explore phase).
-  using ViewCallback = std::function<void(const geometry_msgs::msg::TransformStamped &)>;
+  using ViewCallback = std::function<void(const geometry_msgs::msg::TransformStamped &, ViewKind)>;
   void set_view_callback(ViewCallback cb) {view_cb_ = std::move(cb);}
 
 private:

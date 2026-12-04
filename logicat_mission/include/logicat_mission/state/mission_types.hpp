@@ -119,6 +119,10 @@ struct MissionLimits
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
   uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
   uint8_t bin_view_tries{6};     // drives to bin fronts to read their tags before F30 (S14)
+  // true: stop and scan (SEARCH) at the start, at viewpoints and frontiers (the transition table of the design).
+  // false (planning_master default): objects are detected while driving; SEARCH only when an object was lost while
+  // picking (C3, L5, G2 ...), plus one tag look in front of a bin.
+  bool scan_at_stops{true};
 };
 
 struct Task

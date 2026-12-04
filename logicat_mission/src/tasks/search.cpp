@@ -31,19 +31,23 @@ Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotio
   frames_ = static_cast<int>(node_.declare_parameter("search.frames", static_cast<int64_t>(frames_)));
 }
 
-void Search::start(uint64_t request_id, bool detect_bins, bool narrow)
+void Search::start(uint64_t request_id, bool detect_bins, ScanMode mode)
 {
   cancel();
   request_id_ = request_id;
   running_ = true;
   detect_bins_ = detect_bins;
   plan_.clear();
-  for (double a : narrow ? narrow_angles_ : angles_) {
-    plan_.push_back(Step{a, false});
-  }
-  if (detect_bins && !narrow) {
-    for (double a : bin_angles_) {
-      plan_.push_back(Step{a, true});
+  if (mode == ScanMode::TagOnly) {
+    plan_.push_back(Step{0.0, true});
+  } else {
+    for (double a : mode == ScanMode::Narrow ? narrow_angles_ : angles_) {
+      plan_.push_back(Step{a, false});
+    }
+    if (detect_bins && mode == ScanMode::Full) {
+      for (double a : bin_angles_) {
+        plan_.push_back(Step{a, true});
+      }
     }
   }
   step_ = 0;
@@ -138,11 +142,21 @@ void Search::on_detect(const Detect::Result & r)
     report(r.fault, -1);
     return;
   }
+  if (register_result(r, plan_[step_].bin_look ? ViewKind::None : ViewKind::Observe, detect_bins_)) {
+    ++valid_steps_;
+  } else {
+    RCLCPP_WARN(node_.get_logger(), "search step %zu: no floor plane or TF, step skipped", step_ + 1);
+  }
+  ++step_;
+  next_step();
+}
+
+bool Search::register_result(const Detect::Result & r, ViewKind view, bool detect_bins)
+{
   const auto tf = robot_.lookup(robot_.map_frame(), r.header.frame_id, rclcpp::Time(r.header.stamp));
   if (r.floor_valid && tf) {  // F12 for this angle otherwise: skip it (docs 7)
-    ++valid_steps_;
-    if (view_cb_ && !plan_[step_].bin_look) {  // the coverage view polygon is the observation pose's
-      view_cb_(*tf);
+    if (view_cb_ && view != ViewKind::None) {
+      view_cb_(*tf, view);
     }
     const auto robot = robot_.pose();
     for (const auto & d : r.detections) {
@@ -157,7 +171,7 @@ void Search::on_detect(const Detect::Result & r)
         continue;
       }
       if (d.object_class.rfind("bin_", 0) == 0) {
-        if (detect_bins_) {
+        if (detect_bins) {
           // Face the bin from where the robot stands now.
           const double yaw = robot ? std::atan2(p->y - robot->y, p->x - robot->x) : 0.0;
           targets_.add_bin(d.object_class.substr(4), Pose2D{p->x, p->y, yaw});
@@ -180,12 +194,9 @@ void Search::on_detect(const Detect::Result & r)
         found_.push_back(d.object_class);
       }
     }
-  } else {
-    RCLCPP_WARN(node_.get_logger(), "search step %zu: %s, step skipped", step_ + 1,
-      tf ? "no floor plane" : ("no TF map <- " + r.header.frame_id).c_str());
+    return true;
   }
-  ++step_;
-  next_step();
+  return false;
 }
 
 void Search::finish()
