@@ -189,8 +189,12 @@ TurtleBot3ManipulationSystemHardware::export_state_interfaces()
         info_.joints[i].name, hardware_interface::HW_IF_VELOCITY, &dxl_velocities_[i]));
   }
 
-  // Gripper motor Present Current [A] as "effort" of the driven gripper joint (index 6).
-  // Unit is ampere, not N or N*m. Not declared in the URDF; exported by this plugin only.
+  // The five driven joints expose Present Current [A] through the effort interface.
+  for (size_t i = 0; i < arm_currents_.size(); ++i) {
+    state_interfaces.emplace_back(
+      hardware_interface::StateInterface(
+        info_.joints[i + 2].name, hardware_interface::HW_IF_EFFORT, &arm_currents_[i]));
+  }
   state_interfaces.emplace_back(
     hardware_interface::StateInterface(
       info_.joints[6].name, hardware_interface::HW_IF_EFFORT, &gripper_current_));
@@ -397,6 +401,7 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::read(
   dxl_positions_[7] = opencr_->get_gripper_position();
   dxl_velocities_[7] = opencr_->get_gripper_velocity();
 
+  arm_currents_ = opencr_->get_joint_currents();
   gripper_current_ = opencr_->get_gripper_current();
 
   opencr_sensor_states_[0] = opencr_->get_imu().orientation.x;

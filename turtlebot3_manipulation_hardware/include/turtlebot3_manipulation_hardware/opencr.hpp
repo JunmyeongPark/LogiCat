@@ -101,6 +101,8 @@ public:
   double get_gripper_position();
   double get_gripper_velocity();
   // Present Current of the gripper DYNAMIXEL [raw, 1 = 2.69 mA], from the last read_all().
+  std::array<double, 4> get_joint_currents();
+
   int16_t get_gripper_current_raw();
   // Same value in ampere.
   double get_gripper_current();

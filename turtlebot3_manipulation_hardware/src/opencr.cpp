@@ -371,6 +371,21 @@ double OpenCR::get_gripper_velocity()
   return velocity = rpm * opencr::joints::RPM_TO_RAD_PER_SEC;
 }
 
+std::array<double, 4> OpenCR::get_joint_currents()
+{
+  const auto & table = opencr_control_table;
+  const std::array<ControlItem, 4> registers{
+    table.present_current_joint_1, table.present_current_joint_2,
+    table.present_current_joint_3, table.present_current_joint_4,
+  };
+  std::array<double, 4> currents{};
+  for (size_t i = 0; i < currents.size(); ++i) {
+    currents[i] = get_data<int16_t>(registers[i].address, registers[i].length) *
+      opencr::grippers::CURRENT_UNIT_AMPERE;
+  }
+  return currents;
+}
+
 int16_t OpenCR::get_gripper_current_raw()
 {
   return get_data<int16_t>(

@@ -17,6 +17,7 @@
 #ifndef TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 #define TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -102,6 +103,7 @@ private:
   std::vector<double> dxl_positions_;
   std::vector<double> dxl_velocities_;
   // Gripper motor Present Current [A], exported as "effort" of the gripper joint.
+  std::array<double, 4> arm_currents_{};
   double gripper_current_{0.0};
 
   std::vector<double> opencr_sensor_states_;
