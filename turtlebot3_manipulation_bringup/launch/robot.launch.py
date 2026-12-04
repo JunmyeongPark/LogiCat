@@ -22,6 +22,7 @@ def start(context):
         'use_sim': str(simulated).lower(),
         'use_fake_hardware': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port'),
+        'robot': arg('robot'),
         'project3_cameras': arg('project3_cameras'),
         'camera_mount_xyz': arg('camera_mount_xyz'),
         'camera_mount_rpy': arg('camera_mount_rpy'),
@@ -81,6 +82,9 @@ def generate_launch_description():
         DeclareLaunchArgument('stereo', default_value='false'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
+        DeclareLaunchArgument('robot', default_value='team', choices=['team', 'mine'],
+                              description='Joint zero offsets of this robot (real-robot driver): team = joint1 pi/2, '
+                                          'joint4 -0.733 rad; mine = none'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('project3_cameras', default_value='true'),
         DeclareLaunchArgument('camera_mount_xyz', default_value='0.1061547 0 0.065'),

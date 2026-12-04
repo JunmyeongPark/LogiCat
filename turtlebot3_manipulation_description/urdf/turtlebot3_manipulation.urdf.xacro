@@ -8,6 +8,9 @@
   <xacro:arg name="fake_sensor_commands" default="false" />
 
   <xacro:arg name="opencr_port" default="/dev/ttyACM0"/>
+  <!-- Which robot the real-robot driver runs on (joint zero offsets, ros2_control xacro): "team" (default) or
+       "mine". -->
+  <xacro:arg name="robot" default="team"/>
   <xacro:arg name="camera_mount_xyz" default="0.1061547 0 0.065"/>
   <xacro:arg name="camera_mount_rpy" default="0 0 0"/>
   <!-- moving gripper crank / rods (need gripper_linkage_state.py); kept rigid for Isaac (use_sim) -->

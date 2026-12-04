@@ -9,10 +9,13 @@ The D435 lenses are not at the body center. The chain used here:
 So the color lens sits about 32 mm to the left of the body center.
 
 Joint angles: --joints j1 j2 j3 j4 (URDF rad), or read from the arm (OpenCR running usb_to_dxl, DYNAMIXEL ID 11-14):
-rad = (tick - 2048) * 2pi/4096 - offset, offset = (pi/2, 0, 0, -0.733) (joint1 faces front at 270 deg; joint4 horn -42 deg).
+rad = (tick - 2048) * 2pi/4096 - offset. The offset depends on the robot (--robot, as bringup's robot:=):
+  team (default): (pi/2, 0, 0, -0.733), joint1 faces front at 270 deg, joint4 horn one 8-bolt hole (-42 deg) off;
+  mine: (0, 0, 0, 0), assembled as shipped.
 Signs of joint2-4 were checked against the camera image (2026-12-02): motor + = URDF +.
 
     source /opt/ros/lyrical/setup.bash && python3 tools/camera_pose.py                 # read the arm
+    python3 tools/camera_pose.py --robot mine                                          # read our robot's arm
     python3 tools/camera_pose.py --joints 0 -0.446 -1.072 1.985                        # observation pose
 """
 import argparse
@@ -29,7 +32,21 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
 XACRO = REPO / "turtlebot3_manipulation_description" / "urdf" / "turtlebot3_manipulation.urdf.xacro"
-JOINT_OFFSETS = np.array([np.pi / 2, 0.0, 0.0, -0.733])  # joint4 horn one 8-bolt hole off (tools/calibrate_zero.py)
+# Joint zero offsets per robot, same values as the driver xacro (robot launch argument).
+ROBOT_OFFSETS = {
+    "team": np.array([np.pi / 2, 0.0, 0.0, -0.733]),  # joint1 turned 90 deg; joint4 horn one hole off (calibrate_zero.py)
+    "mine": np.zeros(4),                               # assembled as shipped
+}
+JOINT_OFFSETS = ROBOT_OFFSETS["team"].copy()  # default; set_robot() changes it in place (importers see the change)
+
+
+def set_robot(name):
+    JOINT_OFFSETS[:] = ROBOT_OFFSETS[name]
+
+
+def add_robot_argument(ap):
+    ap.add_argument("--robot", choices=sorted(ROBOT_OFFSETS), default="team",
+                    help="joint zero offsets of the robot read over USB (default team, as bringup)")
 ARM_IDS = [11, 12, 13, 14]
 
 # depth_to_color extrinsics of this D435 (p_color = R p_depth + t, optical frames), read 2026-12-02
@@ -150,7 +167,9 @@ def main():
     ap.add_argument("--joints", nargs=4, type=float, metavar=("J1", "J2", "J3", "J4"), help="URDF rad; default: read the arm")
     ap.add_argument("--nominal", action="store_true", help="catalog color offset (15 mm) instead of factory extrinsics")
     ap.add_argument("--point", nargs=3, type=float, metavar=("X", "Y", "Z"), help="camera optical point (m) to convert")
+    add_robot_argument(ap)
     a = ap.parse_args()
+    set_robot(a.robot)
     if a.joints:
         q = np.array(a.joints)
     else:
