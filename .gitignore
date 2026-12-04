@@ -12,3 +12,6 @@ __pycache__/
 /learning_runs/
 /simulation/
 learning/smolvla/runs/
+
+# Shared locally between agents; never commit
+/docs/WORKING-STATUS.local.md
