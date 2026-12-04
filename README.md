@@ -59,10 +59,12 @@ OpenCR에는 **ROS 2용 turtlebot3_manipulation.opencr**이 필요합니다. 드
 ```bash
 # Pi에서 실행
 ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇 (기본 robot:=team)
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine \
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (오프셋 0)
 ```
 
-D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. joint1 모터가 90° 돌아간 채 조립된 로봇은 실기 드라이버의 `joint_position_offsets`로 보정할 수 있습니다. 이 브랜치는 보정을 쓰지 않습니다(0 0 0 0). 이 브랜치의 로봇은 모터 0°가 정면(URDF 0°)인 것을 2026-12-03에 눈으로 확인했습니다(접힌 팔이 차체 앞뒤 방향, joint1 틱 2020). 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
+D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 관절 영점 오프셋은 로봇마다 다르고, 실기 드라이버의 `joint_position_offsets`로 보정합니다. bringup 인자 `robot`으로 고릅니다. 기본값 `robot:=team`(팀원 로봇)은 joint1 모터가 90° 돌아가 있고 joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있어 `π/2 0 0 −0.733`을 씁니다. `robot:=mine`은 공식대로 조립된 로봇이라 `0 0 0 0`입니다(2026-12-03 확인: 접힌 팔이 차체 앞뒤 방향, 관측 자세 손목 영상이 오프셋 없는 FK와 맞음). 그 밖의 값은 xacro가 에러로 멈춥니다. 조립이 다르면 갈 수 있는 범위도 다르므로 관절 상하한도 같은 인자로 고릅니다(URDF limit과 ros2_control min/max 모두). `team`은 12-02 실측 범위 기준 joint1 ±1.52, joint2 −1.79~1.57, joint3 −1.08~1.57, joint4 −0.567~2.083 rad이고, `mine`은 기존 값(joint3 하한 −0.94라 관측 자세 joint3 −1.072가 범위 밖)입니다. `tools/camera_pose.py`, `tools/calibrate_zero.py`도 같은 `--robot` 인자를 받습니다. 관측 자세 등 관절값은 URDF 기하 기준이라 두 로봇에서 같습니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
 
 ## 주행과 조작
 
@@ -71,6 +73,7 @@ D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cam
 | 목적 | 실행 명령 |
 |---|---|
 | 키보드 텔레옵 | `ros2 run turtlebot3_manipulation_bringup teleop` |
+| Xbox 컨트롤러 텔레옵 (블루투스, LB 누른 채 왼쪽 스틱) | `ros2 launch turtlebot3_manipulation_bringup xbox_teleop.launch.py` |
 | MoveIt 경로 계획·실행과 RViz | `ros2 launch turtlebot3_manipulation_moveit_config move_group.launch.py` |
 | Cartographer 지도 작성 | `ros2 launch turtlebot3_manipulation_cartographer cartographer.launch.py start_rviz:=true` |
 | 지도 저장 | `ros2 run nav2_map_server map_saver_cli -f "$HOME/waffle_map"` |
@@ -158,7 +161,9 @@ Isaac은 평가용으로 차체(`base_footprint`)의 실제 자세를 `/isaac/gr
 ```bash
 # Pi: bringup (팔이 주행 자세로 움직임. 하드웨어 없이 제어 구성만 볼 때는 mode:=mock)
 ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇 (기본 robot:=team)
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine \
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (오프셋 0)
 ```
 
 다른 작업 공간을 같은 터미널에서 함께 source하지 않습니다. 같은 이름의 패키지가 겹칩니다.
@@ -179,3 +184,33 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
 로컬 PC에서 ros2_control 4개 컨트롤러 활성화, 팔·그리퍼 액션 성공, MoveIt OMPL 계획 및 궤적 실행을 확인했습니다. RTX 5060의 Isaac Sim 6.1에서 가상 센서, 오도메트리, Cartographer 지도 저장 및 해당 지도를 사용한 Nav2 목표 도달을 확인했습니다. Isaac Lab 3.0의 Newton MJWarp에서 로봇을 로드하고 240스텝 롤아웃을 실행했습니다. Isaac ROS에서 시뮬레이터의 RGB 영상을 640×480 mono8로 변환해 수신했습니다. 실물 카메라가 BEST_EFFORT로 발행하면 isaac_ros.launch.py에 `input_qos:=SENSOR_DATA`를 지정합니다. 실물 Pi·OpenCR·LDS-03·D435 조합과 출력물의 장착 공차는 실기 검증이 남아 있습니다.
 
 포팅 기준은 [ROBOTIS 조작 패키지 d989240](https://github.com/ROBOTIS-GIT/turtlebot3_manipulation/tree/d9892409da89a44ab1de0945a2ca3ea3fa87385f)와 [OpenMANIPULATOR-X 사양](https://docs.robotis.com/docs/systems/openmanipulator_x/overview/)입니다. 카메라 좌표는 RealSense D435 모델을 반영했습니다. 나머지 동봉 드라이버의 리비전은 [vendor 목록](vendor/revisions.repos)에 있습니다.
+
+
+### Isaac 주행 구역 실험 이어서 실행
+
+이 브랜치에는 새 로봇 URDF·메시, 주행 구역, 말차에몽·초코에몽·포켓몬 병 소품이 함께 들어 있습니다.
+ROS 2 Lyrical과 Isaac Sim 6.2가 설치된 PC에서 저장소 루트 기준으로 실행합니다.
+
+```bash
+# Omniverse 이용약관에 동의한 환경에서 실행
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh
+```
+
+`ISAAC_SIM_PYTHON`으로 Isaac Python 경로를 지정할 수 있습니다(기본 `~/env_isaacsim62/bin/python`).
+실행할 때 현재 저장소 URDF를 `simulation/arena_robot/`에 펼치고 USD로 다시 변환하므로,
+이전 임시 폴더나 별도 워크스페이스의 로봇 파일이 필요하지 않습니다. 생성물은 Git에서 제외합니다.
+
+기본 장면은 스캔 실측 기반 `arena_clean`입니다. 벽은 불투명 플라스틱으로, 물체가 약하게 반사되도록
+거칠기 0.05·굴절률 1.5를 적용했습니다. 반사 확인을 위해 첫 소품은 안쪽 칸막이 바로 앞에 고정하며,
+나머지 소품과 로봇은 이 자리를 피해 배치합니다(`--no-wall-prop`으로 전체 무작위 배치). F8은 충돌 형상 표시, F9는 장면 숨김, F10은 무작위 재배치입니다.
+
+```bash
+# 팀 미로와 수거함 장면으로 실행
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh \
+  --usd sim/assets/arena_p3/arena_p3.usda --layout sim/assets/arena_p3/layout.yaml
+# 창 없이 로봇·소품 로딩 확인 및 이미지 저장
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh --headless --steps 30 --seed 1 \
+  --screenshot output/arena-preview.png
+```
+
+이 뷰어는 장면·배치 확인용입니다. ROS 미션 연동 실험은 기존 `sim/view_mission.py`와 미션 실행 절차를 사용합니다.

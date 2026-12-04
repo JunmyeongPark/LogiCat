@@ -8,6 +8,9 @@
   <xacro:arg name="fake_sensor_commands" default="false" />
 
   <xacro:arg name="opencr_port" default="/dev/ttyACM0"/>
+  <!-- Which robot the real-robot driver runs on (joint zero offsets, ros2_control xacro): "team" (default) or
+       "mine". -->
+  <xacro:arg name="robot" default="team"/>
   <xacro:arg name="camera_mount_xyz" default="0.1061547 0 0.065"/>
   <xacro:arg name="camera_mount_rpy" default="0 0 0"/>
   <!-- moving gripper crank / rods (need gripper_linkage_state.py); kept rigid for Isaac (use_sim) -->
@@ -59,17 +62,26 @@
     <origin xyz="-0.092 0.0 0.091" rpy="0 0 0"/>
   </joint>
 
-  <!-- 손목 D435 가 있으면 joint4 (손목 위로 젖힘) 하한을 -1.30 rad 로: 우리 모델로 계산한 브라켓-link4 간격이
-    -1.30 에서 10.4 mm, -1.45 에서 5.5 mm, -1.60 에서 닿음 (12-02). 출력 오차·케이블 여유로 10 mm 남김.
-    URDF limit 과 ros2_control min 둘 다 (직접 궤적을 보내는 스크립트도 막히게). 없으면 원래 OMX 값. -->
-  <xacro:property name="joint4_lower"
+  <!-- 관절 상하한 (joint1..4, rad, URDF 기하 기준). 조립 상태(모터 영점·혼 위치)가 로봇마다 달라 갈 수 있는 범위도
+    다르므로 robot 인자로 고른다. URDF limit 과 ros2_control min/max 둘 다 (직접 궤적을 보내는 스크립트도 막히게).
+    team: 12-02 DYNAMIXEL Wizard 실측 범위(모터 62~285 도 등)와 원래 OMX 한계가 겹치는 구간
+          (docs/smolvla-implementation-plan.md). joint3 하한 -1.08 = 관측 자세 joint3 -1.072 (12-03 결정,
+          실물이 -1.272 까지 감), joint3 상한 0.5 pi = 접힌 자세 joint3 1.552 (12-04 실측, 실측 상한 1.83 안),
+          joint4 = 혼 보정(-0.733) 뒤 [-0.567, 2.083].
+    mine: 공식 조립 로봇. 휴식 자세(arm_rest_positions)가 들어가게 joint2 하한·joint3 상한을 OMX 보다 넓힘.
+          손목 D435 가 있으면 joint4 하한 -1.30 (브라켓-link4 간격 -1.30 에서 10.4 mm, -1.60 에서 닿음, 12-02).
+          관측 자세 joint3 -1.072 는 이 범위(-0.3 pi) 밖이다. -->
+  <xacro:property name="joint4_lower_mine"
     value="${-1.30 if '$(arg wrist_d435)'.lower() in ('true', '1') else -pi*0.57}"/>
+  <xacro:property name="arm_limits" value="${
+    [[-1.52, 1.52], [-1.79, 1.57], [-1.08, pi*0.5], [-0.567, 2.083]] if '$(arg robot)' == 'team' else
+    [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-pi*0.3, pi*0.5], [joint4_lower_mine, pi*0.65]]}"/>
 
-  <xacro:open_manipulator_x prefix="$(arg prefix)" joint4_lower="${joint4_lower}"
+  <xacro:open_manipulator_x prefix="$(arg prefix)" arm_limits="${arm_limits}"
     gripper_linkage="${'$(arg gripper_linkage)' == 'true' and '$(arg use_sim)' != 'true'}" />
 
   <xacro:turtlebot3_manipulation_system
-    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)" joint4_lower="${joint4_lower}"
+    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)" arm_limits="${arm_limits}"
     use_fake_hardware="$(arg use_fake_hardware)"
     fake_sensor_commands="$(arg fake_sensor_commands)"/>
 

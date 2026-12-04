@@ -73,9 +73,22 @@ enum class TaskKind : uint8_t
   Object = MissionState::TASK_OBJECT,
   Bin = MissionState::TASK_BIN,
   Retreat = MissionState::TASK_RETREAT,
+  Home = MissionState::TASK_HOME,
 };
 
-enum class AfterRetreat : uint8_t {Bin, Next, Done};
+// Mission phase (docs/mission-flow.md). Route: drive toward the bins along the viewpoints and only record
+// objects (the third object is picked at once). Deliver: bin materials known, carry recorded objects.
+// Explore: frontier search for objects not seen yet. Return: back to the start pose.
+enum class Phase : uint8_t
+{
+  Route = MissionState::PHASE_ROUTE,
+  Deliver = MissionState::PHASE_DELIVER,
+  Explore = MissionState::PHASE_EXPLORE,
+  Return = MissionState::PHASE_RETURN,
+};
+
+// Blocker: after putting the held object down (swap, X2), pick the object that blocked the way.
+enum class AfterRetreat : uint8_t {Bin, Next, Done, Blocker};
 
 struct Pose2D
 {
@@ -84,6 +97,10 @@ struct Pose2D
   double yaw{0.0};
 };
 
+// SearchViewpoint tasks with target_id >= kBinCheck stand in front of bin (target_id - kBinCheck) to read its
+// AprilTag: the tag is read only from the front, facing it.
+constexpr int32_t kBinCheck = 1000;
+
 // Nav2 ComputePathToPose error: the robot stands on an occupied cell (D3). Kept as a number so the pure
 // state machine does not depend on nav2_msgs.
 constexpr uint16_t kNav2StartOccupied = 205;
@@ -91,12 +108,21 @@ constexpr uint16_t kNav2StartOccupied = 205;
 // Retry limits (parameters, docs 9.4). A counter below its limit allows one more try.
 struct MissionLimits
 {
-  uint8_t plan_attempts{3};      // approach direction variants per Object/Bin task (P2, C4)
+  uint8_t plan_attempts{8};      // approach direction variants per Object/Bin task (P2, C4)
   uint8_t track_replans{2};      // replans per task (K6-K8)
   uint8_t reobserve{2};          // closer looks per unclear object (S3, C6)
   uint8_t grasp_retries{3};      // F21 retries per object (C8)
   uint8_t fine_approach{2};      // re-approaches when out of reach (C1)
   uint8_t faults_per_mission{3}; // recoverable mission faults (R1)
+  uint8_t frontier_goals{20};    // frontier drives per mission (E1), then home
+  uint8_t frontier_skips{30};    // unreachable frontiers per mission (P4), then home
+  uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
+  uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
+  uint8_t bin_view_tries{6};     // drives to bin fronts to read their tags before F30 (S14)
+  // true: stop and scan (SEARCH) at the start, at viewpoints and frontiers (the transition table of the design).
+  // false (planning_master default): objects are detected while driving; SEARCH only when an object was lost while
+  // picking (C3, L5, G2 ...), plus one tag look in front of a bin.
+  bool scan_at_stops{true};
 };
 
 struct Task
@@ -106,6 +132,7 @@ struct Task
   Pose2D goal;             // map frame
   uint8_t attempt{0};      // approach direction variant; reset only when the task changes
   uint8_t replans{0};      // reset only when the task changes
+  uint8_t blocked{0};      // K14 replans (path blocked ahead), reset only when the task changes
   bool reobserve{false};   // Object task to look again from closer (F11)
   bool start_occupied_retried{false};  // D3: one unstick + replan per task
 };
@@ -113,6 +140,8 @@ struct Task
 // Section 9.1. Survives WAIT (hardware left RUN); cleared only by /mission/reset.
 struct MissionContext
 {
+  Phase phase{Phase::Route};
+  bool started{false};                        // home pose remembered (first W2 / W3)
   Task task;
   AfterRetreat after_retreat{AfterRetreat::Next};
   bool holding{false};
@@ -124,6 +153,12 @@ struct MissionContext
   std::map<int32_t, uint8_t> reobserve_count; // per object
   std::map<int32_t, uint8_t> fine_approach;   // per object
   uint8_t fault_count{0};
+  uint8_t frontier_goals{0};                  // E1 drives so far (unreachable ones not counted)
+  uint8_t frontier_skips{0};
+  bool dropping{false};                       // PLACE puts the held object on the floor behind (X1)
+  int32_t swap_target{-1};                    // object that blocked the way, picked next (X2)
+  uint8_t swaps{0};
+  uint8_t bin_view_tries{0};                  // drives to bin fronts so far
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;
@@ -143,7 +178,8 @@ enum class EventType : uint8_t
 
 enum class Module : uint8_t {None, Search, Plan, Track, Pick, Place, Recovery};
 
-enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed};
+// PathBlocked: the path re-check while driving found the footprint colliding ahead (FollowPath cancelled).
+enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed, PathBlocked};
 enum class CheckStage : uint8_t {Check, Execute};
 enum class CheckReason : uint8_t
 {

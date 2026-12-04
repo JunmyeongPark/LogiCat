@@ -6,18 +6,25 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
 ap.add_argument('--layout', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/layout.yaml')
-ap.add_argument('--robot', type=Path, default=Path.home() / 'waffle_mpx/simulation/waffle.usda')
+ap.add_argument('--robot', type=Path, default=Path(__file__).resolve().parents[1] / 'simulation/arena_robot/waffle.usda')
 ASSETS = Path(__file__).resolve().parent / 'assets'  # sim/assets 브랜치의 사진 기반 에셋
 ap.add_argument('--props', type=Path, nargs='+', default=[ASSETS / 'matchaemon/carton.usda',
                                                           ASSETS / 'chocoemon/carton.usda',
                                                           ASSETS / 'pokemon_bottle/bottle.usda'])
 ap.add_argument('--count', type=int, default=6)
 ap.add_argument('--seed', type=int, default=None)
+ap.add_argument('--wall-prop', action=argparse.BooleanOptionalAction, default=True,
+                help='소품 하나를 벽 바로 앞에 두어 반사 확인')
+ap.add_argument('--screenshot', type=Path, help='종료 전 장면 이미지를 저장')
+ap.add_argument('--headless', action='store_true')
+ap.add_argument('--steps', type=int, default=0, help='검증용 프레임 수, 0이면 계속 실행')
 args = ap.parse_args()
-args.props = [p for p in args.props if p.exists()] or exit('소품 USD가 없습니다: --props로 경로를 주세요')
+for asset in [args.usd, args.layout, args.robot, *args.props]:
+    if not asset.is_file():
+        ap.error(f'파일이 없습니다: {asset}. 먼저 tools/run_arena.sh로 실행하세요.')
 
 from isaacsim import SimulationApp
-app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
+app = SimulationApp({'headless': args.headless, 'width': 1600, 'height': 900})
 import carb
 import carb.input
 import omni.appwindow
@@ -34,7 +41,8 @@ UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
 UsdGeom.SetStageMetersPerUnit(stage, 1.0)
 UsdPhysics.Scene.Define(stage, '/physicsScene')
 stage.DefinePrim('/World/Arena').GetReferences().AddReference(str(USD))
-from arena_random import sample_poses
+from arena_random import sample_poses, wall_segments
+import numpy as np
 
 
 def place(prim_path, pose):
@@ -51,7 +59,26 @@ seed = [args.seed]
 
 
 def shuffle():
-    robot, props = sample_poses(args.layout, args.count, object_radius=0.035, seed=seed[0])
+    fixed = None
+    reserved = []
+    if args.wall_prop and args.count:
+        segs, layout = wall_segments(args.layout)
+        outer = np.array([p for wall in layout['walls']['outer'] for p in wall])
+        center = (outer.min(0) + outer.max(0)) / 2
+        # 안쪽 칸막이 중앙을 사용하면 카메라에서 소품과 반사를 함께 보기 쉽다.
+        a, b = segs[len(layout['walls']['outer'])] if layout['walls']['inner'] else segs[0]
+        tangent = (b - a) / np.linalg.norm(b - a)
+        normal = np.array([-tangent[1], tangent[0]])
+        middle = (a + b) / 2
+        if (center - middle) @ normal < 0:
+            normal = -normal
+        xy = middle + normal * (layout['panel']['thickness'] / 2 + 0.035 + 0.01)
+        fixed = (float(xy[0]), float(xy[1]), float(np.degrees(np.arctan2(normal[1], normal[0]))))
+        reserved = [(xy, 0.035)]
+    robot, props = sample_poses(args.layout, args.count - int(fixed is not None),
+                               object_radius=0.035, seed=seed[0], reserved=reserved)
+    if fixed is not None:
+        props.insert(0, fixed)
     seed[0] = None if seed[0] is None else seed[0] + 1
     place('/World/Robot', robot)
     for i, c in enumerate(props):
@@ -61,6 +88,7 @@ def shuffle():
 shuffle()
 UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
 cam = UsdGeom.Camera.Define(stage, '/World/View')
+cam.CreateFocalLengthAttr(24.0)  # 로봇과 울타리가 함께 보이는 넓은 화각
 cam.CreateClippingRangeAttr(Gf.Vec2f(0.01, 100))  # 기본 1 m면 가까운 소품이 잘린다
 xf = UsdGeom.XformCommonAPI(cam)
 import yaml
@@ -76,7 +104,6 @@ except Exception as e:
 
 settings = carb.settings.get_settings()
 settings.set(COLLIDERS, 0)
-settings.set('/rtx/raytracing/fractionalCutoutOpacity', True)  # 불투명도를 구멍(cutout)이 아니라 비침으로 그린다
 mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena'))  # 숨기면 충돌 형상만 남는다
 
 
@@ -93,9 +120,24 @@ def on_key(e):
     return True
 
 
-kb = omni.appwindow.get_default_app_window().get_keyboard()
-sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
+if not args.headless:
+    kb = omni.appwindow.get_default_app_window().get_keyboard()
+    sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
 print('F8 충돌 형상, F9 장면 숨김, F10 다시 배치')
-while app.is_running():
+frame = 0
+while app.is_running() and (not args.steps or frame < args.steps):
     app.update()
+    frame += 1
+if args.screenshot:
+    import numpy as np
+    import omni.replicator.core as rep
+    from PIL import Image
+    product = rep.create.render_product('/World/View', (1600, 900))
+    rgb = rep.AnnotatorRegistry.get_annotator('rgb')
+    rgb.attach(product)
+    for _ in range(8):
+        rep.orchestrator.step(rt_subframes=4)
+    args.screenshot.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.asarray(rgb.get_data())[..., :3]).save(args.screenshot)
+print(f'장면 확인 완료: {frame} 프레임, 소품 {args.count}개')
 app.close()

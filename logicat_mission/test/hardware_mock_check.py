@@ -4,8 +4,15 @@
 Publishes a fake map -> odom itself. Nothing moves: mock hardware only.
 
     python3 hardware_mock_check.py
+    python3 hardware_mock_check.py --hardware-only   # against mission.launch.py hardware_only:=true
+
+--hardware-only is for the real robot (wheels lifted, no Cartographer, no Nav2): no planning_master runs, so
+the W3/G1 mission steps are skipped. Instead it checks H3 (RUN -> stop -> IDLE) and H5 (a fake unrecoverable
+/mission/state in RUN). Nothing is commanded to move; FAULT deactivates diff_drive_controller (wheels halt)
+and the H4c step switches joint_state_broadcaster off and on.
 Prints one line per step and exits 1 if any step fails.
 """
+import argparse
 import sys
 import threading
 import time
@@ -34,6 +41,7 @@ class Check(Node):
         self.create_subscription(MissionState, '/mission/state', lambda m: setattr(self, 'mission', m), latched)
         self.tf_pub = self.create_publisher(TFMessage, '/tf', 10)
         self.estop_pub = self.create_publisher(Empty, '/estop', 10)
+        self.mission_pub = None  # created only with --hardware-only (no planning_master to clash with)
         self.srv = {n: self.create_client(Trigger, f'/hw/{n}') for n in ('start', 'stop', 'reset')}
         self.list_cli = self.create_client(ListControllers, '/controller_manager/list_controllers')
         self.switch_cli = self.create_client(SwitchController, '/controller_manager/switch_controller')
@@ -98,9 +106,24 @@ class Check(Node):
         return ', '.join(f'{f.code} {f.detail}' for f in self.hw.faults) if self.hw else '-'
 
 
+def fake_mission(state, code='', recoverable=True):
+    m = MissionState(state=state, recoverable=recoverable)
+    m.fault.code = code
+    m.fault.detail = 'hardware_mock_check fake' if code else ''
+    m.state_line = 'fake mission state from hardware_mock_check'
+    return m
+
+
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--hardware-only', action='store_true',
+                    help='mission_node runs without planning_master: skip W3/G1, check H3 and H5')
+    opt = ap.parse_args()
     rclpy.init()
     n = Check()
+    if opt.hardware_only:
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        n.mission_pub = n.create_publisher(MissionState, '/mission/state', latched)
     executor = SingleThreadedExecutor()
     executor.add_node(n)
     spinner = threading.Thread(target=executor.spin, daemon=True)
@@ -117,14 +140,16 @@ def main():
     time.sleep(1.0)
     s, m = n.trigger('start')
     n.step('H1', s and n.wait_hw(HwState.RUN), f'start with map->odom: {m}')
-    n.step('W3', n.wait_mission(MissionState.SEARCH), f'mission followed RUN: {n.mission.state_line if n.mission else "-"}')
+    if not opt.hardware_only:
+        n.step('W3', n.wait_mission(MissionState.SEARCH), f'mission followed RUN: {n.mission.state_line if n.mission else "-"}')
 
     n.send_tf = False
     ok = n.wait_hw(HwState.FAULT, 3.0)
     n.step('H4', ok and any(f.code == 'H06' for f in n.hw.faults), f'map->odom stopped -> FAULT: {n.faults()}')
     time.sleep(1.0)
     n.step('H4a', n.controller_state('diff_drive_controller') == 'inactive', 'diff_drive_controller deactivated in FAULT')
-    n.step('G1', n.wait_mission(MissionState.WAIT), f'mission -> WAIT: {n.mission.state_line if n.mission else "-"}')
+    if not opt.hardware_only:
+        n.step('G1', n.wait_mission(MissionState.WAIT), f'mission -> WAIT: {n.mission.state_line if n.mission else "-"}')
 
     s, m = n.trigger('reset')
     n.step('H6', s and n.wait_hw(HwState.IDLE), f'reset: {m}')
@@ -148,8 +173,27 @@ def main():
     s, m = n.trigger('reset')
     n.step('H6c', s and n.wait_hw(HwState.IDLE), f'reset after the broadcaster is back: {m}')
 
+    if opt.hardware_only:
+        n.send_tf = True
+        time.sleep(1.0)
+        s, m = n.trigger('start')
+        ok = s and n.wait_hw(HwState.RUN)
+        s, m2 = n.trigger('stop')
+        n.step('H3', ok and s and n.wait_hw(HwState.IDLE), f'RUN -> stop -> IDLE: {m} / {m2}')
+
+        s, m = n.trigger('start')
+        ok = s and n.wait_hw(HwState.RUN)
+        n.mission_pub.publish(fake_mission(MissionState.FAULT, 'F90', recoverable=False))
+        ok = ok and n.wait_hw(HwState.FAULT, 3.0)
+        n.step('H5', ok and any(f.code == 'F90' for f in n.hw.faults), f'unrecoverable mission F90 in RUN -> FAULT: {n.faults()}')
+        n.mission_pub.publish(fake_mission(MissionState.WAIT))
+        n.send_tf = False
+        time.sleep(1.0)
+        s, m = n.trigger('reset')
+        n.step('H6d', s and n.wait_hw(HwState.IDLE), f'reset after the mission fault: {m}')
+
     s, m = n.trigger('stop')
-    n.step('H3', not s, f'stop while IDLE refused: {m}')
+    n.step('H3b' if opt.hardware_only else 'H3', not s, f'stop while IDLE refused: {m}')
 
     print(f'{n.failures} failed', flush=True)
     executor.shutdown()

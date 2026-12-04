@@ -2,7 +2,7 @@
 
 LogiCat의 상태 기계와 planning master입니다. 미로 바닥의 물체 3개를 찾아 집고, 종류에 맞는 재활용함에 넣는 흐름을 코드가 쥡니다. 인식(VLM)과 집기 동작(SmolVLA 등)은 action 서버로 불러 씁니다.
 
-설계와 근거는 [docs/state-machine-design.md](../docs/state-machine-design.md)에 있습니다. 특히 9절 전이표가 코드의 기준입니다. 코드 주석의 행 ID(G1, S1, H4 …)가 그 표의 행입니다.
+설계와 근거는 [docs/state-machine-design.md](../docs/state-machine-design.md)에 있습니다. 미션 순서(함까지 먼저 가며 기록 → 배달 → frontier 탐색 → 복귀)는 [docs/mission-flow.md](../docs/mission-flow.md)에 있습니다. 특히 9절 전이표가 코드의 기준입니다. 코드 주석의 행 ID(G1, S1, H4 …)가 그 표의 행입니다.
 
 ## 구조
 
@@ -13,6 +13,7 @@ LogiCat의 상태 기계와 planning master입니다. 미로 바닥의 물체 3�
    │ state 전달 / 결과·FAULT 보고
 Planning Master                planning_master 노드
    ├ target_planner   다음 목표, 접근 자세, 물체·재활용함 목록
+   ├ coverage         카메라로 본 바닥 지도(/coverage)와 frontier 목표
    ├ path_planner     전진 경로(Nav2) / 후진은 path_tracker가 BackUp으로
    ├ path_tracker     Nav2 FollowPath에 주행 모드 전달, 막힘 감지
    ├ search           팔 회전 스캔 + 물체 검출

@@ -1,7 +1,7 @@
 # Place executor (PC). Same swappable implementation as ExecutePick.
 # Goal
 string object_class            # what is held, FloorObject.CLASS_*
-string bin_class               # RecycleBin.BIN_*
+string bin_class               # RecycleBin.BIN_*, or "floor": put it down on the floor at place_pose (swap, X1)
 geometry_msgs/PoseStamped place_pose    # base_link; where to release (bin opening centre)
 string task_text               # e.g. "put the can into the can bin"
 float32 timeout                # [s], 0 = server default

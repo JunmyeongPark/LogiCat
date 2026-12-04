@@ -8,6 +8,7 @@
 #include <string>
 
 #include "logicat_interfaces/msg/mission_event.hpp"
+#include "logicat_mission/planning/coverage.hpp"
 #include "logicat_mission/planning/path_planner.hpp"
 #include "logicat_mission/planning/path_tracker.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
@@ -36,6 +37,7 @@ struct Timeouts
   double pick{45.0};         // still wait + re-observation + executor + carry pose
   double place{40.0};
   double recovery{20.0};
+  double turn{20.0};       // X1: turn around before the floor put-down
 };
 
 class PlanningMaster : public rclcpp::Node
@@ -58,6 +60,7 @@ private:
 
   std::unique_ptr<RobotState> robot_;
   std::unique_ptr<TargetPlanner> targets_;
+  std::unique_ptr<CoverageMap> coverage_;
   std::unique_ptr<MissionStateMachine> sm_;
   std::unique_ptr<ArmMotion> arm_;
   std::unique_ptr<PathPlanner> planner_;
@@ -90,6 +93,12 @@ private:
   rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
+  // Detection while driving (docs/mission-flow.md): Detect at drive_detect_rate in PATH_TRACKING (NORMAL mode),
+  // results registered like a scan step in the drive pose.
+  void drive_detect();
+  std::unique_ptr<ActionCall<logicat_interfaces::action::Detect>> drive_detect_call_;
+  rclcpp::TimerBase::SharedPtr drive_detect_timer_;
+  bool drive_detect_busy_{false};
 };
 
 }  // namespace logicat_mission

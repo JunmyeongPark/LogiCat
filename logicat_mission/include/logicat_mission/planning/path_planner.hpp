@@ -22,6 +22,8 @@ struct PathPlannerConfig
   std::string planner_id{"GridBased"};
   std::string is_path_valid_service{"/is_path_valid"};  // footprint check of the whole path
   bool check_footprint{true};
+  double approach_lead{0.12};   // object / bin goals: plan to this far before the goal, then a straight segment
+  double footprint_skip_start{0.10};  // footprint check from this far along the path (the robot stands at the start)
 };
 
 class PathPlanner
@@ -30,7 +32,10 @@ public:
   PathPlanner(rclcpp::Node & node, EventSink sink, const std::string & map_frame);
 
   // Plan from the current pose to `goal` (map frame). The result comes back through the sink.
-  void start(uint64_t request_id, const Pose2D & goal);
+  // `straight_in`: object and bin goals stand right at the target, inside its inflation where the planner finds
+  // no path. Plan to approach_lead before the goal and append a straight segment to it (driven in APPROACH mode);
+  // the footprint check covers the whole path.
+  void start(uint64_t request_id, const Pose2D & goal, bool straight_in = false);
   void cancel();
   const nav_msgs::msg::Path & path() const {return path_;}
   double path_length() const;

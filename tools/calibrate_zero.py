@@ -23,7 +23,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from camera_pose import ARM_IDS, JOINT_OFFSETS, CameraPose, read_arm_joints  # noqa: E402
+from camera_pose import ARM_IDS, JOINT_OFFSETS, CameraPose, add_robot_argument, read_arm_joints, set_robot  # noqa: E402
 from floor_objects import fit_plane, points_from_depth  # noqa: E402
 
 OBS = np.array([0.0, -0.446, -1.072, 1.985])  # observation pose with the joint4 offset applied
@@ -127,7 +127,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["measure", "fit"])
     ap.add_argument("path", type=Path)
+    add_robot_argument(ap)
     a = ap.parse_args()
+    set_robot(a.robot)
     rows = measure(a.path) if a.mode == "measure" else np.load(a.path)["rows"]
     fit(rows)
 

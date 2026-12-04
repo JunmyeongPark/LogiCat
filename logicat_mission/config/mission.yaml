@@ -42,12 +42,17 @@ planning_master:
     rate: 10.0
     objects_goal: 3
     limits:                  # docs 9.4; a counter below its limit allows one more try
-      plan_attempts: 3       # approach directions per object/bin (0, +30, -30 deg)
+      plan_attempts: 8       # approach directions per object/bin (approach_variants_deg in order)
       track_replans: 2
       reobserve: 2
       grasp_retries: 3       # F21
       fine_approach: 2
       faults_per_mission: 3
+      frontier_goals: 20     # frontier drives per mission (E1), then home (docs/mission-flow.md)
+      frontier_skips: 30     # unreachable frontiers per mission, then home
+      blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
+      swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
+      bin_view_tries: 6      # drives to bin fronts to read their tags before F30 (S14)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -59,13 +64,15 @@ planning_master:
       pick: 45.0             # still wait + re-observation + executor + carry pose
       place: 40.0
       recovery: 20.0
+      turn: 20.0             # X1: turn around before the floor put-down
     frames:
       map: map
       base: base_link
     arm:                     # joint1..joint4 [rad]
       drive_pose: [0.0, -1.0, 0.7, 0.3]
-      observe_pose: [0.0, -0.446, -1.072, 1.252]   # team wrist-camera tests (ID 11-14: 270/154.4/118.6/251.7 deg)
+      observe_pose: [0.0, -0.446, -1.072, 1.985]   # URDF geometry: camera 57 deg down on both robots (joint offsets per robot, LOGICAT_JOINT*_OFFSET)
       carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): drive pose for now
+      bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
     grip:                    # gripper_left_joint [m]: closed -0.010, open 0.019
@@ -79,6 +86,7 @@ planning_master:
     search:
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
+      bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
       settle: 0.5            # s after each arm step before Detect
       frames: 0              # depth frames per Detect, 0 = server default
     pick:
@@ -101,17 +109,51 @@ planning_master:
     place:
       action: /execute_place
       executor_timeout: 0.0
+      floor_x: 0.16          # X1: put the held object down this far ahead (after turning around)
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
       bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
-      approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0]   # by attempt (P2, C4)
+      approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
       obstacle_radius: 0.05
+      active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
-      # bin_classes: ["can", "plastic", "paper"]    # bins from the config file (docs 4.1), same rule for []
+      # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
+      # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
+      # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
       # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
+      # bin_tag_ids: [0, 1, 2]                       # AprilTag id -> material, decided later
+      # bin_tag_classes: ["can", "plastic", "paper"]
+      # bin_classes: [...]                           # old style: material fixed by the config (no tags)
+      bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
+      bin_check_distance: 0.40  # m: read a bin's tag from its front, this far from its centre, facing it
+      one_per_class: true    # one object of each class: a second sighting moves the first one
+      block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
+      block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
+      route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
+      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
+
+    coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
+      map_topic: /map
+      topic: /coverage       # walls 100, seen floor 0, not seen -1
+      # Floor seen in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-04 on the
+      # robot (0.453 m, 57.6 deg down, colour 69x42 deg), the closed jaw hides the near right part.
+      view_polygon: [0.091, 0.295, 0.091, -0.065, 0.278, -0.080, 0.278, -0.365, 0.610, -0.485, 0.610, 0.485]
+      view_margin: 0.03      # m inside the polygon (an object radius)
+      free_below: 50         # Cartographer /map: free cells are below this
+      occupied_from: 65
+      min_frontier: 0.35     # m, as explore.yaml
+      gain: 1.0
+      standoff: 0.40         # m: stand between min_standoff and this far before a frontier, facing it
+      min_standoff: 0.15     # the view starts ~0.06 m ahead of base_link
+      skip_radius: 0.3
+      footprint_back: 0.21   # a frontier goal must fit the footprint (nav2.yaml) facing the frontier
+      footprint_front: 0.10
+      footprint_half_width: 0.158
+      footprint_margin: 0.02
+      goal_seen_fraction: 0.6  # of the goal footprint on seen floor (its front half always)
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.
@@ -119,6 +161,8 @@ planning_master:
       compute_path_action: "/compute_path_to_pose"
       planner_id: "GridBased"              # keep this id when the plugin becomes Smac State Lattice
       is_path_valid_service: "/is_path_valid"
+      approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
+      footprint_skip_start: 0.10           # footprint check from this far along the path (start = where the robot stands)
     path_tracker:
       follow_path_action: "/follow_path"
       backup_action: "/backup"
@@ -140,3 +184,7 @@ planning_master:
         output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor
         stamped: true                      # Nav2 enable_stamped_cmd_vel (Lyrical default)
         time: 2.0
+      recheck:                             # path re-check while driving in NORMAL mode (K14)
+        period: 0.5                        # s, 0 = off
+        confirm: 2                         # invalid answers in a row before stopping
+        lookahead: -1.0                    # m of path ahead, -1 = to the goal

@@ -22,6 +22,7 @@ def start(context):
         'use_sim': str(simulated).lower(),
         'use_fake_hardware': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port'),
+        'robot': arg('robot'),
         'project3_cameras': arg('project3_cameras'),
         'camera_mount_xyz': arg('camera_mount_xyz'),
         'camera_mount_rpy': arg('camera_mount_rpy'),
@@ -47,8 +48,7 @@ def start(context):
         nodes.append(Node(package='coin_d4_driver', executable='single_coin_d4_node',
                           parameters=[str(Path(share('coin_d4_driver')) / 'params/single_lidar_node.yaml'),
                                       {'port': arg('lidar_port'), 'frame_id': 'base_scan'}]))
-    # D435 off by default: it is detached until the gripper mount (2026-12-01). Without a device the node still
-    # runs all session and polls for one every 6 s.
+    # Start the D435 by default on the real robot. The camera driver can also wait for a device to appear.
     if mode == 'hardware' and arg('camera').lower() == 'true':
         nodes.extend([
             IncludeLaunchDescription(PythonLaunchDescriptionSource(
@@ -77,10 +77,13 @@ def start(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock', 'isaac']),
-        DeclareLaunchArgument('camera', default_value='false', description='Start the RealSense D435 (hardware mode)'),
+        DeclareLaunchArgument('camera', default_value='true', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
+        DeclareLaunchArgument('robot', default_value='team', choices=['team', 'mine'],
+                              description='Joint zero offsets of this robot (real-robot driver): team = joint1 pi/2, '
+                                          'joint4 -0.733 rad; mine = none'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('project3_cameras', default_value='true'),
         DeclareLaunchArgument('camera_mount_xyz', default_value='0.1061547 0 0.065'),

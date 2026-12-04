@@ -22,13 +22,13 @@ def wall_distance(p, segs):
 
 
 def sample_poses(layout_path, n_objects, robot_radius=0.22, object_radius=0.03, wall_margin=0.03,
-                 gap=0.04, seed=None, tries=20000):
+                 gap=0.04, seed=None, tries=20000, reserved=()):
     """(로봇 x, y, yaw), [(물체 x, y, yaw), ...]를 돌려준다. 모두 울타리 안, 벽·서로와 겹치지 않음."""
     segs, L = wall_segments(layout_path)
     outer = np.array([p for s in L['walls']['outer'] for p in s], float)
     lo, hi = outer.min(0), outer.max(0)
     rng = np.random.default_rng(seed)
-    placed = []  # (xy, radius)
+    placed = [(np.array(xy, float), radius) for xy, radius in reserved]  # 고정 소품도 피한다
 
     def draw(radius):
         for _ in range(tries):
