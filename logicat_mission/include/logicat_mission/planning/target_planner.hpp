@@ -34,6 +34,17 @@ struct Sighting
   bool partial{false};
 };
 
+// Frontier goals for the explore phase (coverage map of what the camera has seen, docs/mission-flow.md).
+class FrontierSource
+{
+public:
+  virtual ~FrontierSource() = default;
+  // Pose to scan from next (nearest frontier), or nothing when no frontier is left.
+  virtual std::optional<Pose2D> next_frontier(const Pose2D & robot) const = 0;
+  // The goal could not be reached: do not offer frontiers near it again.
+  virtual void skip(const Pose2D & goal) = 0;
+};
+
 class TargetPlanner : public MissionQueries
 {
 public:
@@ -43,6 +54,11 @@ public:
   int32_t add_sighting(const Sighting & s);
   // A detected bin (map frame). Bins from the config file are never replaced.
   void add_bin(const std::string & bin_class, const Pose2D & pose);
+  // AprilTag at a bin centre (map frame): sets the material of the nearest configured bin (tag id -> material
+  // from the parameters) and moves it to the tag. When two bins are known the third takes the material left.
+  // Returns false for a tag id without a material.
+  bool confirm_bin_tag(int32_t tag_id, const Pose2D & tag);
+  void set_frontier_source(FrontierSource * f) {frontiers_ = f;}
   // Move an object to a fresh observation (pick re-observation, C1).
   void update_position(int32_t object_id, double x, double y);
 
@@ -73,6 +89,15 @@ public:
   void mark_picked(int32_t object_id) override;
   void mark_placed(int32_t object_id) override;
   void forget_bin(int32_t bin_index) override;
+  size_t viewpoint_count() const override {return viewpoints_.size();}
+  bool bins_confirmed() const override;
+  bool all_objects_found() const override;
+  bool frontier_left() const override;
+  Task frontier_task() const override;
+  void skip_frontier(const Task & t) override;
+  void remember_home() override;
+  bool home_known() const override {return home_.has_value();}
+  Task home_task() const override;
 
   // Bin class that takes an object class ("can" -> "can", "bottle" -> "plastic", "carton" -> "paper").
   static std::string bin_class_for(const std::string & object_class);
@@ -83,6 +108,7 @@ private:
   double distance_to_robot(double x, double y) const;
   double variant(uint8_t attempt) const;
   void publish_obstacles();
+  void infer_last_bin();
 
   rclcpp::Node & node_;
   RobotState & robot_;
@@ -99,6 +125,12 @@ private:
   double bin_distance_{0.25};
   double merge_distance_{0.05};
   double obstacle_radius_{0.05};
+  double bin_match_radius_{0.5};
+  bool one_per_class_{true};
+  std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
+  std::optional<Pose2D> home_;
+  std::optional<Pose2D> home_param_;
+  FrontierSource * frontiers_{nullptr};
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacles_pub_;
   rclcpp::TimerBase::SharedPtr obstacles_timer_;
 };

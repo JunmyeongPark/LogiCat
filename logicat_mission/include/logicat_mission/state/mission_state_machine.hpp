@@ -32,6 +32,16 @@ public:
   virtual void mark_picked(int32_t object_id) = 0;
   virtual void mark_placed(int32_t object_id) = 0;
   virtual void forget_bin(int32_t bin_index) = 0;
+  // Mission flow (docs/mission-flow.md)
+  virtual size_t viewpoint_count() const = 0;            // route viewpoints; the last one looks at the bins
+  virtual bool bins_confirmed() const = 0;               // every bin has its material (AprilTag)
+  virtual bool all_objects_found() const = 0;            // one object of every class recorded
+  virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
+  virtual Task frontier_task() const = 0;                // SearchViewpoint with target_id -1
+  virtual void skip_frontier(const Task & t) = 0;        // unreachable: do not offer it again
+  virtual void remember_home() = 0;                      // start pose, called once at the first start
+  virtual bool home_known() const = 0;
+  virtual Task home_task() const = 0;
 };
 
 // The transition taken. planning_master cancels running requests if asked, logs it and runs the entry
@@ -76,6 +86,9 @@ private:
   std::optional<Transition> cannot_grasp(const std::string & row, const std::string & why);
   std::optional<Transition> unclear_object(int32_t object_id, const std::string & row);
   std::optional<Transition> after_retreat(const std::string & row);
+  void update_phase();
+  std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);
+  std::optional<Transition> explore_or_home(const std::string & row, const std::string & reason);
 
   std::optional<Transition> handle_global(const Event & e);
   std::optional<Transition> handle_wait(const Event & e);

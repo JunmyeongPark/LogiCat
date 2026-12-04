@@ -62,10 +62,17 @@ void MissionStateMachine::set_retreat(AfterRetreat after)
 // Common rule: a BIN task whose bin is unknown becomes a SEARCH for bins.
 std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::string & row, const std::string & reason)
 {
+  update_phase();
   if (q_.knows_bin_for_held_object()) {
     set_task(q_.bin_task());
     ctx_.search_bins = false;
+    if (ctx_.phase == Phase::Explore) {
+      ctx_.phase = Phase::Deliver;
+    }
     return go(MissionState::PATH_PLANNING, row, reason + ", to the bin");
+  }
+  if (ctx_.phase == Phase::Route) {  // bin materials not read yet: they are read at the last route viewpoint
+    return to_bin_view(row, reason + ", bin material unknown");
   }
   ctx_.search_bins = true;
   return go(MissionState::SEARCH, row, reason + ", bin unknown: search for bins");
@@ -74,7 +81,11 @@ std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::strin
 std::optional<Transition> MissionStateMachine::next_object_or_search(
   const std::string & row, const std::string & reason)
 {
-  if (q_.has_pickable_object()) {
+  update_phase();
+  if (ctx_.phase != Phase::Route && q_.has_pickable_object()) {
+    if (ctx_.phase == Phase::Explore) {
+      ctx_.phase = Phase::Deliver;
+    }
     set_task(q_.next_object_task());
     return go(MissionState::PATH_PLANNING, row, reason + ", next object");
   }
@@ -89,13 +100,74 @@ std::optional<Transition> MissionStateMachine::next_viewpoint_or_done(
     ++ctx_.viewpoint_index;
     return go(MissionState::PATH_PLANNING, row, reason + ", next viewpoint");
   }
-  return go(MissionState::DONE, row, reason + ", no viewpoint left");
+  return explore_or_home(row, reason + ", no viewpoint left");
+}
+
+// Route -> Deliver once every bin has its material, or when the route is used up.
+void MissionStateMachine::update_phase()
+{
+  if (ctx_.phase == Phase::Route &&
+    (q_.bins_confirmed() || !q_.viewpoints_left(ctx_.viewpoint_index)))
+  {
+    ctx_.phase = Phase::Deliver;
+  }
+}
+
+// S13 (and K5 / W2 / R1 in the route phase): carrying an object before the bin materials are known.
+// Skip the rest of the route and go to the last viewpoint, which looks at the bins.
+std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & row, const std::string & reason)
+{
+  const size_t n = q_.viewpoint_count();
+  ctx_.viewpoint_index = n > 0 ? n - 1 : 0;
+  ctx_.search_bins = true;
+  return next_viewpoint_or_done(row, reason + ", to the bin view");
+}
+
+// E1 / E2: no viewpoint left. Explore a frontier while objects are missing, else go home, else DONE.
+std::optional<Transition> MissionStateMachine::explore_or_home(const std::string & row, const std::string & reason)
+{
+  if (!ctx_.holding && ctx_.objects_placed < ctx_.objects_goal &&
+    ctx_.frontier_goals < limits_.frontier_goals && q_.frontier_left())
+  {
+    ++ctx_.frontier_goals;
+    set_task(q_.frontier_task());
+    ctx_.phase = Phase::Explore;
+    return go(MissionState::PATH_PLANNING, "E1", reason + ", explore a frontier");
+  }
+  if (q_.home_known()) {
+    set_task(q_.home_task());
+    ctx_.phase = Phase::Return;
+    return go(MissionState::PATH_PLANNING, "E2", reason + ", back to the start");
+  }
+  return go(MissionState::DONE, row, reason + ", done");
 }
 
 // After a scan: S1 / S2 if there is something to do, else S5 / S6.
 std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
 {
+  update_phase();
+  if (ctx_.phase == Phase::Route) {
+    if (ctx_.holding && !q_.knows_bin_for_held_object()) {  // S13
+      return to_bin_view("S13", "holding, bin material unknown");
+    }
+    if (!ctx_.holding) {
+      if (q_.all_objects_found() && q_.has_pickable_object()) {  // S12: every class seen, pick now
+        set_task(q_.next_object_task());
+        return go(MissionState::PATH_PLANNING, "S12", "all objects found, pick now");
+      }
+      // S11: record what was seen and drive on toward the bins. update_phase() guarantees a viewpoint left.
+      set_task(q_.viewpoint_task(ctx_.viewpoint_index));
+      ++ctx_.viewpoint_index;
+      return go(MissionState::PATH_PLANNING, "S11", "objects recorded, on along the route");
+    }
+  }
+  if (q_.viewpoint_count() > 0 && !q_.bins_confirmed()) {  // S14: route done, bin tags not read
+    return fault(FaultCode::F30_CANNOT_PLACE, "bin tags not read at the bin view", "S14", false);
+  }
   if (!ctx_.holding && q_.has_pickable_object()) {
+    if (ctx_.phase == Phase::Explore) {
+      ctx_.phase = Phase::Deliver;
+    }
     set_task(q_.next_object_task());
     return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S1", "object to pick");
   }
@@ -120,7 +192,13 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
       q_.mark_unreachable(t.target_id, "no path");
       return next_object_or_search(row == "P7" ? row : "P3", why + ", object unreachable");
     case TaskKind::SearchViewpoint:
+      // A blocked route viewpoint is skipped here. Clearing the object that blocks it is a separate module.
+      if (t.target_id < 0) {
+        q_.skip_frontier(t);
+      }
       return next_viewpoint_or_done(row == "P7" ? row : "P4", why + ", viewpoint skipped");
+    case TaskKind::Home:  // E4
+      return go(MissionState::DONE, "E4", why + ", start pose unreachable, done here");
     case TaskKind::Bin:
       return fault(FaultCode::F40_NO_PATH, "no path to the bin: " + why, row == "P7" ? row : "P5");
     default:
@@ -162,7 +240,13 @@ std::optional<Transition> MissionStateMachine::after_retreat(const std::string &
 {
   switch (ctx_.after_retreat) {
     case AfterRetreat::Bin: return to_bin_or_search(row, "retreated");
-    case AfterRetreat::Done: return go(MissionState::DONE, row, "retreated, goal reached");
+    case AfterRetreat::Done:
+      if (q_.home_known()) {  // K12
+        set_task(q_.home_task());
+        ctx_.phase = Phase::Return;
+        return go(MissionState::PATH_PLANNING, "K12", "retreated, goal reached, back to the start");
+      }
+      return go(MissionState::DONE, row, "retreated, goal reached");
     default: return next_object_or_search(row, "retreated");
   }
 }
@@ -221,6 +305,10 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
   }
   ctx_.fault = FaultCode();
   ctx_.recoverable = true;
+  if (!ctx_.started) {
+    ctx_.started = true;
+    q_.remember_home();
+  }
   if (ctx_.objects_placed >= ctx_.objects_goal) {  // W1
     return go(MissionState::DONE, "W1", "goal already reached");
   }
@@ -312,6 +400,7 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
       case TaskKind::Bin: return go(MissionState::PLACE, "K3", "arrived at the bin");
       case TaskKind::SearchViewpoint: return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");
       case TaskKind::Retreat: return after_retreat("K5");
+      case TaskKind::Home: return go(MissionState::DONE, "K13", "back at the start");
       default: return std::nullopt;
     }
   }

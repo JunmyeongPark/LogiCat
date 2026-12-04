@@ -50,6 +50,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
     RecycleBin b;
     b.bin_class = bin_classes[i];
     b.source = RecycleBin::SOURCE_CONFIG;
+    b.tag_id = -1;
     b.pose.header.frame_id = robot_.map_frame();
     b.pose.pose.position.x = bin_poses[3 * i];
     b.pose.pose.position.y = bin_poses[3 * i + 1];
@@ -57,8 +58,33 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
     bins_.push_back(b);
     bin_valid_.push_back(true);
   }
-  RCLCPP_INFO(node_.get_logger(), "target_planner: %zu viewpoints, %zu bins from the config",
-    viewpoints_.size(), bins_.size());
+  // Approximate bin positions without classes: the AprilTags decide the material (docs/mission-flow.md).
+  for (size_t i = bins_.size(); 3 * i + 2 < bin_poses.size(); ++i) {
+    RecycleBin b;
+    b.source = RecycleBin::SOURCE_CONFIG;
+    b.tag_id = -1;
+    b.pose.header.frame_id = robot_.map_frame();
+    b.pose.pose.position.x = bin_poses[3 * i];
+    b.pose.pose.position.y = bin_poses[3 * i + 1];
+    b.pose.pose.orientation = quaternion_from_yaw(bin_poses[3 * i + 2] * M_PI / 180.0);
+    bins_.push_back(b);
+    bin_valid_.push_back(true);
+  }
+  const auto tag_ids = node_.declare_parameter("target_planner.bin_tag_ids", std::vector<int64_t>{-1});
+  const auto tag_classes = node_.declare_parameter("target_planner.bin_tag_classes", std::vector<std::string>{""});
+  for (size_t i = 0; i < tag_ids.size() && i < tag_classes.size(); ++i) {
+    if (tag_ids[i] >= 0 && !tag_classes[i].empty()) {
+      tag_classes_[static_cast<int32_t>(tag_ids[i])] = tag_classes[i];
+    }
+  }
+  bin_match_radius_ = node_.declare_parameter("target_planner.bin_match_radius", bin_match_radius_);
+  one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
+  const auto home = node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
+  if (home.size() >= 3) {
+    home_param_ = Pose2D{home[0], home[1], home[2] * M_PI / 180.0};
+  }
+  RCLCPP_INFO(node_.get_logger(), "target_planner: %zu viewpoints, %zu bins from the config, %zu tag ids",
+    viewpoints_.size(), bins_.size(), tag_classes_.size());
 
   obstacles_pub_ = node_.create_publisher<sensor_msgs::msg::PointCloud2>(obstacles_topic, 1);
   obstacles_timer_ = node_.create_wall_timer(std::chrono::milliseconds(500), [this]() {publish_obstacles();});
@@ -92,6 +118,33 @@ int32_t TargetPlanner::add_sighting(const Sighting & s)
     }
   }
   const bool decided = known_class(s.object_class) && !s.partial;
+  if (best < 0 && one_per_class_ && decided) {
+    // One object of each class in the maze: a second sighting of a class elsewhere is the same object seen
+    // wrongly in one of the two places. Keep the more confident position.
+    for (auto & [id, o] : objects_) {
+      if (o.object_class != s.object_class || o.status == FloorObject::STATUS_PICKED ||
+        o.status == FloorObject::STATUS_PLACED)
+      {
+        continue;
+      }
+      const double d = std::hypot(o.pose.pose.position.x - s.x, o.pose.pose.position.y - s.y);
+      if (s.confidence >= o.confidence || lost_.count(id)) {
+        RCLCPP_WARN(node_.get_logger(), "object %d (%s) seen again %.2f m away (conf %.2f >= %.2f): moved", id,
+          o.object_class.c_str(), d, s.confidence, o.confidence);
+        o.pose.pose.position.x = s.x;
+        o.pose.pose.position.y = s.y;
+        o.pose.pose.orientation = quaternion_from_yaw(s.yaw);
+        o.posture = s.posture;
+        o.height = s.height;
+        o.confidence = s.confidence;
+        lost_.erase(id);
+      } else {
+        RCLCPP_WARN(node_.get_logger(), "object %d (%s) seen again %.2f m away with lower confidence: ignored",
+          id, o.object_class.c_str(), d);
+      }
+      return id;
+    }
+  }
   if (best < 0) {
     FloorObject o;
     o.id = next_id_++;
@@ -141,6 +194,7 @@ void TargetPlanner::add_bin(const std::string & bin_class, const Pose2D & pose)
   RecycleBin b;
   b.bin_class = bin_class;
   b.source = RecycleBin::SOURCE_DETECTED;
+  b.tag_id = -1;
   b.pose.header.frame_id = robot_.map_frame();
   b.pose.pose.position.x = pose.x;
   b.pose.pose.position.y = pose.y;
@@ -149,6 +203,85 @@ void TargetPlanner::add_bin(const std::string & bin_class, const Pose2D & pose)
   bin_valid_.push_back(true);
   RCLCPP_INFO(node_.get_logger(), "bin %zu: %s at (%.2f, %.2f) detected", bins_.size() - 1, bin_class.c_str(),
     pose.x, pose.y);
+}
+
+bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
+{
+  const auto it = tag_classes_.find(tag_id);
+  if (it == tag_classes_.end()) {
+    RCLCPP_WARN(node_.get_logger(), "bin tag %d has no material (target_planner.bin_tag_ids), ignored", tag_id);
+    return false;
+  }
+  const std::string & cls = it->second;
+  // The bin this tag was read on before, else the nearest configured bin without a material.
+  int32_t best = -1;
+  double best_d = bin_match_radius_;
+  for (size_t i = 0; i < bins_.size(); ++i) {
+    if (bin_valid_[i] && bins_[i].tag_id == tag_id) {
+      best = static_cast<int32_t>(i);
+      break;
+    }
+    const double d = std::hypot(bins_[i].pose.pose.position.x - tag.x, bins_[i].pose.pose.position.y - tag.y);
+    if (bin_valid_[i] && (bins_[i].bin_class.empty() || bins_[i].bin_class == cls) && d <= best_d) {
+      best = static_cast<int32_t>(i);
+      best_d = d;
+    }
+  }
+  if (best < 0) {
+    RecycleBin b;
+    b.pose.header.frame_id = robot_.map_frame();
+    b.pose.pose.orientation = quaternion_from_yaw(tag.yaw);
+    b.tag_id = -1;
+    bins_.push_back(b);
+    bin_valid_.push_back(true);
+    best = static_cast<int32_t>(bins_.size() - 1);
+  }
+  // A material belongs to one bin: an inferred bin that now turns out to be another one gives it back.
+  for (size_t i = 0; i < bins_.size(); ++i) {
+    if (static_cast<int32_t>(i) != best && bins_[i].bin_class == cls) {
+      bins_[i].bin_class.clear();
+      bins_[i].tag_id = -1;
+    }
+  }
+  auto & b = bins_[best];
+  const bool fresh = b.tag_id != tag_id;
+  b.bin_class = cls;
+  b.source = RecycleBin::SOURCE_TAG;
+  b.tag_id = tag_id;
+  b.pose.pose.position.x = tag.x;  // the configured yaw (direction to face) is kept
+  b.pose.pose.position.y = tag.y;
+  if (fresh) {
+    RCLCPP_INFO(node_.get_logger(), "bin %d: tag %d -> %s at (%.2f, %.2f)", best, tag_id, cls.c_str(), tag.x,
+      tag.y);
+  }
+  infer_last_bin();
+  return true;
+}
+
+// Three bins, three materials: with two read, the last bin takes the material left (its tag is still checked
+// when it is seen).
+void TargetPlanner::infer_last_bin()
+{
+  std::set<std::string> left{RecycleBin::BIN_CAN, RecycleBin::BIN_PLASTIC, RecycleBin::BIN_PAPER};
+  int32_t unknown = -1;
+  size_t unknown_count = 0;
+  for (size_t i = 0; i < bins_.size(); ++i) {
+    if (!bin_valid_[i]) {
+      continue;
+    }
+    if (bins_[i].bin_class.empty()) {
+      unknown = static_cast<int32_t>(i);
+      ++unknown_count;
+    } else {
+      left.erase(bins_[i].bin_class);
+    }
+  }
+  if (unknown_count == 1 && left.size() == 1) {
+    bins_[unknown].bin_class = *left.begin();
+    bins_[unknown].source = RecycleBin::SOURCE_TAG;
+    RCLCPP_INFO(node_.get_logger(), "bin %d: %s inferred from the other two tags", unknown,
+      bins_[unknown].bin_class.c_str());
+  }
 }
 
 void TargetPlanner::update_position(int32_t object_id, double x, double y)
@@ -225,6 +358,7 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
 {
   switch (t.kind) {
     case TaskKind::SearchViewpoint:
+    case TaskKind::Home:
       return t.goal;
     case TaskKind::Object: {
         const auto o = object(t.target_id);
@@ -390,6 +524,84 @@ void TargetPlanner::forget_bin(int32_t bin_index)
   if (bin_index >= 0 && static_cast<size_t>(bin_index) < bins_.size()) {
     bin_valid_[bin_index] = false;
   }
+}
+
+// ---- mission flow (docs/mission-flow.md) ------------------------------------------------------------------
+
+bool TargetPlanner::bins_confirmed() const
+{
+  for (const auto & material : {RecycleBin::BIN_CAN, RecycleBin::BIN_PLASTIC, RecycleBin::BIN_PAPER}) {
+    bool found = false;
+    for (size_t i = 0; i < bins_.size() && !found; ++i) {
+      found = bin_valid_[i] && bins_[i].bin_class == material;
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool TargetPlanner::all_objects_found() const
+{
+  for (const auto & cls : {FloorObject::CLASS_CAN, FloorObject::CLASS_BOTTLE, FloorObject::CLASS_CARTON}) {
+    bool found = false;
+    for (const auto & [id, o] : objects_) {
+      found = found || o.object_class == cls;
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool TargetPlanner::frontier_left() const
+{
+  const auto r = robot_.pose();
+  return frontiers_ && r && frontiers_->next_frontier(*r).has_value();
+}
+
+Task TargetPlanner::frontier_task() const
+{
+  Task t;
+  t.kind = TaskKind::SearchViewpoint;
+  t.target_id = -1;
+  const auto r = robot_.pose();
+  if (frontiers_ && r) {
+    if (const auto g = frontiers_->next_frontier(*r)) {
+      t.goal = *g;
+    }
+  }
+  return t;
+}
+
+void TargetPlanner::skip_frontier(const Task & t)
+{
+  if (frontiers_) {
+    frontiers_->skip(t.goal);
+  }
+}
+
+void TargetPlanner::remember_home()
+{
+  home_ = home_param_ ? home_param_ : robot_.pose();
+  if (home_) {
+    RCLCPP_INFO(node_.get_logger(), "home pose (%.2f, %.2f, %.0f deg)", home_->x, home_->y,
+      home_->yaw * 180.0 / M_PI);
+  } else {
+    RCLCPP_WARN(node_.get_logger(), "no robot pose at the start: the mission ends where it finishes");
+  }
+}
+
+Task TargetPlanner::home_task() const
+{
+  Task t;
+  t.kind = TaskKind::Home;
+  if (home_) {
+    t.goal = *home_;
+  }
+  return t;
 }
 
 // ---- obstacles (docs 4.1) --------------------------------------------------------------------------------

@@ -73,6 +73,18 @@ enum class TaskKind : uint8_t
   Object = MissionState::TASK_OBJECT,
   Bin = MissionState::TASK_BIN,
   Retreat = MissionState::TASK_RETREAT,
+  Home = MissionState::TASK_HOME,
+};
+
+// Mission phase (docs/mission-flow.md). Route: drive toward the bins along the viewpoints and only record
+// objects (the third object is picked at once). Deliver: bin materials known, carry recorded objects.
+// Explore: frontier search for objects not seen yet. Return: back to the start pose.
+enum class Phase : uint8_t
+{
+  Route = MissionState::PHASE_ROUTE,
+  Deliver = MissionState::PHASE_DELIVER,
+  Explore = MissionState::PHASE_EXPLORE,
+  Return = MissionState::PHASE_RETURN,
 };
 
 enum class AfterRetreat : uint8_t {Bin, Next, Done};
@@ -97,6 +109,7 @@ struct MissionLimits
   uint8_t grasp_retries{3};      // F21 retries per object (C8)
   uint8_t fine_approach{2};      // re-approaches when out of reach (C1)
   uint8_t faults_per_mission{3}; // recoverable mission faults (R1)
+  uint8_t frontier_goals{20};    // frontier drives per mission (E1), then home
 };
 
 struct Task
@@ -113,6 +126,8 @@ struct Task
 // Section 9.1. Survives WAIT (hardware left RUN); cleared only by /mission/reset.
 struct MissionContext
 {
+  Phase phase{Phase::Route};
+  bool started{false};                        // home pose remembered (first W2 / W3)
   Task task;
   AfterRetreat after_retreat{AfterRetreat::Next};
   bool holding{false};
@@ -124,6 +139,7 @@ struct MissionContext
   std::map<int32_t, uint8_t> reobserve_count; // per object
   std::map<int32_t, uint8_t> fine_approach;   // per object
   uint8_t fault_count{0};
+  uint8_t frontier_goals{0};                  // E1 drives so far
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;

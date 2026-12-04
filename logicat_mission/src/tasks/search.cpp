@@ -132,6 +132,12 @@ void Search::on_detect(const Detect::Result & r)
       if (!p) {
         continue;
       }
+      if (d.object_class == "bin_tag") {  // AprilTag at a bin centre: decides the bin material
+        if (targets_.confirm_bin_tag(d.tag_id, Pose2D{p->x, p->y, p->yaw})) {
+          ++bins_seen_;
+        }
+        continue;
+      }
       if (d.object_class.rfind("bin_", 0) == 0) {
         if (detect_bins_) {
           // Face the bin from where the robot stands now.

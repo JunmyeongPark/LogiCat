@@ -1,5 +1,6 @@
 // Unit tests of the mission state machine: one test per row of docs/state-machine-design.md 9.2.3
 // (test names start with the row ID), plus policies D5/D8, stale results and a full 3-object run.
+// Rows S11-S14, E1-E4, K12, K13: mission flow of docs/mission-flow.md (route to the bins first).
 #include <gtest/gtest.h>
 
 #include <set>
@@ -55,6 +56,40 @@ struct FakeQueries : MissionQueries
   void mark_picked(int32_t id) override {picked.insert(id);}
   void mark_placed(int32_t id) override {placed.insert(id);}
   void forget_bin(int32_t i) override {forgotten.insert(i);}
+
+  // Mission flow. Defaults keep the original table: bins known from the start, no frontier, no home.
+  bool bins_ok{true};
+  bool all_found{false};
+  size_t frontiers{0};
+  size_t skipped_frontiers{0};
+  bool home{false};
+  int remembered{0};
+  size_t viewpoint_count() const override {return viewpoints;}
+  bool bins_confirmed() const override {return bins_ok;}
+  bool all_objects_found() const override {return all_found;}
+  bool frontier_left() const override {return frontiers > 0;}
+  Task frontier_task() const override
+  {
+    Task t;
+    t.kind = TaskKind::SearchViewpoint;
+    t.target_id = -1;
+    return t;
+  }
+  void skip_frontier(const Task &) override
+  {
+    ++skipped_frontiers;
+    if (frontiers > 0) {
+      --frontiers;
+    }
+  }
+  void remember_home() override {++remembered;}
+  bool home_known() const override {return home;}
+  Task home_task() const override
+  {
+    Task t;
+    t.kind = TaskKind::Home;
+    return t;
+  }
 };
 
 class MissionSM : public ::testing::Test
@@ -681,4 +716,185 @@ TEST_F(MissionSM, full_run_three_objects)
   EXPECT_EQ(sm.context().objects_placed, 3);
   EXPECT_EQ(q.placed.size(), 3u);
   EXPECT_EQ(sm.context().fault_count, 0);
+}
+
+// ---- mission flow (docs/mission-flow.md): route to the bins, deliver, explore, return ----
+
+class MissionFlow : public MissionSM
+{
+protected:
+  void SetUp() override
+  {
+    q.bins_ok = false;   // materials come from the AprilTags at the last route viewpoint
+    q.viewpoints = 3;    // viewpoint 2 looks at the bins
+    q.home = true;
+  }
+  uint8_t phase() const {return static_cast<uint8_t>(sm.context().phase);}
+  // Drive to the next viewpoint and scan there.
+  void drive_and_scan(const std::string & plan_row = "P1")
+  {
+    expect(plan(true), plan_row, MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
+  }
+};
+
+TEST_F(MissionFlow, W3_remembers_home_once)
+{
+  to_search();
+  EXPECT_EQ(q.remembered, 1);
+  sm.handle(ev(EventType::HwNotRun));
+  expect(ev(EventType::HwRun), "W3", MS::SEARCH);
+  EXPECT_EQ(q.remembered, 1);
+  EXPECT_EQ(phase(), MS::PHASE_ROUTE);
+}
+
+TEST_F(MissionFlow, S11_route_records_objects_and_drives_on)
+{
+  to_search();
+  q.pickable = true;  // seen, but not every class yet: keep driving toward the bins
+  expect(search(), "S11", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+  EXPECT_EQ(sm.context().task.target_id, 0);
+  drive_and_scan();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.target_id, 1);
+  EXPECT_EQ(phase(), MS::PHASE_ROUTE);
+}
+
+TEST_F(MissionFlow, S12_third_object_picked_at_once_then_bin_view)
+{
+  to_search();
+  q.pickable = true;
+  q.all_found = true;
+  q.next_id = 5;
+  expect(search(), "S12", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.target_id, 5);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  expect(pick_exec(true), "C7", MS::PATH_TRACKING);
+  q.bin_known = false;  // bin materials not read yet: the rest of the route is skipped
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+  EXPECT_EQ(sm.context().task.target_id, 2);
+  EXPECT_TRUE(sm.context().search_bins);
+  drive_and_scan();
+  q.bins_ok = true;  // tags read
+  q.bin_known = true;
+  expect(search(), "S2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
+}
+
+TEST_F(MissionFlow, S13_holding_in_route_goes_to_bin_view)
+{
+  q.gripper = true;  // resumed holding an object (W2) before the tags were read
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.target_id, 2);
+  drive_and_scan();
+  // still no tag read but the route is used up
+  expect(search(), "S14", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+}
+
+TEST_F(MissionFlow, S14_route_done_without_tags_is_F30)
+{
+  to_search();
+  for (int i = 0; i < 3; ++i) {
+    expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+    drive_and_scan();
+  }
+  expect(search(), "S14", MS::FAULT);
+}
+
+TEST_F(MissionFlow, deliver_recorded_objects_after_tags)
+{
+  to_search();
+  q.pickable = true;
+  expect(search(), "S11", MS::PATH_PLANNING);
+  drive_and_scan();
+  expect(search(), "S11", MS::PATH_PLANNING);
+  drive_and_scan();
+  expect(search(), "S11", MS::PATH_PLANNING);  // to the bin view
+  drive_and_scan();
+  q.bins_ok = true;
+  expect(search(), "S1", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
+}
+
+TEST_F(MissionFlow, E1_unreachable_frontier_skipped_then_home)
+{
+  q.viewpoints = 0;
+  q.bins_ok = true;
+  q.frontiers = 1;
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "E1", MS::PATH_PLANNING);
+  expect(plan(false), "E2", MS::PATH_PLANNING);
+  EXPECT_EQ(q.skipped_frontiers, 1u);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Home);
+  EXPECT_EQ(phase(), MS::PHASE_RETURN);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K13", MS::DONE);
+}
+
+TEST_F(MissionFlow, E1_object_found_while_exploring_is_delivered)
+{
+  q.viewpoints = 0;
+  q.bins_ok = true;
+  q.frontiers = 5;
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "E1", MS::PATH_PLANNING);
+  drive_and_scan();
+  q.pickable = true;
+  expect(search(), "S1", MS::PATH_PLANNING);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
+}
+
+TEST_F(MissionFlow, E1_frontier_budget_then_home)
+{
+  q.viewpoints = 0;
+  q.bins_ok = true;
+  q.frontiers = 100;
+  to_search();
+  for (int i = 0; i < sm.limits().frontier_goals; ++i) {
+    expect(search(FaultCode::F10_NOTHING_FOUND), "E1", MS::PATH_PLANNING);
+    drive_and_scan();
+  }
+  expect(search(FaultCode::F10_NOTHING_FOUND), "E2", MS::PATH_PLANNING);
+}
+
+TEST_F(MissionFlow, E4_home_unreachable_is_done)
+{
+  q.viewpoints = 0;
+  q.bins_ok = true;
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "E2", MS::PATH_PLANNING);
+  expect(plan(false), "E4", MS::DONE);
+}
+
+TEST_F(MissionFlow, K12_last_object_goes_home)
+{
+  q.bins_ok = true;  // straight to delivering
+  to_search();
+  q.pickable = true;
+  for (int n = 1; n <= 3; ++n) {
+    expect(search(), "S1", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
+    expect(place_exec(true), n < 3 ? "L3" : "L4", MS::PATH_TRACKING);
+    if (n < 3) {
+      q.pickable = false;
+      expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+      q.pickable = true;
+    }
+  }
+  expect(track(TrackOutcome::Arrived), "K12", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Home);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K13", MS::DONE);
 }

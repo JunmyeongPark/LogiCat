@@ -32,7 +32,19 @@ const char * task_name(TaskKind k)
     case TaskKind::Object: return "object";
     case TaskKind::Bin: return "bin";
     case TaskKind::Retreat: return "retreat";
+    case TaskKind::Home: return "home";
     default: return "none";
+  }
+}
+
+const char * phase_name(Phase p)
+{
+  switch (p) {
+    case Phase::Route: return "route";
+    case Phase::Deliver: return "deliver";
+    case Phase::Explore: return "explore";
+    case Phase::Return: return "return";
+    default: return "?";
   }
 }
 
@@ -62,6 +74,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.grasp_retries = limit("limits.grasp_retries", limits.grasp_retries);
   limits.fine_approach = limit("limits.fine_approach", limits.fine_approach);
   limits.faults_per_mission = limit("limits.faults_per_mission", limits.faults_per_mission);
+  limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -180,7 +193,8 @@ void PlanningMaster::enter(const Transition & t)
 
   switch (t.to) {
     case MissionState::SEARCH:
-      search_->start(id, c.search_bins, t.row == "K1");  // K1: look again from close by, front only
+      // Bin tags are read on every scan until all materials are known (route phase).
+      search_->start(id, c.search_bins || !targets_->bins_confirmed(), t.row == "K1");  // K1: front only
       arm_deadline(Module::Search, timeouts_.search);
       break;
 
@@ -345,7 +359,7 @@ std::string PlanningMaster::state_line() const
   const auto & c = sm_->context();
   const auto s = sm_->state();
   std::ostringstream o;
-  o << "State: " << mission_state_name(s);
+  o << "State: " << mission_state_name(s) << " | phase: " << phase_name(c.phase);
   const auto object_class = [this](int32_t id) {
       const auto ob = targets_->object(id);
       return ob ? ob->object_class : std::string("?");
@@ -413,6 +427,7 @@ void PlanningMaster::publish_state(bool force)
   s.target_id = c.task.target_id;
   s.attempt = c.task.attempt;
   s.tracking_mode = tracker_->mode();
+  s.phase = static_cast<uint8_t>(c.phase);
   s.objects_found = static_cast<uint8_t>(std::min<size_t>(targets_->objects_found(), 255));
   s.objects_placed = c.objects_placed;
   s.objects_goal = c.objects_goal;
