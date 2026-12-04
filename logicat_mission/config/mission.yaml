@@ -70,7 +70,7 @@ planning_master:
       base: base_link
     arm:                     # joint1..joint4 [rad]
       drive_pose: [0.0, -1.0, 0.7, 0.3]
-      observe_pose: [0.0, -0.446, -1.072, 1.252]   # team wrist-camera tests (ID 11-14: 270/154.4/118.6/251.7 deg)
+      observe_pose: [0.0, -0.446, -1.072, 1.985]   # URDF geometry: camera 57 deg down on both robots (joint offsets per robot, LOGICAT_JOINT*_OFFSET)
       carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): drive pose for now
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
