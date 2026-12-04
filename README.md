@@ -184,3 +184,32 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot
 로컬 PC에서 ros2_control 4개 컨트롤러 활성화, 팔·그리퍼 액션 성공, MoveIt OMPL 계획 및 궤적 실행을 확인했습니다. RTX 5060의 Isaac Sim 6.1에서 가상 센서, 오도메트리, Cartographer 지도 저장 및 해당 지도를 사용한 Nav2 목표 도달을 확인했습니다. Isaac Lab 3.0의 Newton MJWarp에서 로봇을 로드하고 240스텝 롤아웃을 실행했습니다. Isaac ROS에서 시뮬레이터의 RGB 영상을 640×480 mono8로 변환해 수신했습니다. 실물 카메라가 BEST_EFFORT로 발행하면 isaac_ros.launch.py에 `input_qos:=SENSOR_DATA`를 지정합니다. 실물 Pi·OpenCR·LDS-03·D435 조합과 출력물의 장착 공차는 실기 검증이 남아 있습니다.
 
 포팅 기준은 [ROBOTIS 조작 패키지 d989240](https://github.com/ROBOTIS-GIT/turtlebot3_manipulation/tree/d9892409da89a44ab1de0945a2ca3ea3fa87385f)와 [OpenMANIPULATOR-X 사양](https://docs.robotis.com/docs/systems/openmanipulator_x/overview/)입니다. 카메라 좌표는 RealSense D435 모델을 반영했습니다. 나머지 동봉 드라이버의 리비전은 [vendor 목록](vendor/revisions.repos)에 있습니다.
+
+
+### Isaac 주행 구역 실험 이어서 실행
+
+이 브랜치에는 새 로봇 URDF·메시, 주행 구역, 말차에몽·초코에몽·포켓몬 병 소품이 함께 들어 있습니다.
+ROS 2 Lyrical과 Isaac Sim 6.2가 설치된 PC에서 저장소 루트 기준으로 실행합니다.
+
+```bash
+# Omniverse 이용약관에 동의한 환경에서 실행
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh
+```
+
+`ISAAC_SIM_PYTHON`으로 Isaac Python 경로를 지정할 수 있습니다(기본 `~/env_isaacsim62/bin/python`).
+실행할 때 현재 저장소 URDF를 `simulation/arena_robot/`에 펼치고 USD로 다시 변환하므로,
+이전 임시 폴더나 별도 워크스페이스의 로봇 파일이 필요하지 않습니다. 생성물은 Git에서 제외합니다.
+
+기본 장면은 스캔 실측 기반 `arena_clean`입니다. 벽은 불투명 플라스틱으로, 물체가 약하게 반사되도록
+거칠기 0.32·굴절률 1.5를 적용했습니다. F8은 충돌 형상 표시, F9는 장면 숨김, F10은 무작위 재배치입니다.
+
+```bash
+# 팀 미로와 수거함 장면으로 실행
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh \
+  --usd sim/assets/arena_p3/arena_p3.usda --layout sim/assets/arena_p3/layout.yaml
+# 창 없이 로봇·소품 로딩 확인 및 이미지 저장
+OMNI_KIT_ACCEPT_EULA=YES tools/run_arena.sh --headless --steps 30 --seed 1 \
+  --screenshot output/arena-preview.png
+```
+
+이 뷰어는 장면·배치 확인용입니다. ROS 미션 연동 실험은 기존 `sim/view_mission.py`와 미션 실행 절차를 사용합니다.

@@ -6,18 +6,23 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument('--usd', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/arena_clean.usda')
 ap.add_argument('--layout', type=Path, default=Path(__file__).resolve().parent / 'assets/arena_clean/layout.yaml')
-ap.add_argument('--robot', type=Path, default=Path.home() / 'waffle_mpx/simulation/waffle.usda')
+ap.add_argument('--robot', type=Path, default=Path(__file__).resolve().parents[1] / 'simulation/arena_robot/waffle.usda')
 ASSETS = Path(__file__).resolve().parent / 'assets'  # sim/assets 브랜치의 사진 기반 에셋
 ap.add_argument('--props', type=Path, nargs='+', default=[ASSETS / 'matchaemon/carton.usda',
                                                           ASSETS / 'chocoemon/carton.usda',
                                                           ASSETS / 'pokemon_bottle/bottle.usda'])
 ap.add_argument('--count', type=int, default=6)
 ap.add_argument('--seed', type=int, default=None)
+ap.add_argument('--screenshot', type=Path, help='종료 전 장면 이미지를 저장')
+ap.add_argument('--headless', action='store_true')
+ap.add_argument('--steps', type=int, default=0, help='검증용 프레임 수, 0이면 계속 실행')
 args = ap.parse_args()
-args.props = [p for p in args.props if p.exists()] or exit('소품 USD가 없습니다: --props로 경로를 주세요')
+for asset in [args.usd, args.layout, args.robot, *args.props]:
+    if not asset.is_file():
+        ap.error(f'파일이 없습니다: {asset}. 먼저 tools/run_arena.sh로 실행하세요.')
 
 from isaacsim import SimulationApp
-app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
+app = SimulationApp({'headless': args.headless, 'width': 1600, 'height': 900})
 import carb
 import carb.input
 import omni.appwindow
@@ -61,6 +66,7 @@ def shuffle():
 shuffle()
 UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
 cam = UsdGeom.Camera.Define(stage, '/World/View')
+cam.CreateFocalLengthAttr(24.0)  # 로봇과 울타리가 함께 보이는 넓은 화각
 cam.CreateClippingRangeAttr(Gf.Vec2f(0.01, 100))  # 기본 1 m면 가까운 소품이 잘린다
 xf = UsdGeom.XformCommonAPI(cam)
 import yaml
@@ -76,7 +82,6 @@ except Exception as e:
 
 settings = carb.settings.get_settings()
 settings.set(COLLIDERS, 0)
-settings.set('/rtx/raytracing/fractionalCutoutOpacity', True)  # 불투명도를 구멍(cutout)이 아니라 비침으로 그린다
 mesh = UsdGeom.Imageable(stage.GetPrimAtPath('/World/Arena'))  # 숨기면 충돌 형상만 남는다
 
 
@@ -93,9 +98,24 @@ def on_key(e):
     return True
 
 
-kb = omni.appwindow.get_default_app_window().get_keyboard()
-sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
+if not args.headless:
+    kb = omni.appwindow.get_default_app_window().get_keyboard()
+    sub = carb.input.acquire_input_interface().subscribe_to_keyboard_events(kb, on_key)
 print('F8 충돌 형상, F9 장면 숨김, F10 다시 배치')
-while app.is_running():
+frame = 0
+while app.is_running() and (not args.steps or frame < args.steps):
     app.update()
+    frame += 1
+if args.screenshot:
+    import numpy as np
+    import omni.replicator.core as rep
+    from PIL import Image
+    product = rep.create.render_product('/World/View', (1600, 900))
+    rgb = rep.AnnotatorRegistry.get_annotator('rgb')
+    rgb.attach(product)
+    for _ in range(8):
+        rep.orchestrator.step(rt_subframes=4)
+    args.screenshot.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.asarray(rgb.get_data())[..., :3]).save(args.screenshot)
+print(f'장면 확인 완료: {frame} 프레임, 소품 {args.count}개')
 app.close()
