@@ -9,9 +9,10 @@ from launch.substitutions import LaunchConfiguration
 
 
 def generate_launch_description():
+    # nvblox:=true adds the nvblox slice to the local costmap next to the 2D LDS obstacle layer.
     params = ReplaceString(
         source_file=str(Path(share('turtlebot3_manipulation_bringup'))/'config/nav2.yaml'),
-        replacements={'["voxel_layer", "inflation_layer"]': '["voxel_layer", "nvblox_layer", "inflation_layer"]'},
+        replacements={'["obstacle_layer", "inflation_layer"]': '["obstacle_layer", "nvblox_layer", "inflation_layer"]'},
         condition=IfCondition(LaunchConfiguration('nvblox')))
     return LaunchDescription([
         DeclareLaunchArgument('nvblox', default_value='false'),

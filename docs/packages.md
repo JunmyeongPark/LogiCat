@@ -2,7 +2,7 @@
 
 ## 워크스페이스에서 빌드하는 ROS 패키지
 
-패키지 이름은 각 디렉터리의 `package.xml` 기준입니다. `vendor/`의 세 패키지는 [원본 리비전](../vendor/revisions.repos)과 함께 동봉했습니다.
+패키지 이름은 각 디렉터리의 `package.xml` 기준입니다. `vendor/`의 다섯 패키지는 [원본 리비전](../vendor/revisions.repos)과 함께 동봉했고, 로컬 수정은 `vendor/patches/`에 패치로 남겼습니다. `m-explore-ros2`의 `map_merge`는 `COLCON_IGNORE`로 빌드하지 않습니다.
 
 | 패키지 | 역할 | 직접 선언한 빌드·실행 의존성 |
 |---|---|---|
@@ -14,6 +14,8 @@
 | [coin_d4_driver](../vendor/coin_d4_driver) | USB2LDS로 연결된 LDS-03 스캔 수신 | `ament_cmake`, `geometry_msgs`, `rclcpp`, `rclcpp_lifecycle`, `sensor_msgs` |
 | [dynamixel_sdk](../vendor/dynamixel_sdk) | OpenCR 통신에 사용하는 DYNAMIXEL SDK | `ament_cmake`, `ament_cmake_python` |
 | [topic_based_ros2_control](../vendor/topic_based_ros2_control) | 관절 명령·피드백 토픽으로 Isaac과 ros2_control 연결 | `ament_cmake`, `angles`, `hardware_interface`, `rclcpp`, `sensor_msgs` |
+| [explore_lite](../vendor/m-explore-ros2/explore) | 지도 경계(frontier)를 Nav2 목표로 보내는 자율 탐색(Auto SLAM) | `ament_cmake`, `explore_lite_msgs`, `geometry_msgs`, `map_msgs`, `nav2_costmap_2d`, `nav2_msgs`, `nav_msgs`, `rclcpp`, `std_msgs`, `tf2`, `tf2_ros`, `visualization_msgs` |
+| [explore_lite_msgs](../vendor/m-explore-ros2/explore_lite_msgs) | explore_lite 메시지 정의 | `ament_cmake`, `rosidl_default_generators`, `rosidl_default_runtime` |
 
 ## NVIDIA GPU 호스트용 선택 패키지
 

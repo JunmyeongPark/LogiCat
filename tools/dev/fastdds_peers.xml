@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Fast DDS profile for PC-side nodes talking to the robot Pi over Wi-Fi with ROS_STATIC_PEERS.
+  With static peers, Fast DDS announces itself only to the first maxInitialPeersRange participant ports of
+  each peer host (default 4: participant ids 0-3). A node that got id 4 or higher on the other host never
+  hears from us, and we never hear from it unless it is within our own first 4 ids
+  (2026-12-02: PC Cartographer got ids 4 and 5, Pi Nav2 never found /map or map->odom).
+  Widening the range on the PC side is enough: our announcements then reach every Pi participant, which
+  answers directly. Transports are otherwise the defaults (shared memory + UDPv4).
+  Use:  export FASTDDS_DEFAULT_PROFILES_FILE=<this file>
+-->
+<profiles xmlns="http://www.eprosima.com">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_default</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp_wide_peers</transport_id>
+      <type>UDPv4</type>
+      <maxInitialPeersRange>20</maxInitialPeersRange>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="logicat_wifi_peers" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>shm_default</transport_id>
+        <transport_id>udp_wide_peers</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

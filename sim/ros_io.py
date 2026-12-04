@@ -5,18 +5,23 @@ import omni.physx
 from pxr import Gf
 import rclpy
 from builtin_interfaces.msg import Time
+from geometry_msgs.msg import PoseStamped
 from rclpy.qos import qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import CameraInfo, Image, JointState, LaserScan
 
 
 class RosIO:
-    def __init__(self, body, cameras, scan_transform):
+    def __init__(self, body, cameras, scan_transform, robot_path='/World/Robot'):
         self.body, self.cameras, self.scan_transform = body, cameras, scan_transform
+        self.robot_path = robot_path.rstrip('/')+'/'
         rclpy.init()
         self.node = rclpy.create_node('isaac_waffle')
         self.clock = self.node.create_publisher(Clock,'/clock',10)
         self.feedback = self.node.create_publisher(JointState,'/isaac/joint_states',10)
+        # Simulator ground truth for odom/SLAM evaluation: base_footprint in the Isaac world frame.
+        # Not on TF, so nothing in the robot stack can use it by accident.
+        self.truth = self.node.create_publisher(PoseStamped,'/isaac/ground_truth/pose',10)
         self.scan = self.node.create_publisher(LaserScan,'/scan',qos_profile_sensor_data)
         self.images, self.infos = {}, {}
         for stream in cameras:
@@ -31,6 +36,10 @@ class RosIO:
         self.last_drive = -1.
         self.now = 0.
         self.wheels = body.get_dof_indices(['wheel_left_joint','wheel_right_joint'])
+        # PhysX reports continuous wheel joints wrapped to [-2pi, 2pi]. diff_drive_controller integrates
+        # positions, so each 4pi jump would add about 82 degrees of false yaw. Publish unwrapped angles.
+        self.wheel_ids = [body.dof_names.index(n) for n in ('wheel_left_joint','wheel_right_joint')]
+        self.wheel_raw = self.wheel_angle = None
 
     def arm(self, msg):
         if msg.name and len(msg.position)==len(msg.name) and np.isfinite(msg.position).all():
@@ -48,6 +57,11 @@ class RosIO:
         pose.SetTranslateOnly(Gf.Vec3d(*map(float,pos.numpy()[0])))
         sensor = self.scan_transform * pose
         origin = sensor.ExtractTranslation()
+        # Keep the 2D lidar level even if the base pitches, so it never reads the floor ahead as a wall.
+        # (With the base mass at the axle the base used to rest about 8.5 degrees nose-down; the URDF now puts
+        # it at the base box centre and the base rests level. waffle_mpx arm policies were trained tilted.)
+        forward = sensor.TransformDir(Gf.Vec3d(1,0,0))
+        yaw = math.atan2(forward[1],forward[0])
         scan = LaserScan()
         scan.header.stamp,scan.header.frame_id = stamp,'base_scan'
         scan.angle_min,scan.angle_increment = -math.pi,math.tau/400
@@ -56,10 +70,16 @@ class RosIO:
         ranges = []
         for i in range(400):
             a = scan.angle_min+i*scan.angle_increment
-            direction = sensor.TransformDir(Gf.Vec3d(math.cos(a),math.sin(a),0))
+            direction = Gf.Vec3d(math.cos(a+yaw),math.sin(a+yaw),0)
             start = origin + scan.range_min*direction
-            hit = self.query.raycast_closest(tuple(start),tuple(direction),scan.range_max-scan.range_min)
-            ranges.append(hit['distance']+scan.range_min if hit['hit'] else math.inf)
+            nearest = [math.inf]
+            def report(hit):
+                # Skip the robot's own colliders, such as the arm base behind the lidar.
+                if not (hit.rigid_body+'/').startswith(self.robot_path):
+                    nearest[0] = min(nearest[0],hit.distance)
+                return True
+            self.query.raycast_all(tuple(start),tuple(direction),scan.range_max-scan.range_min,report)
+            ranges.append(nearest[0]+scan.range_min)
         scan.ranges = ranges
         self.scan.publish(scan)
 
@@ -99,10 +119,26 @@ class RosIO:
             rclpy.spin_once(self.node,timeout_sec=0.)
         if now-self.last_drive > .5:
             self.body.set_dof_velocity_targets([0.,0.],dof_indices=self.wheels)
-        joints = JointState(name=self.body.dof_names,position=self.body.get_dof_positions().numpy()[0].tolist(),
+        positions = np.array(self.body.get_dof_positions().numpy()[0],dtype=float)
+        raw = positions[self.wheel_ids]
+        if self.wheel_raw is None:
+            self.wheel_angle = raw.copy()
+        else:
+            delta = raw-self.wheel_raw
+            self.wheel_angle += delta-np.round(delta/math.tau)*math.tau
+        self.wheel_raw = raw
+        positions[self.wheel_ids] = self.wheel_angle
+        joints = JointState(name=self.body.dof_names,position=positions.tolist(),
                             velocity=self.body.get_dof_velocities().numpy()[0].tolist())
         joints.header.stamp = stamp
         self.feedback.publish(joints)
+        pos,quat = self.body.get_world_poses()
+        truth = PoseStamped()
+        truth.header.stamp,truth.header.frame_id = stamp,'isaac_world'
+        p,q = pos.numpy()[0],quat.numpy()[0]  # quaternion is w, x, y, z
+        truth.pose.position.x,truth.pose.position.y,truth.pose.position.z = map(float,p)
+        truth.pose.orientation.w,truth.pose.orientation.x,truth.pose.orientation.y,truth.pose.orientation.z = map(float,q)
+        self.truth.publish(truth)
         if now-self.last_scan >= .0999:
             self.laser(stamp)
             self.last_scan = now

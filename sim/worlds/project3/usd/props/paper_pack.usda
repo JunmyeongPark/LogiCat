@@ -1,0 +1,82 @@
+#usda 1.0
+(
+    defaultPrim = "PaperPack"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "PaperPack" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    doc = "Empty 200 mL paper carton: 55 x 55 x 95 mm body, about 10 g. Origin: bottom centre."
+    kind = "component"
+)
+{
+    float physics:mass = 0.01
+
+    def "Looks"
+    {
+        def Material "PaperPhysics" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.5
+            float physics:restitution = 0
+            float physics:staticFriction = 0.6
+        }
+
+        def Material "Paper"
+        {
+            token outputs:surface.connect = </PaperPack/Looks/Paper/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.96, 0.96, 0.93)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.8
+                token outputs:surface
+            }
+        }
+
+        def Material "Band"
+        {
+            token outputs:surface.connect = </PaperPack/Looks/Band/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.2, 0.55, 0.3)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+    }
+
+    def Cube "Body" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </PaperPack/Looks/Paper>
+        rel material:binding:physics = </PaperPack/Looks/PaperPhysics> (
+            bindMaterialAs = "weakerThanDescendants"
+        )
+        double size = 1
+        float3 xformOp:scale = (0.055, 0.055, 0.095)
+        double3 xformOp:translate = (0, 0, 0.0475)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "Band" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </PaperPack/Looks/Band>
+        double size = 1
+        float3 xformOp:scale = (0.0556, 0.0556, 0.02)
+        double3 xformOp:translate = (0, 0, 0.06)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+

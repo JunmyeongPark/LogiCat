@@ -20,5 +20,6 @@ install(
 ################################################################################
 # Macro for ament package
 ################################################################################
-install(PROGRAMS ../tools/teleop ../tools/gpu_inputs ../tools/gpu_h264 DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/teleop scripts/robot_diagnostics ../tools/gpu_inputs ../tools/gpu_h264
+  DESTINATION lib/${PROJECT_NAME})
 ament_package()

@@ -1,0 +1,24 @@
+--- a/explore/src/explore.cpp
++++ b/explore/src/explore.cpp
+@@ -358,16 +358,17 @@
+ }
+ bool Explore::goalOnBlacklist(const geometry_msgs::msg::Point& goal)
+ {
+-  constexpr static size_t tolerace = 5;
+-  nav2_costmap_2d::Costmap2D* costmap2d = costmap_client_.getCostmap();
++  // LogiCat local change: upstream used 5 cells (5 * resolution), i.e. 0.25 m on a 0.05 m map but only
++  // 0.10 m on a 0.02 m map, where a blacklisted frontier's centroid drifting more than 10 cm as the map
++  // grows escaped the blacklist and was retried. Keep the tolerance in metres.
++  constexpr static double tolerance_m = 0.25;
+ 
+   // check if a goal is on the blacklist for goals that we're pursuing
+   for (auto& frontier_goal : frontier_blacklist_) {
+     double x_diff = fabs(goal.x - frontier_goal.x);
+     double y_diff = fabs(goal.y - frontier_goal.y);
+ 
+-    if (x_diff < tolerace * costmap2d->getResolution() &&
+-        y_diff < tolerace * costmap2d->getResolution())
++    if (x_diff < tolerance_m && y_diff < tolerance_m)
+       return true;
+   }
+   return false;

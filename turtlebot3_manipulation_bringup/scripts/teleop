@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Keyboard control with stamped base commands and feedback-relative joint steps."""
+"""Keyboard control with stamped base commands and command-relative joint steps.
+
+Joint steps start from the last commanded target, not the measured position.
+Position-controlled joints sag a little under gravity, so re-using the measured
+position for every key press would lower the arm a bit more on each press.
+"""
 import curses
 import math
 
@@ -13,6 +18,26 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
 LIMITS = [(-.9*math.pi,.9*math.pi),(-.57*math.pi,.5*math.pi),
           (-.3*math.pi,.44*math.pi),(-.57*math.pi,.65*math.pi),(-.010,.019)]
+STEP = (.06, .002)    # per key press: arm [rad], gripper [m]
+LEAD = (.15, .006)    # how far a target may run ahead of the measured position
+RESYNC = (.25, .008)  # a larger gap means something else moved the joint
+
+
+def jog(names, bounds, measured, commanded, idx, direction, kind):
+    """Return new targets for one key press and remember them in commanded."""
+    target = []
+    for name, (lower, upper) in zip(names, bounds):
+        held = commanded.get(name)
+        if held is None or abs(held - measured[name]) > RESYNC[kind]:
+            held = measured[name]
+        target.append(min(upper, max(lower, held)))
+    actual = measured[names[idx]]
+    moved = target[idx] + direction * STEP[kind]
+    moved = min(actual + LEAD[kind], max(actual - LEAD[kind], moved))
+    lower, upper = bounds[idx]
+    target[idx] = min(upper, max(lower, moved))
+    commanded.update(zip(names, target))
+    return target
 
 
 def run(screen, node):
@@ -20,6 +45,7 @@ def run(screen, node):
     arm = node.create_publisher(JointTrajectory, 'arm_controller/joint_trajectory', 1)
     grip = node.create_publisher(JointTrajectory, 'gripper_controller/joint_trajectory', 1)
     positions = {}
+    commanded = {}
 
     def feedback(msg):
         positions.update(zip(msg.name, msg.position))
@@ -33,7 +59,8 @@ def run(screen, node):
         base.publish(cmd)
 
     screen.addstr('W/S forward/reverse, A/D turn, SPACE stop, ESC exit\n'
-                  '1/2/3/4 select arm joint, 5 gripper, +/- jog selected joint\n')
+                  '1/2/3/4 select arm joint, 5 gripper, +/- jog selected joint\n'
+                  '(joints 2-4: + leans forward/down, - lifts)\n')
     screen.timeout(50)
     selected = 0
     try:
@@ -54,15 +81,14 @@ def run(screen, node):
                 names = ARM if selected < 4 else ['gripper_left_joint']
                 if not all(n in positions and math.isfinite(positions[n]) for n in names):
                     continue
-                idx = selected if selected < 4 else 0
-                target = [positions[n] for n in names]
-                step = .06 if selected < 4 else .002
-                lower, upper = LIMITS[selected]
-                target[idx] = min(upper,max(lower,target[idx]+(-step if key=='-' else step)))
+                kind = 0 if selected < 4 else 1
+                target = jog(names, LIMITS[:4] if kind == 0 else LIMITS[4:], positions,
+                             commanded, selected if kind == 0 else 0,
+                             -1 if key == '-' else 1, kind)
                 traj = JointTrajectory(joint_names=names, points=[JointTrajectoryPoint(
                     positions=target, time_from_start=Duration(nanosec=350000000))])
                 (arm if selected < 4 else grip).publish(traj)
-            screen.addstr(2,0,f'Selected { (ARM+["gripper"])[selected]:12}')
+            screen.addstr(3,0,f'Selected { (ARM+["gripper"])[selected]:12}')
     finally:
         if rclpy.ok():
             drive()

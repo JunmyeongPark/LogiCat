@@ -20,6 +20,10 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
@@ -32,6 +36,25 @@ namespace robotis
 namespace turtlebot3_manipulation_hardware
 {
 auto logger = rclcpp::get_logger("turtlebot3_manipulation");
+
+namespace
+{
+// Joint values from an optional "a b c d" hardware parameter; empty when it is absent.
+std::vector<double> arm_pose_parameter(
+  const hardware_interface::HardwareInfo & info, const std::string & name)
+{
+  std::vector<double> pose;
+  const auto it = info.hardware_parameters.find(name);
+  if (it != info.hardware_parameters.end()) {
+    std::istringstream values(it->second);
+    for (double value; values >> value; ) {
+      pose.push_back(value);
+    }
+  }
+  return pose;
+}
+}  // namespace
+
 hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init(
   const hardware_interface::HardwareComponentInterfaceParams & params)
 {
@@ -59,6 +82,47 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
 
   gripper_acceleration_ = stoi(info_.hardware_parameters["dxl_gripper_profile_acceleration"]);
   gripper_velocity_ = stoi(info_.hardware_parameters["dxl_gripper_profile_velocity"]);
+
+  arm_ready_positions_ = arm_pose_parameter(info_, "arm_ready_positions");
+  arm_rest_positions_ = arm_pose_parameter(info_, "arm_rest_positions");
+  for (const auto * pose : {&arm_ready_positions_, &arm_rest_positions_}) {
+    if (pose->empty()) {
+      continue;
+    }
+    if (pose->size() != 4) {
+      RCLCPP_FATAL(logger, "arm_ready_positions and arm_rest_positions need 4 joint values");
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+    for (size_t i = 0; i < 4; ++i) {
+      const auto & joint = info_.joints[i + 2];
+      const auto & limits = joint.command_interfaces[0];
+      if ((*pose)[i] < std::stod(limits.min) || (*pose)[i] > std::stod(limits.max)) {
+        RCLCPP_FATAL(
+          logger, "Arm pose value %.3f for %s is outside its command limits",
+          (*pose)[i], joint.name.c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    }
+  }
+
+  for (auto [name, value] : {std::pair{"heartbeat_period", &heartbeat_period_},
+      std::pair{"arm_refresh_period", &arm_refresh_period_}})
+  {
+    const auto it = info_.hardware_parameters.find(name);
+    if (it != info_.hardware_parameters.end()) {
+      *value = std::stod(it->second);
+    }
+  }
+  if (heartbeat_period_ <= 0.0 || heartbeat_period_ >= 0.5 || arm_refresh_period_ <= 0.0) {
+    RCLCPP_FATAL(logger, "heartbeat_period must be in (0, 0.5) s and arm_refresh_period > 0 s");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  const auto reversed = info_.hardware_parameters.find("wheels_reversed");
+  wheels_reversed_ = reversed != info_.hardware_parameters.end() && reversed->second == "true";
+  if (wheels_reversed_) {
+    RCLCPP_WARN(logger, "wheels_reversed: negating wheel commands and encoder feedback");
+  }
 
   opencr_ = std::make_unique<OpenCR>(id_);
   std::array<double, 4> joint_offsets{0.0, 0.0, 0.0, 0.0};
@@ -190,6 +254,7 @@ TurtleBot3ManipulationSystemHardware::export_command_interfaces()
 hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_activate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  std::lock_guard<std::mutex> lock(io_mutex_);
   RCLCPP_INFO(logger, "Ready for start");
   opencr_->send_heartbeat(heartbeat_++);
 
@@ -200,9 +265,23 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   if (!opencr_->read_all()) {
     return hardware_interface::CallbackReturn::ERROR;
   }
+  // Hold the measured pose, clamped into the command limits. A gripper resting one encoder tick
+  // past its limit would otherwise be rejected by the limiter on every cycle.
+  auto clamp = [this](size_t joint, double value) {
+      const auto & limits = info_.joints[joint].command_interfaces[0];
+      return std::clamp(value, std::stod(limits.min), std::stod(limits.max));
+    };
   const auto positions = opencr_->get_joint_positions();
-  std::copy_n(positions.begin(), 4, dxl_joint_commands_.begin());
-  dxl_gripper_commands_[0] = opencr_->get_gripper_position();
+  auto wheel_positions_at_activation = opencr_->get_wheel_positions();
+  if (wheels_reversed_) {
+    wheel_positions_at_activation = {
+      -wheel_positions_at_activation[0], -wheel_positions_at_activation[1]};
+  }
+  wheel_position_offsets_ = wheel_positions_at_activation;
+  for (size_t i = 0; i < 4; ++i) {
+    dxl_joint_commands_[i] = clamp(i + 2, positions[i]);
+  }
+  dxl_gripper_commands_[0] = clamp(6, opencr_->get_gripper_position());
   std::fill(dxl_wheel_commands_.begin(), dxl_wheel_commands_.end(), 0.0);
   RCLCPP_INFO(logger, "Joints and wheels torque ON");
   if (!opencr_->set_wheel_velocities(dxl_wheel_commands_) ||
@@ -227,6 +306,19 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   RCLCPP_INFO(logger, "Set goal current value to gripper");
   opencr_->set_gripper_current();
 
+  // Controllers start from dxl_joint_commands_, so they hold the ready pose after this move.
+  if (!arm_ready_positions_.empty()) {
+    RCLCPP_INFO(logger, "Moving arm to the ready pose");
+    if (!move_arm(arm_ready_positions_)) {
+      RCLCPP_ERROR(logger, "Lost OpenCR while moving to the ready pose");
+      opencr_->wheels_torque(opencr::OFF);
+      opencr_->joints_torque(opencr::OFF);
+      active_ = false;
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+  }
+
+  forget_sent_commands();  // write() resends everything once after activation
   RCLCPP_INFO(logger, "System starting");
   opencr_->play_sound(opencr::SOUND::ASCENDING);
 
@@ -239,8 +331,29 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_deac
   if (!active_) {
     return hardware_interface::CallbackReturn::SUCCESS;
   }
+  std::lock_guard<std::mutex> lock(io_mutex_);
   RCLCPP_INFO(logger, "Ready for stop");
   opencr_->set_wheel_velocities({0.0, 0.0});
+  if (!arm_rest_positions_.empty()) {
+    // Fold the arm before releasing torque so it does not drop. Go through the ready pose first:
+    // the straight ready -> rest path clears the base, lidar and camera.
+    RCLCPP_INFO(logger, "Folding arm to the rest pose");
+    bool folded = opencr_->read_all();
+    if (folded && !arm_ready_positions_.empty()) {
+      const auto q = opencr_->get_joint_positions();
+      double from_ready = 0.0, from_rest = 0.0;
+      for (size_t i = 0; i < 4; ++i) {
+        from_ready = std::max(from_ready, std::abs(q[i] - arm_ready_positions_[i]));
+        from_rest = std::max(from_rest, std::abs(q[i] - arm_rest_positions_[i]));
+      }
+      if (from_ready > 0.05 && from_rest > 0.05) {
+        folded = move_arm(arm_ready_positions_);
+      }
+    }
+    if (!folded || !move_arm(arm_rest_positions_)) {
+      RCLCPP_WARN(logger, "Could not fold the arm; releasing torque where it is");
+    }
+  }
   opencr_->wheels_torque(opencr::OFF);
   opencr_->joints_torque(opencr::OFF);
   opencr_->play_sound(opencr::SOUND::DESCENDING);
@@ -257,18 +370,81 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_erro
   return on_deactivate(state);
 }
 
+bool TurtleBot3ManipulationSystemHardware::move_arm(const std::vector<double> & goal)
+{
+  // Stream a cosine-eased joint-space path so the speed does not depend on the Dynamixel profile.
+  // The firmware ignores joint goals when heartbeats stop for 0.5 s, so send one every step.
+  constexpr double kAverageSpeed = 0.6;  // rad/s for the joint that moves furthest
+  constexpr auto kStep = std::chrono::milliseconds(50);
+  for (int i = 0; i < 3; ++i) {
+    opencr_->send_heartbeat(heartbeat_++);
+    std::this_thread::sleep_for(kStep);
+  }
+  if (!opencr_->read_all()) {
+    return false;
+  }
+  const auto start = opencr_->get_joint_positions();
+  double span = 0.0;
+  for (size_t i = 0; i < 4; ++i) {
+    span = std::max(span, std::abs(goal[i] - start[i]));
+  }
+  const double duration = std::max(1.0, span / kAverageSpeed);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (double s = 0.0; s < 1.0; ) {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    s = t >= duration ? 1.0 : 0.5 - 0.5 * std::cos(M_PI * t / duration);
+    for (size_t i = 0; i < 4; ++i) {
+      dxl_joint_commands_[i] = start[i] + (goal[i] - start[i]) * s;
+    }
+    opencr_->send_heartbeat(heartbeat_++);
+    if (!opencr_->set_joint_positions(dxl_joint_commands_)) {
+      return false;
+    }
+    std::this_thread::sleep_for(kStep);
+  }
+  // Let the servos catch up with the last goal.
+  for (int k = 0; k < 20; ++k) {
+    opencr_->send_heartbeat(heartbeat_++);
+    if (!opencr_->read_all()) {
+      return false;
+    }
+    const auto q = opencr_->get_joint_positions();
+    double error = 0.0;
+    for (size_t i = 0; i < 4; ++i) {
+      error = std::max(error, std::abs(q[i] - goal[i]));
+    }
+    if (error < 0.05) {
+      return true;
+    }
+    std::this_thread::sleep_for(kStep);
+  }
+  RCLCPP_WARN(logger, "Arm stopped short of the target pose");
+  return true;
+}
+
 hardware_interface::return_type TurtleBot3ManipulationSystemHardware::read(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
   RCLCPP_INFO_ONCE(logger, "Start to read wheels and manipulator states");
 
+  std::unique_lock<std::mutex> lock(io_mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    return hardware_interface::return_type::OK;  // the arm is being moved to ready or rest
+  }
   if (opencr_->read_all() == false) {
     RCLCPP_ERROR(logger, "OpenCR feedback lost");
     return hardware_interface::return_type::ERROR;
   }
 
-  const auto wheel_positions = opencr_->get_wheel_positions();
-  const auto wheel_velocities = opencr_->get_wheel_velocities();
+  auto wheel_positions = opencr_->get_wheel_positions();
+  auto wheel_velocities = opencr_->get_wheel_velocities();
+  if (wheels_reversed_) {
+    wheel_positions = {-wheel_positions[0], -wheel_positions[1]};
+    wheel_velocities = {-wheel_velocities[0], -wheel_velocities[1]};
+  }
+  for (size_t i = 0; i < wheel_positions.size(); ++i) {
+    wheel_positions[i] -= wheel_position_offsets_[i];
+  }
   const auto arm_positions = opencr_->get_joint_positions();
   const auto arm_velocities = opencr_->get_joint_velocities();
   std::copy(wheel_positions.begin(), wheel_positions.end(), dxl_positions_.begin());
@@ -307,24 +483,66 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
   RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands");
-  opencr_->send_heartbeat(heartbeat_++);
+  std::unique_lock<std::mutex> lock(io_mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    return hardware_interface::return_type::OK;  // the arm is being moved to ready or rest
+  }
+  // Each OpenCR transaction costs one firmware loop, so send only what is due (see the header).
+  const auto now = std::chrono::steady_clock::now();
+  const auto since = [&now](const std::chrono::steady_clock::time_point & t) {
+      return std::chrono::duration<double>(now - t).count();
+    };
+  if (since(last_heartbeat_) >= heartbeat_period_) {
+    opencr_->send_heartbeat(heartbeat_++);
+    last_heartbeat_ = now;
+  }
 
-  if (opencr_->set_wheel_velocities(dxl_wheel_commands_) == false) {
+  // Wheels every cycle: the drive command must reach the motors without delay.
+  const std::vector<double> wheel_commands = wheels_reversed_ ?
+    std::vector<double>{-dxl_wheel_commands_[0], -dxl_wheel_commands_[1]} : dxl_wheel_commands_;
+  if (opencr_->set_wheel_velocities(wheel_commands) == false) {
     RCLCPP_ERROR(logger, "Can't control wheels");
     return hardware_interface::return_type::ERROR;
   }
 
-  if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
-    RCLCPP_ERROR(logger, "Can't control joints");
-    return hardware_interface::return_type::ERROR;
+  // Arm and gripper goals (two transactions each) only when they move by half an encoder tick or more,
+  // and otherwise every arm_refresh_period_. At most one of them is refreshed per cycle.
+  constexpr double kHalfTick = M_PI / 4096.0;                                    // rad
+  const double kHalfGripperTick = kHalfTick * std::abs(opencr::grippers::RAD_TO_METER);  // m
+  bool refreshed = false;
+  bool arm_changed = sent_joint_commands_.size() != dxl_joint_commands_.size();
+  for (size_t i = 0; !arm_changed && i < dxl_joint_commands_.size(); ++i) {
+    arm_changed = std::abs(dxl_joint_commands_[i] - sent_joint_commands_[i]) >= kHalfTick;
   }
-
-  if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
-    RCLCPP_ERROR(logger, "Can't control gripper");
-    return hardware_interface::return_type::ERROR;
+  if (arm_changed || since(last_arm_write_) >= arm_refresh_period_) {
+    if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
+      RCLCPP_ERROR(logger, "Can't control joints");
+      return hardware_interface::return_type::ERROR;
+    }
+    sent_joint_commands_ = dxl_joint_commands_;
+    last_arm_write_ = now;
+    refreshed = !arm_changed;
+  }
+  const bool gripper_changed =
+    !gripper_sent_ || std::abs(dxl_gripper_commands_[0] - sent_gripper_command_) >= kHalfGripperTick;
+  if (gripper_changed || (!refreshed && since(last_gripper_write_) >= arm_refresh_period_)) {
+    if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
+      RCLCPP_ERROR(logger, "Can't control gripper");
+      return hardware_interface::return_type::ERROR;
+    }
+    sent_gripper_command_ = dxl_gripper_commands_[0];
+    gripper_sent_ = true;
+    last_gripper_write_ = now;
   }
 
   return hardware_interface::return_type::OK;
+}
+
+void TurtleBot3ManipulationSystemHardware::forget_sent_commands()
+{
+  sent_joint_commands_.clear();
+  gripper_sent_ = false;
+  last_heartbeat_ = last_arm_write_ = last_gripper_write_ = std::chrono::steady_clock::time_point{};
 }
 }  // namespace turtlebot3_manipulation_hardware
 }  // namespace robotis

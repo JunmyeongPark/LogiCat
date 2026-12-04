@@ -85,7 +85,8 @@
       <child link="${prefix}link3"/>
       <origin xyz="0 0 0.0595" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="4" lower="${-pi*0.57}" upper="${pi*0.5}"/>
+      <!-- lower -0.68 pi (OMX -0.57 pi): the arm rest pose (arm_rest_positions joint2 -2.05 rad) must be inside -->
+      <limit velocity="4.8" effort="4" lower="${-pi*0.68}" upper="${pi*0.5}"/>
       <dynamics damping="0.1"/>
     </joint>
 
@@ -130,7 +131,8 @@
       <child link="${prefix}link4"/>
       <origin xyz="0.024 0 0.128" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="4" lower="${-pi*0.3}" upper="${pi*0.44}"/>
+      <!-- upper 0.5 pi (OMX 0.44 pi): the arm rest pose (arm_rest_positions joint3 1.50 rad) must be inside -->
+      <limit velocity="4.8" effort="4" lower="${-pi*0.3}" upper="${pi*0.5}"/>
       <dynamics damping="0.1"/>
     </joint>
 

@@ -8,7 +8,7 @@ TurtleBot3 Waffle Pi에 OpenMANIPULATOR-X, LDS-03(COIN-D4), 전방 RealSense D43
 
 ## 설치와 실습 순서
 
-1. [장치별 설치와 첫 실행](docs/install.md)에서 저장소를 클론하고 ROS 패키지 8개를 빌드합니다. 먼저 mock에서 팔을 움직여 제어 구성을 확인할 수 있습니다.
+1. [장치별 설치와 첫 실행](docs/install.md)에서 저장소를 클론하고 ROS 패키지 10개를 빌드합니다. 먼저 mock에서 팔을 움직여 제어 구성을 확인할 수 있습니다.
 2. [패키지 목록](docs/packages.md)에서 동봉한 ROS 패키지, 외부 의존성, GPU 선택 패키지 42개와 Python 환경을 확인합니다.
 3. [배포 체크포인트로 색상 집기 평가](docs/install.md#6-배포-체크포인트로-색상-집기-평가)를 실행하면 같은 배치에서 빨강·파랑 지시를 번갈아 시험합니다. Isaac Sim 6.1에서 미학습 위치 8회 모두 목표에 놓았고, 실물 조립·파지 성능은 별도 검증 대상입니다.
 
@@ -62,7 +62,7 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
 ```
 
-D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 이 로봇의 joint1 모터는 90° 돌아간 채 조립돼 있어, 실기 드라이버가 `joint_position_offsets`로 보정합니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
+D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. joint1 모터가 90° 돌아간 채 조립된 로봇은 실기 드라이버의 `joint_position_offsets`로 보정할 수 있습니다. 이 브랜치는 보정을 쓰지 않습니다(0 0 0 0). 이 브랜치의 로봇은 모터 0°가 정면(URDF 0°)인 것을 2026-12-03에 눈으로 확인했습니다(접힌 팔이 차체 앞뒤 방향, joint1 틱 2020). 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
 
 ## 주행과 조작
 
@@ -113,6 +113,55 @@ Isaac Lab 자체 환경의 터미널에서는 다음과 같이 실행합니다. 
 cd ~/waffle_mpx
 ~/IsaacLab/.venv/bin/python src/sim/lab_demo.py simulation/waffle.usda --steps 240
 ```
+
+## LiDAR Auto SLAM과 실물 자율주행
+
+LiDAR와 바퀴 odom만으로 지도를 만들고(Cartographer), Nav2로 주행하며, explore_lite로 미탐색 영역을 찾아가는 구성입니다.
+
+`scene.py` 옵션:
+
+| 옵션 | 내용 |
+|---|---|
+| (없음) | 4 × 4 m 연습용 방 |
+| `--world src/sim/worlds/project3/usd/project3_layout.usda --start 0.55 0.55 0` | 프로젝트 3 공통 맵(4.4 × 6.3 m, 내부 벽 W1~W10)과 시작 구역 |
+| `--obstacle bypass` / `blocking` | 공통 맵의 장애물 상자(우회 가능 / 공간 3 입구 막음) |
+| `--no-cameras` | D435 렌더링을 끈다. LiDAR만 쓰는 실행에서 빠르다 |
+| `--arm-pose J1 J2 J3 J4 GRIPPER` | 팔 시작 자세. 기본값은 주행 자세(0, −1.0, 0.7, 0.3 rad, 그리퍼 −0.010 m). 실물을 bringup하면 드라이버가 팔을 이 자세(`arm_ready_positions`)로 옮긴다. 접힌 휴식 자세는 `0.0353 -2.0862 1.5171 0.6865 -0.010` |
+
+공통 맵 에셋은 `~/GIT/project3_isaac_assets /project3_isaac_assets`(2026-11-29판)에서 장면에 필요한 USD·텍스처와 README, 도면만 `sim/worlds/project3/`로 옮겼습니다. 3D 프린팅 STL, 회차 추첨, 재생성 도구는 가져오지 않았습니다. 공통 맵은 SLAM·탐색 시험용이며 미션 지도가 아닙니다.
+
+### Isaac 공통 맵에서 Auto SLAM
+
+위 Isaac 절처럼 `simulation/waffle.urdf`를 만든 뒤, 터미널마다 `cd ~/waffle_mpx`, `source src/tools/lyrical_env.bash`, `export ROS_DOMAIN_ID=43`을 합니다. Isaac Python 경로는 위 절과 같습니다(이 기능을 검증한 PC는 `~/pa-course/.venv-isaacsim/bin/python`).
+
+```bash
+# 터미널 1
+PYTHONPATH="$PYTHONPATH:/usr/lib/python3/dist-packages" ~/isaacsim6_venv/bin/python src/sim/scene.py \
+  simulation/waffle.urdf --output simulation \
+  --world src/sim/worlds/project3/usd/project3_layout.usda --start 0.55 0.55 0 --no-cameras
+# 터미널 2
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=isaac
+# 터미널 3: Cartographer + Nav2 + explore_lite (explore_lite는 15초 뒤 시작)
+ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py use_sim_time:=true start_rviz:=true
+# 끝나면 지도 저장
+ros2 run nav2_map_server map_saver_cli -f simulation/maps/project3 --ros-args -p use_sim_time:=true
+```
+
+주행 자세는 ros2_control xacro의 `arm_ready` 한 곳에서 정합니다. 실물 bringup 이동, mock 초기값, Isaac 시작 자세가 모두 이 값을 씁니다(`scene.py`의 `ARM_READY`는 같은 값을 따로 적어 둔 것). OpenCR 펌웨어(ROBOTIS turtlebot3_manipulation, 버전 5)는 팔 자세를 저장하지 않고, 전원을 켤 때 있던 자리에서 토크만 겁니다.
+
+Cartographer는 LiDAR와 바퀴 odom만 쓰고(IMU 끔), Nav2 비용 지도도 `/scan`만 씁니다. 높이 70 mm인 물품 받침대는 LiDAR(바닥에서 0.132 m)보다 낮아 지도와 비용 지도에 나타나지 않습니다.
+
+Isaac은 평가용으로 차체(`base_footprint`)의 실제 자세를 `/isaac/ground_truth/pose`(프레임 `isaac_world`)로 냅니다. TF에는 넣지 않으므로 로봇 스택은 이 값을 쓰지 않습니다.
+
+### 실물 로봇
+
+```bash
+# Pi: bringup (팔이 주행 자세로 움직임. 하드웨어 없이 제어 구성만 볼 때는 mode:=mock)
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
+```
+
+다른 작업 공간을 같은 터미널에서 함께 source하지 않습니다. 같은 이름의 패키지가 겹칩니다.
 
 ## 인터페이스와 검증
 

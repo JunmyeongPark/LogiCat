@@ -71,8 +71,8 @@ def generate_launch_description():
 
         DeclareLaunchArgument(
             'resolution',
-            default_value='0.05',
-            description='Resolution of a grid cell of occupancy grid'),
+            default_value='0.03',
+            description='Resolution of a grid cell of occupancy grid (match the lua submap resolution)'),
 
         Node(
             package='turtlebot3_manipulation_cartographer',

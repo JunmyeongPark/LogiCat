@@ -37,9 +37,13 @@ https://github.com/ROBOTIS-GIT/turtlebot3/blob/kinetic-devel/turtlebot3_descript
     </collision>
 
     <!-- 12-02 무게: 로봇 전체 실측 2.55 kg - 팔 650 - 카메라 71 - 브라켓 13 - 바퀴/캐스터/라이다 = 1.707 kg (원래 1.3729).
-         관성은 같은 비율, 무게중심은 안 잰 값이라 그대로 -->
+         관성은 같은 비율. 무게중심은 안 잰 값이라 그대로 (아래).
+         Mass centre at the middle of the base box (same as the collision box), not on the wheel axle.
+         Upstream put it at the axle (0 0 0); with the arm and front camera the whole-robot centre then
+         sat ahead of the axle and the simulated base tipped about 8.5 deg onto its front edge.
+         Inertials are used only by the simulator (not by the hardware driver or MoveIt). -->
     <inertial>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="-0.064 0 0.047" rpy="0 0 0"/>
       <mass value="1.707"/>
       <inertia ixx="1.0817438e-02" ixy="-5.9154097e-05" ixz="1.3876348e-04"
                iyy="1.0717062e-02" iyz="-4.4042131e-06"
