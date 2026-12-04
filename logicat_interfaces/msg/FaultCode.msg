@@ -23,6 +23,9 @@ string F30_CANNOT_PLACE="F30"          # bin not found or full
 string F31_PLACE_MISSED="F31"          # object fell outside the bin
 string F40_NO_PATH="F40"               # planner found no path
 string F41_TRACKING_FAILED="F41"       # blocked, stuck or timed out while following
+string F42_ROUTE_BLOCKED="F42"         # the way to the bins is blocked by a floor object the robot can neither pick
+                                       # nor swap (e.g. wedged in a corridor narrower than the approach needs);
+                                       # detail: the object. Not recovered yet: countermeasure to be decided
 string F90_MODULE_ERROR="F90"          # no result, rejected, aborted by someone else, inconsistent result, or pick/place timeout (D4, D6)
 
 string code

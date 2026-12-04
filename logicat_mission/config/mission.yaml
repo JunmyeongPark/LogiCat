@@ -116,6 +116,7 @@ planning_master:
       merge_distance: 0.05
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
       obstacle_radius: 0.05
+      active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
       # Route toward the bins (docs/mission-flow.md): the viewpoints above, the LAST one looks at the bins.
@@ -158,6 +159,7 @@ planning_master:
       compute_path_action: "/compute_path_to_pose"
       planner_id: "GridBased"              # keep this id when the plugin becomes Smac State Lattice
       is_path_valid_service: "/is_path_valid"
+      approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
     path_tracker:
       follow_path_action: "/follow_path"
       backup_action: "/backup"

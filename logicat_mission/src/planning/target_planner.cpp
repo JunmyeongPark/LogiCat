@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 
@@ -28,6 +29,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", merge_distance_);
   obstacle_radius_ = node_.declare_parameter("target_planner.obstacle_radius", obstacle_radius_);
+  active_obstacle_radius_ =
+    node_.declare_parameter("target_planner.active_obstacle_radius", active_obstacle_radius_);
   const auto obstacles_topic =
     node_.declare_parameter("target_planner.obstacles_topic", std::string("/floor_objects/obstacles"));
   const auto deg = node_.declare_parameter(
@@ -614,8 +617,11 @@ Task TargetPlanner::on_route_object_task() const
 // robot width plus the object) on the way the SLAM map allows without floor objects (coverage map). Without a
 // map: the smallest straight-line detour on the way to the goal (block_detour), then the rest of the last path.
 // The target object itself and the held object do not count.
-int32_t TargetPlanner::blocking_object(const Task & t) const
+int32_t TargetPlanner::blocking_object(const Task & t, bool include_unpickable) const
 {
+  const auto counts = [this, include_unpickable](const FloorObject & o) {
+      return pickable(o) || (include_unpickable && o.status == FloorObject::STATUS_UNREACHABLE && !lost_.count(o.id));
+    };
   const auto r = robot_.pose();
   if (!r) {
     return -1;
@@ -626,7 +632,7 @@ int32_t TargetPlanner::blocking_object(const Task & t) const
     const auto way = frontiers_->path_without_objects(*r, *goal);
     for (const auto & [px, py] : way) {
       for (const auto & [id, o] : objects_) {
-        if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
+        if (!counts(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
           continue;
         }
         if (std::hypot(o.pose.pose.position.x - px, o.pose.pose.position.y - py) <= block_radius_) {
@@ -643,7 +649,7 @@ int32_t TargetPlanner::blocking_object(const Task & t) const
     int32_t best = -1;
     double best_detour = block_detour_;
     for (const auto & [id, o] : objects_) {
-      if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
+      if (!counts(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
         continue;
       }
       const double ox = o.pose.pose.position.x;
@@ -674,7 +680,7 @@ int32_t TargetPlanner::blocking_object(const Task & t) const
   int32_t best = -1;
   double best_d = block_radius_;
   for (const auto & [id, o] : objects_) {
-    if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
+    if (!counts(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
       continue;
     }
     for (size_t i = from; i < poses.size(); ++i) {
@@ -762,14 +768,15 @@ Task TargetPlanner::home_task() const
 
 void TargetPlanner::publish_obstacles()
 {
-  std::vector<std::pair<double, double>> centres;
+  // Every recorded floor object, the one being approached too (a path must not run over it): that one with a
+  // ring of about its own size, so the approach pose (reach_x ahead) stays clear of it.
+  std::vector<std::tuple<double, double, double>> centres;
   for (const auto & [id, o] : objects_) {
-    if (id == active_ || lost_.count(id) || o.status == FloorObject::STATUS_PICKED ||
-      o.status == FloorObject::STATUS_PLACED)
-    {
+    if (lost_.count(id) || o.status == FloorObject::STATUS_PICKED || o.status == FloorObject::STATUS_PLACED) {
       continue;
     }
-    centres.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y);
+    centres.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y,
+      id == active_ ? active_obstacle_radius_ : obstacle_radius_);
   }
   constexpr int kRing = 8;
   sensor_msgs::msg::PointCloud2 cloud;
@@ -779,9 +786,9 @@ void TargetPlanner::publish_obstacles()
   mod.setPointCloud2FieldsByString(1, "xyz");
   mod.resize(centres.size() * (kRing + 1));
   sensor_msgs::PointCloud2Iterator<float> x(cloud, "x"), y(cloud, "y"), z(cloud, "z");
-  for (const auto & [cx, cy] : centres) {
+  for (const auto & [cx, cy, radius] : centres) {
     for (int k = 0; k <= kRing; ++k, ++x, ++y, ++z) {
-      const double r = k == kRing ? 0.0 : obstacle_radius_;
+      const double r = k == kRing ? 0.0 : radius;
       const double a = 2.0 * M_PI * k / kRing;
       *x = static_cast<float>(cx + r * std::cos(a));
       *y = static_cast<float>(cy + r * std::sin(a));

@@ -225,7 +225,8 @@ void PlanningMaster::enter(const Transition & t)
             if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
               return;
             }
-            planner_->start(id, g);
+            const auto kind = sm_->context().task.kind;
+            planner_->start(id, g, kind == TaskKind::Object || kind == TaskKind::Bin);
             arm_deadline(Module::Plan, timeouts_.plan);
           };
         if (c.unstick) {  // K6, P6: rotate free first, plan even if that fails

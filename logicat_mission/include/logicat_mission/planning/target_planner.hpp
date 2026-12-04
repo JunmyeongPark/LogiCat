@@ -80,7 +80,7 @@ public:
 
   // Goal pose of a task with its current attempt (approach direction variant).
   std::optional<Pose2D> goal_for(const Task & t) const;
-  // The object being approached is not published as an obstacle.
+  // The object being approached is published with a smaller ring (active_obstacle_radius).
   void set_active_object(int32_t id) {active_ = id;}
 
   // MissionQueries
@@ -102,7 +102,7 @@ public:
   bool bins_confirmed() const override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
-  int32_t blocking_object(const Task & t) const override;
+  int32_t blocking_object(const Task & t, bool include_unpickable = false) const override;
   void mark_dropped(int32_t object_id) override;
   bool frontier_left() const override;
   Task frontier_task() const override;
@@ -137,6 +137,7 @@ private:
   double bin_distance_{0.25};
   double merge_distance_{0.05};
   double obstacle_radius_{0.05};
+  double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
   bool one_per_class_{true};
   double route_pick_detour_{0.5};

@@ -122,8 +122,15 @@ void MissionStateMachine::update_phase()
 std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & row, const std::string & reason)
 {
   const size_t n = q_.viewpoint_count();
-  if (n == 0 || ctx_.bin_view_tries >= limits_.bin_view_tries) {  // S14
-    return fault(FaultCode::F30_CANNOT_PLACE, "bin view not reached, bin tags not read", "S14", false);
+  if (n == 0 || ctx_.bin_view_tries >= limits_.bin_view_tries) {
+    if (n > 0) {  // S16: the bin view is cut off by an object the robot cannot pick
+      const int32_t blocker = q_.blocking_object(q_.viewpoint_task(n - 1), true);
+      if (blocker >= 0) {
+        return fault(FaultCode::F42_ROUTE_BLOCKED,
+          "object " + std::to_string(blocker) + " blocks the way to the bin view", "S16", false);
+      }
+    }
+    return fault(FaultCode::F30_CANNOT_PLACE, "bin view not reached, bin tags not read", "S14", false);  // S14
   }
   ++ctx_.bin_view_tries;
   ctx_.viewpoint_index = n - 1;
@@ -252,8 +259,15 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
       return next_viewpoint_or_done(row == "P7" ? row : "P4", why + ", viewpoint skipped");
     case TaskKind::Home:  // E4
       return go(MissionState::DONE, "E4", why + ", start pose unreachable, done here");
-    case TaskKind::Bin:
-      return fault(FaultCode::F40_NO_PATH, "no path to the bin: " + why, row == "P7" ? row : "P5");
+    case TaskKind::Bin: {
+        // P10: an object blocks the way and cannot be picked or swapped (swaps used up, or marked unreachable).
+        const int32_t blocker = q_.blocking_object(t, true);
+        if (blocker >= 0) {
+          return fault(FaultCode::F42_ROUTE_BLOCKED,
+            "object " + std::to_string(blocker) + " blocks the way to the bin: " + why, "P10");
+        }
+        return fault(FaultCode::F40_NO_PATH, "no path to the bin: " + why, row == "P7" ? row : "P5");
+      }
     default:
       return fault(FaultCode::F40_NO_PATH, why, row);
   }
@@ -654,7 +668,7 @@ std::optional<Transition> MissionStateMachine::handle_fault(const Event & e)
     return std::nullopt;
   }
   const auto & code = ctx_.fault.code;
-  if (is_hardware_code(code) || code == FaultCode::F30_CANNOT_PLACE ||
+  if (is_hardware_code(code) || code == FaultCode::F30_CANNOT_PLACE || code == FaultCode::F42_ROUTE_BLOCKED ||
     ctx_.fault_count > limits_.faults_per_mission)
   {  // R2
     ctx_.recoverable = false;

@@ -70,7 +70,11 @@ struct FakeQueries : MissionQueries
   size_t viewpoint_count() const override {return viewpoints;}
   bool bins_confirmed() const override {return bins_ok;}
   bool all_objects_found() const override {return all_found;}
-  int32_t blocking_object(const Task &) const override {return blocker;}
+  int32_t unpickable_blocker{-1};   // an UNREACHABLE object on the way (F42)
+  int32_t blocking_object(const Task &, bool include_unpickable = false) const override
+  {
+    return blocker >= 0 ? blocker : include_unpickable ? unpickable_blocker : -1;
+  }
   void mark_dropped(int32_t id) override {dropped.insert(id);}
   Task on_route_object_task() const override
   {
@@ -1001,12 +1005,13 @@ TEST_F(Swap, no_blocker_is_still_F40)
   EXPECT_EQ(sm.context().fault.code, FaultCode::F40_NO_PATH);
 }
 
-TEST_F(Swap, swap_budget)
+TEST_F(Swap, swap_budget_used_up_is_F42)
 {
   q.blocker = 9;
   sm.context().swaps = sm.limits().swaps;
   to_bin_without_path();
-  expect(plan(false), "P5", MS::FAULT);
+  expect(plan(false), "P10", MS::FAULT);  // the blocker is still there and cannot be swapped any more
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F42_ROUTE_BLOCKED);
 }
 
 TEST_F(Swap, failed_put_down_is_not_a_place)
@@ -1124,4 +1129,32 @@ TEST_F(MissionFlow, swap_on_the_way_to_the_bin_view_keeps_the_route_phase)
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
   EXPECT_EQ(sm.context().task.target_id, 2);
   EXPECT_EQ(phase(), MS::PHASE_ROUTE);
+}
+
+// ---- F42: the way to the bins is blocked by an object that cannot be picked ----
+
+TEST_F(Swap, P10_blocker_cannot_be_picked_is_F42_not_recovered)
+{
+  q.unpickable_blocker = 9;
+  to_bin_without_path();
+  expect(plan(false), "P10", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F42_ROUTE_BLOCKED);
+  expect(recovery(true), "R2", MS::FAULT);
+  EXPECT_FALSE(sm.context().recoverable);
+}
+
+TEST_F(MissionFlow, S16_bin_view_cut_off_by_an_unpickable_object_is_F42)
+{
+  q.unpickable_blocker = 9;
+  to_search();
+  for (int i = 0; i < 2; ++i) {
+    expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+    drive_and_scan();
+  }
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  for (int i = 0; i < sm.limits().bin_view_tries; ++i) {
+    expect(plan(false), "P4", MS::PATH_PLANNING);
+  }
+  expect(plan(false), "S16", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F42_ROUTE_BLOCKED);
 }

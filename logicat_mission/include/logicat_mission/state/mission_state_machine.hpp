@@ -39,8 +39,9 @@ public:
   // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
   virtual Task on_route_object_task() const = 0;
   // Recorded pickable object (not held) that blocks the way to the goal of `t`: on the last planned path, or with
-  // a small detour on the way to the goal. -1 if none (P9, X1).
-  virtual int32_t blocking_object(const Task & t) const = 0;
+  // a small detour on the way to the goal. -1 if none (P9, X1). With `include_unpickable`, objects marked
+  // UNREACHABLE count too (F42).
+  virtual int32_t blocking_object(const Task & t, bool include_unpickable = false) const = 0;
   // The held object was put down on the floor in front of the robot: on the floor again, position known.
   virtual void mark_dropped(int32_t object_id) = 0;
   virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
