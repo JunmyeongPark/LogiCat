@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -158,6 +159,7 @@ struct MissionContext
   bool dropping{false};                       // PLACE puts the held object on the floor behind (X1)
   int32_t swap_target{-1};                    // object that blocked the way, picked next (X2)
   uint8_t swaps{0};
+  std::set<int32_t> turn_drops;               // objects put down once to make room for a turn (X4)
   uint8_t bin_view_tries{0};                  // drives to bin fronts so far
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
@@ -181,10 +183,23 @@ enum class Module : uint8_t {None, Search, Plan, Track, Pick, Place, Recovery};
 // PathBlocked: the path re-check while driving found the footprint colliding ahead (FollowPath cancelled).
 enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed, PathBlocked};
 enum class CheckStage : uint8_t {Check, Execute};
+// NoView (pick): the re-observation had no floor plane or no TF, so the object could not be checked at all. Not
+// NotFound: nothing says the object moved (C13, docs/coverage-invalidation-design.md 3).
 enum class CheckReason : uint8_t
 {
-  None, NotInReach, NotFound, ClassUnknown, CannotGrasp,  // pick
-  BinNotSeen, ClassMismatch,                               // place
+  None, NotInReach, NotFound, ClassUnknown, CannotGrasp, NoView,  // pick
+  BinNotSeen, ClassMismatch,                                       // place
+};
+
+// Why an object's position is lost (MissionQueries::object_lost): decides where it may lie now, and so which floor
+// the camera has to see again (docs/coverage-invalidation-design.md 3).
+enum class LostCause : uint8_t
+{
+  PickNotFound,     // C3: not within pick.match_radius of its record when looked at again before the grasp
+  DroppedCarrying,  // G2: the gripper went empty while carrying
+  PlaceMissed,      // L5: fell outside the bin
+  DroppedAtPlace,   // L6: dropped before the bin
+  PutDownFailed,    // L5 / L6 while putting it down on the floor (X1, X4)
 };
 
 struct Event
@@ -199,6 +214,9 @@ struct Event
   bool path_found{false};
   bool footprint_ok{true};
   uint16_t nav2_error{0};
+  // plan: not planned, a recorded floor object lies within the turning circle, there is no room ahead and the held
+  // object may be put down: put it down behind first (X4, turn_clearance.hpp)
+  bool put_down{false};
   TrackOutcome track{TrackOutcome::Arrived};
   // pick / place
   CheckStage stage{CheckStage::Check};

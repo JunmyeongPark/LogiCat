@@ -124,8 +124,12 @@ void Pick::check(const Detect::Result & r)
   const auto o = targets_.object(object_id_);
   const auto tf = robot_.lookup(robot_.map_frame(), r.header.frame_id, rclcpp::Time(r.header.stamp));
   const auto robot = robot_.pose();
-  if (!o || !tf || !robot || !r.floor_valid) {
-    report_check(CheckReason::NotFound, !r.floor_valid ? "no floor plane" : "no pose");
+  if (!o) {
+    report_check(CheckReason::NotFound, "no record of the object");
+    return;
+  }
+  if (!tf || !robot || !r.floor_valid) {  // the camera could not check it: not a sign that it moved (C13)
+    report_check(CheckReason::NoView, !r.floor_valid ? "no floor plane" : "no pose");
     return;
   }
   const double ox = o->pose.pose.position.x;

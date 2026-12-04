@@ -15,6 +15,7 @@
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/state/mission_types.hpp"
 #include "nav2_msgs/action/back_up.hpp"
+#include "nav2_msgs/action/drive_on_heading.hpp"
 #include "nav2_msgs/action/follow_path.hpp"
 #include "nav2_msgs/action/spin.hpp"
 #include "nav2_msgs/srv/is_path_valid.hpp"
@@ -38,12 +39,14 @@ struct PathTrackerConfig
   std::string follow_path_action{"/follow_path"};
   std::string backup_action{"/backup"};
   std::string spin_action{"/spin"};
+  std::string drive_on_heading_action{"/drive_on_heading"};   // forward room before a turn
   DriveModeIds normal{"FollowPath", "general_goal_checker", "progress_checker"};
   DriveModeIds approach{"Approach", "precise_goal_checker", "approach_progress_checker"};
   double approach_distance{0.30};   // remaining path length driven in APPROACH mode
   double retreat_distance{0.20};
   double retreat_speed{0.05};       // needs behavior_server backup.minimum_speed <= this
   double unstick_angle{0.6};        // rad
+  double clear_speed{0.10};         // m/s forward before a turn (behavior_server drive_on_heading.minimum_speed)
   std::string command_topic{"/cmd_vel_nav"};  // controller output
   std::string output_topic{"/cmd_vel"};       // after velocity_smoother and collision_monitor
   bool stamped{true};               // Nav2 enable_stamped_cmd_vel (Lyrical default true)
@@ -67,6 +70,9 @@ public:
   void unstick(std::function<void()> done);
   // Turn 180 deg with Nav2 Spin (left, then right if that fails): done(ok, why). Before a floor put-down (X1).
   void turn_around(std::function<void(bool, const std::string &)> done);
+  // Drive straight by `distance` m (negative: backward) with Nav2 DriveOnHeading / BackUp, then done(ok, why).
+  // Makes room to turn before a plan or a put-down (turn_clearance.hpp).
+  void drive_straight(double distance, std::function<void(bool, const std::string &)> done);
   void cancel();
   uint8_t mode() const {return mode_;}   // MissionState::MODE_*
   const PathTrackerConfig & config() const {return config_;}
@@ -75,6 +81,7 @@ private:
   using FollowPath = nav2_msgs::action::FollowPath;
   using BackUp = nav2_msgs::action::BackUp;
   using Spin = nav2_msgs::action::Spin;
+  using DriveOnHeading = nav2_msgs::action::DriveOnHeading;
 
   void follow(const DriveModeIds & ids, uint8_t mode);
   void spin(double angle, bool retry_other_side, std::function<void()> done);
@@ -92,6 +99,7 @@ private:
   ActionCall<FollowPath> follow_;
   ActionCall<BackUp> backup_;
   ActionCall<Spin> spin_;
+  ActionCall<DriveOnHeading> drive_;
 
   uint64_t request_id_{0};
   bool running_{false};

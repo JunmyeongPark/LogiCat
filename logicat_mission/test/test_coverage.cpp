@@ -1,9 +1,11 @@
 // Unit tests of the camera coverage grid and its frontier goals (docs/mission-flow.md).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "logicat_mission/planning/coverage.hpp"
+#include "logicat_mission/planning/lost_area.hpp"
 
 using namespace logicat_mission;
 
@@ -158,4 +160,185 @@ TEST(Coverage, static_path_ignores_floor_objects_and_respects_walls)
   ASSERT_FALSE(p.empty());
   EXPECT_NEAR(p.front().first, 0.3, 0.05);
   EXPECT_NEAR(p.back().first, 1.7, 0.05);
+}
+
+// Straight moves before a turn (turn_clearance.hpp): walls and boxes block, unknown cells and the map border too
+// only when the footprint leaves the map.
+TEST(Coverage, footprint_clear_on_walls_not_on_unknown)
+{
+  CoverageGrid g;
+  EXPECT_TRUE(g.footprint_clear(Pose2D{0.5, 0.5, 0.0}));  // no map: Nav2 checks alone
+  auto m = make_map(1.2);
+  // unknown patch around (0.5, 0.5): cells under the robot often are
+  for (int y = 8; y < 12; ++y) {
+    for (int x = 8; x < 12; ++x) {
+      m.data[y * 40 + x] = -1;
+    }
+  }
+  g.set_map(m);
+  EXPECT_TRUE(g.footprint_clear(Pose2D{0.5, 0.5, 0.0}));
+  EXPECT_TRUE(g.footprint_clear(Pose2D{1.0, 0.5, 0.0}));          // front 1.10 m, wall at 1.2
+  EXPECT_FALSE(g.footprint_clear(Pose2D{1.1, 0.5, 0.0}));         // front 1.20 m: on the wall
+  EXPECT_FALSE(g.footprint_clear(Pose2D{1.0, 0.5, 0.0}, 0.06));   // with a margin
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.5, 0.2, 0.0}));         // side on the border wall
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.1, 0.5, 0.0}));         // back out of the map / on the border
+}
+
+// ---- floor forgotten when an object may have moved (docs/coverage-invalidation-design.md) ----
+
+namespace
+{
+
+// Sees the whole 2.0 x 1.0 m map (a view polygon all around the camera).
+CoverageGrid all_seen(const nav_msgs::msg::OccupancyGrid & m)
+{
+  CoverageParams p;
+  p.view = {{-2.5, -2.5}, {2.5, -2.5}, {2.5, 2.5}, {-2.5, 2.5}};
+  p.view_margin = 0.0;
+  CoverageGrid g(p);
+  g.set_map(m);
+  g.mark_view(0.5, 0.5, 0.0);
+  g.mark_view(1.5, 0.5, 0.0);
+  return g;
+}
+
+size_t count_value(const nav_msgs::msg::OccupancyGrid & m, int8_t v)
+{
+  return static_cast<size_t>(std::count(m.data.begin(), m.data.end(), v));
+}
+
+}  // namespace
+
+TEST(Coverage, floor_outside_the_view_and_behind_a_box_stays_unseen)
+{
+  CoverageParams p;
+  p.view = {{0.1, 0.5}, {0.1, -0.5}, {1.8, -0.9}, {1.8, 0.9}};
+  CoverageGrid g(p);
+  auto m = make_map();
+  for (int y = 9; y <= 10; ++y) {   // box x 0.75-0.85, y 0.45-0.55 (below the camera, but it hides the floor behind)
+    for (int x = 15; x <= 16; ++x) {
+      m.data[y * 40 + x] = 100;
+    }
+  }
+  g.set_map(m);
+  g.mark_view(0.2, 0.5, 0.0);
+  EXPECT_EQ(coverage_at(g, 0.6, 0.5), 0);     // in view, in line of sight
+  EXPECT_EQ(coverage_at(g, 0.8, 0.5), 100);   // the box
+  EXPECT_EQ(coverage_at(g, 1.2, 0.5), -1);    // behind the box
+  EXPECT_EQ(coverage_at(g, 1.2, 0.85), 0);    // beside it, seen past it
+  EXPECT_EQ(coverage_at(g, 0.2, 0.85), -1);   // beside the camera, outside the view
+}
+
+TEST(Coverage, forget_seen_clears_only_the_camera_coverage)
+{
+  auto m = make_map();
+  for (int y = 9; y <= 10; ++y) {   // a box inside the circle
+    for (int x = 19; x <= 20; ++x) {
+      m.data[y * 40 + x] = 100;
+    }
+  }
+  m.data[10 * 40 + 23] = -1;        // an unknown cell inside the circle
+  auto g = all_seen(m);
+  const auto before = g.to_msg();
+  g.forget_seen(1.0, 0.5, 0.2, 7);
+  const auto after = g.to_msg();
+  EXPECT_EQ(coverage_at(g, 1.0, 0.65), -1);   // free floor in the circle: not seen again
+  EXPECT_EQ(coverage_at(g, 0.85, 0.5), -1);
+  EXPECT_EQ(coverage_at(g, 1.0, 0.5), 100);   // the box stays a box
+  EXPECT_EQ(coverage_at(g, 1.17, 0.52), -1);  // the unknown cell stays unknown
+  EXPECT_EQ(coverage_at(g, 0.7, 0.5), 0);     // outside the circle: still seen
+  EXPECT_EQ(coverage_at(g, 1.3, 0.5), 0);
+  // Walls and boxes are exactly the map's: the SLAM map itself is not changed.
+  EXPECT_EQ(count_value(after, 100), count_value(before, 100));
+  for (size_t i = 0; i < m.data.size(); ++i) {
+    EXPECT_EQ(after.data[i] == 100, m.data[i] >= 65) << "cell " << i;
+  }
+  ASSERT_EQ(g.forgotten().size(), 1u);
+  EXPECT_EQ(g.forgotten()[0].object_id, 7);
+}
+
+TEST(Coverage, forgotten_floor_survives_a_growing_map)
+{
+  auto g = all_seen(make_map());
+  g.forget_seen(1.0, 0.5, 0.2, 7);
+  g.set_map(make_map(-1.0, 60, -0.5));   // map grew by 0.5 m on each side in x
+  EXPECT_EQ(coverage_at(g, 1.0, 0.6), -1);
+  EXPECT_EQ(coverage_at(g, 0.6, 0.5), 0);
+  ASSERT_EQ(g.forgotten().size(), 1u);
+  EXPECT_NEAR(g.forgotten()[0].x, 1.0, 1e-9);   // map coordinates, not cells
+  g.object_found(7);
+  EXPECT_TRUE(g.forgotten().empty());
+  EXPECT_EQ(coverage_at(g, 1.0, 0.6), -1);      // found again: the floor is still not seen
+}
+
+TEST(Coverage, a_new_view_marks_only_what_the_camera_sees_of_the_forgotten_floor)
+{
+  CoverageParams p;
+  p.view = {{-2.5, -2.5}, {2.5, -2.5}, {2.5, 2.5}, {-2.5, 2.5}};   // to see the whole map first
+  p.view_margin = 0.0;
+  p.drive_view = CoverageParams().view;   // the measured observation polygon, used here through drive = true
+  CoverageGrid g(p);
+  g.set_map(make_map());
+  g.mark_view(0.5, 0.5, 0.0);
+  g.mark_view(1.5, 0.5, 0.0);
+  g.forget_seen(1.0, 0.5, 0.2, 7);
+  g.mark_view(0.75, 0.5, 0.0, true);            // camera 0.25 m before the circle, facing it
+  EXPECT_EQ(coverage_at(g, 0.925, 0.625), 0);   // in the view again
+  EXPECT_EQ(coverage_at(g, 0.925, 0.375), -1);  // near right: hidden by the jaw
+  EXPECT_EQ(coverage_at(g, 0.81, 0.51), -1);    // nearer than the view
+  EXPECT_EQ(coverage_at(g, 1.5, 0.5), 0);       // outside the circle: seen all along
+}
+
+TEST(Coverage, forgotten_floor_gives_a_frontier_goal_facing_it)
+{
+  auto g = all_seen(make_map());
+  EXPECT_FALSE(g.next_frontier(Pose2D{0.3, 0.5, 0.0}).has_value());
+  g.forget_seen(1.0, 0.5, 0.2, 7);
+  const auto f = g.next_frontier(Pose2D{0.3, 0.5, 0.0});
+  ASSERT_TRUE(f.has_value());
+  const double d = std::hypot(1.0 - f->x, 0.5 - f->y);
+  EXPECT_GT(d, 0.2);                               // stands outside the forgotten floor
+  EXPECT_LT(d, 0.2 + 0.40 + 0.1);                  // within standoff of its edge
+  const double to_centre = std::atan2(0.5 - f->y, 1.0 - f->x);
+  EXPECT_LT(std::abs(std::remainder(f->yaw - to_centre, 2.0 * M_PI)), 1.0);   // looking at it
+}
+
+TEST(Coverage, view_polygon_follows_the_arm_pose)
+{
+  const std::vector<double> observe{0.0, -0.446, -1.072, 1.985};
+  const std::vector<double> carry{0.0, -1.0, 0.7, 0.3};
+  EXPECT_EQ(view_polygon_for(observe, observe, carry, 0.05), ViewPolygon::Observe);
+  EXPECT_EQ(view_polygon_for({0.5, -0.45, -1.06, 1.99}, observe, carry, 0.05), ViewPolygon::Observe);  // joint1 free
+  EXPECT_EQ(view_polygon_for({0.0, -0.98, 0.71, 0.3}, observe, carry, 0.05), ViewPolygon::Drive);
+  EXPECT_EQ(view_polygon_for({0.0, -0.7, -0.2, 1.1}, observe, carry, 0.05), ViewPolygon::None);   // moving
+  EXPECT_EQ(view_polygon_for({0.0, -0.446}, observe, carry, 0.05), ViewPolygon::None);           // no joints
+}
+
+TEST(Coverage, lost_area_by_cause)
+{
+  LostAreaParams p;
+  const Pose2D robot{1.0, 2.0, M_PI / 2};   // facing +y
+  const std::pair<double, double> record{3.0, 4.0};
+  auto a = lost_area(LostCause::PickNotFound, robot, record, p);
+  ASSERT_TRUE(a);
+  EXPECT_NEAR(a->x, 3.0, 1e-9);   // around its record, not the robot
+  EXPECT_NEAR(a->y, 4.0, 1e-9);
+  EXPECT_NEAR(a->radius, p.pick_radius, 1e-9);
+  a = lost_area(LostCause::DroppedCarrying, robot, record, p);   // record = where it was picked: not used
+  ASSERT_TRUE(a);
+  EXPECT_NEAR(a->x, 1.0, 1e-9);
+  EXPECT_NEAR(a->y, 2.0 + p.carry_drop_x, 1e-9);
+  EXPECT_NEAR(a->radius, p.carry_radius, 1e-9);
+  for (auto c : {LostCause::PlaceMissed, LostCause::DroppedAtPlace}) {
+    a = lost_area(c, robot, record, p);
+    ASSERT_TRUE(a);
+    EXPECT_NEAR(a->y, 2.0 + p.bin_distance, 1e-9);   // the bin centre ahead
+    EXPECT_NEAR(a->radius, p.place_radius, 1e-9);
+  }
+  a = lost_area(LostCause::PutDownFailed, robot, record, p);
+  ASSERT_TRUE(a);
+  EXPECT_NEAR(a->y, 2.0 + p.floor_x, 1e-9);
+  EXPECT_NEAR(a->radius, p.put_down_radius, 1e-9);
+  EXPECT_FALSE(lost_area(LostCause::DroppedCarrying, std::nullopt, record, p));   // no robot pose
+  EXPECT_FALSE(lost_area(LostCause::PickNotFound, robot, std::nullopt, p));       // no record
 }

@@ -6,11 +6,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "logicat_interfaces/msg/floor_object.hpp"
 #include "logicat_interfaces/msg/recycle_bin.hpp"
+#include "logicat_mission/planning/lost_area.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
+#include "logicat_mission/planning/turn_clearance.hpp"
 #include "logicat_mission/state/mission_state_machine.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -50,6 +53,10 @@ public:
   {
     return {};
   }
+  // A lost object may lie within this circle (map frame): its floor counts as not seen again (object_lost).
+  virtual void forget_seen(double /*x*/, double /*y*/, double /*radius*/, int32_t /*object_id*/) {}
+  // The object is recorded again: the floor forgotten for it needs no extra look.
+  virtual void object_found(int32_t /*object_id*/) {}
 };
 
 class TargetPlanner : public MissionQueries
@@ -66,6 +73,13 @@ public:
   // Returns false for a tag id without a material.
   bool confirm_bin_tag(int32_t tag_id, const Pose2D & tag);
   void set_frontier_source(FrontierSource * f) {frontiers_ = f;}
+  // Object approaches (goal_for): turn the heading up to approach_turn to where the footprint stays off walls and
+  // boxes from reach_x to reach_x + `lead` (path_planner.approach_lead) before the object (approach_heading).
+  void set_approach_check(PoseFree free, double lead)
+  {
+    approach_free_ = std::move(free);
+    approach_lead_ = lead;
+  }
   // Last path the tracker followed (blocking_object looks along it).
   void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
@@ -74,6 +88,9 @@ public:
   std::optional<FloorObject> object(int32_t id) const;
   std::optional<RecycleBin> bin(int32_t index) const;
   int32_t held_object() const {return held_;}
+  // Recorded objects lying on the floor where they were seen (not lost, picked, placed or held): the ones a turn on
+  // the spot could sweep (turn_clearance.hpp).
+  std::vector<ClearanceObject> floor_objects() const;
   // An object that blocks S1 because its class is unclear (F11), nearest first; -1 if none.
   int32_t unclear_object() const override;
   size_t objects_found() const;
@@ -95,6 +112,8 @@ public:
   bool gripper_holds_object() const override;
   void mark_unreachable(int32_t object_id, const std::string & why) override;
   void mark_detected(int32_t object_id) override;
+  // Forgets the coverage where the object may lie now (lost_area.hpp, target_planner.lost_*).
+  void object_lost(int32_t object_id, LostCause cause) override;
   void mark_picked(int32_t object_id) override;
   void mark_placed(int32_t object_id) override;
   void forget_bin(int32_t bin_index) override;
@@ -123,6 +142,7 @@ private:
   double variant(uint8_t attempt) const;
   void publish_obstacles();
   void infer_last_bin();
+  void found_again(int32_t object_id);   // a lost object has a fresh position: not lost any more
 
   rclcpp::Node & node_;
   RobotState & robot_;
@@ -132,6 +152,9 @@ private:
   std::vector<bool> bin_valid_;
   std::vector<Pose2D> viewpoints_;
   std::vector<double> variants_;         // approach direction offsets [rad] by attempt
+  PoseFree approach_free_;               // set_approach_check
+  double approach_lead_{0.12};
+  double approach_turn_{M_PI / 4.0};     // rad: farthest an approach heading is turned to fit (0 = off)
   int32_t next_id_{1};
   int32_t held_{-1};
   int32_t active_{-1};
@@ -141,13 +164,14 @@ private:
   double obstacle_radius_{0.05};
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
-  double bin_check_distance_{0.40};      // stand this far from a bin centre to read its tag, facing it
+  double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
   std::set<int32_t> checked_bins_;
   bool one_per_class_{true};
   double route_pick_detour_{0.5};
   double block_radius_{0.25};
   double block_detour_{0.3};
   double drop_x_{0.16};
+  LostAreaParams lost_area_;             // where a lost object may lie (object_lost)
   nav_msgs::msg::Path last_path_;
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
   std::optional<Pose2D> home_;

@@ -3,8 +3,10 @@
 #pragma once
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "logicat_interfaces/msg/mission_event.hpp"
@@ -13,6 +15,7 @@
 #include "logicat_mission/planning/path_tracker.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/planning/target_planner.hpp"
+#include "logicat_mission/planning/turn_clearance.hpp"
 #include "logicat_mission/state/mission_state_machine.hpp"
 #include "logicat_mission/tasks/arm_motion.hpp"
 #include "logicat_mission/tasks/pick.hpp"
@@ -38,6 +41,7 @@ struct Timeouts
   double place{40.0};
   double recovery{20.0};
   double turn{20.0};       // X1: turn around before the floor put-down
+  double clear_move{20.0};   // straight move for room to turn (turn_clearance.hpp), before a plan or a put-down
 };
 
 class PlanningMaster : public rclcpp::Node
@@ -51,6 +55,11 @@ private:
   void apply(const Transition & t);
   void enter(const Transition & t);   // entry actions of 9.2.3
   void start_recovery(uint64_t request_id);
+  // PATH_PLANNING entry: no recorded floor object within the turning circle before the plan (turn_clearance.hpp).
+  // Drives straight first and then runs `next`, or asks the state machine to put the held object down (X4).
+  void make_room_to_turn(uint64_t request_id, std::function<void()> next);
+  // PLACE entry for a put-down behind (X1, X4): back up if the turn needs room, turn around, put it down.
+  void put_down_behind(uint64_t request_id);
   void arm_deadline(Module m, double seconds);
   void check_deadline();
   void watch_grip();
@@ -69,6 +78,9 @@ private:
   std::unique_ptr<Pick> pick_;
   std::unique_ptr<Place> place_;
   Timeouts timeouts_;
+  bool turn_clearance_on_{true};
+  TurnClearanceParams turn_params_;
+  std::optional<Pose2D> clear_failed_at_;   // a straight move failed from here: not tried again from this pose
   double grip_lost_time_{0.5};
 
   std::mutex queue_mutex_;

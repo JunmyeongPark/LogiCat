@@ -159,6 +159,65 @@ void CoverageGrid::mark_footprint(const Pose2D & robot)
   }
 }
 
+// Every cell whose centre lies in the circle loses its "seen" mark. Walls and boxes stay 100 in to_msg() (the map
+// value decides), unknown cells -1; clearing their mark too keeps a cell that turns free later from counting as seen.
+void CoverageGrid::forget_seen(double x, double y, double radius, int32_t object_id)
+{
+  forgotten_.push_back(ForgottenArea{x, y, radius, object_id});
+  if (!has_map() || radius <= 0.0) {
+    return;
+  }
+  int x0, y0, x1, y1;
+  cell(x - radius, y - radius, x0, y0);
+  cell(x + radius, y + radius, x1, y1);
+  x0 = std::max(x0, 0);
+  y0 = std::max(y0, 0);
+  x1 = std::min(x1, width() - 1);
+  y1 = std::min(y1, height() - 1);
+  for (int cy = y0; cy <= y1; ++cy) {
+    for (int cx = x0; cx <= x1; ++cx) {
+      if (std::hypot(wx(cx) - x, wy(cy) - y) <= radius) {
+        seen_[cy * width() + cx] = 0;
+      }
+    }
+  }
+}
+
+void CoverageGrid::object_found(int32_t object_id)
+{
+  if (object_id < 0) {
+    return;
+  }
+  forgotten_.erase(
+    std::remove_if(forgotten_.begin(), forgotten_.end(),
+    [object_id](const ForgottenArea & a) {return a.object_id == object_id;}),
+    forgotten_.end());
+}
+
+ViewPolygon view_polygon_for(
+  const std::vector<double> & joints, const std::vector<double> & observe_pose,
+  const std::vector<double> & drive_view_pose, double tolerance)
+{
+  const auto in_pose = [&joints, tolerance](const std::vector<double> & pose) {
+      if (joints.size() < 4 || pose.size() < 4) {
+        return false;
+      }
+      for (size_t i = 1; i < 4; ++i) {
+        if (std::abs(joints[i] - pose[i]) > tolerance) {
+          return false;
+        }
+      }
+      return true;
+    };
+  if (in_pose(observe_pose)) {
+    return ViewPolygon::Observe;
+  }
+  if (in_pose(drive_view_pose)) {
+    return ViewPolygon::Drive;
+  }
+  return ViewPolygon::None;
+}
+
 std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
 {
   if (!has_map()) {
@@ -293,6 +352,25 @@ bool CoverageGrid::fits(double x, double y, double yaw) const
     }
   }
   return inside > 0 && seen_inside >= p_.goal_seen_fraction * inside;
+}
+
+bool CoverageGrid::footprint_clear(const Pose2D & pose, double margin) const
+{
+  if (!has_map()) {
+    return true;
+  }
+  const double step = map_.info.resolution * 0.5;
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  for (double fx = -p_.footprint_back - margin; fx <= p_.footprint_front + margin + 1e-9; fx += step) {
+    for (double fy = -p_.footprint_half_width - margin; fy <= p_.footprint_half_width + margin + 1e-9; fy += step) {
+      int cx, cy;
+      if (!cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) || value(cx, cy) >= p_.occupied_from) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 // Unseen free floor within reach of a cell: area [m^2] and the direction of its centre.
@@ -463,6 +541,9 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   p.footprint_front = node_.declare_parameter("coverage.footprint_front", p.footprint_front);
   p.footprint_half_width = node_.declare_parameter("coverage.footprint_half_width", p.footprint_half_width);
   p.footprint_margin = node_.declare_parameter("coverage.footprint_margin", p.footprint_margin);
+  footprint_margin_ = node_.declare_parameter("coverage.clear_margin", footprint_margin_);
+  drive_view_pose_ = node_.declare_parameter("coverage.drive_view_pose", drive_view_pose_);
+  pose_tolerance_ = node_.declare_parameter("coverage.pose_tolerance", pose_tolerance_);
   grid_ = CoverageGrid(p);
   const auto map_topic = node_.declare_parameter("coverage.map_topic", std::string("/map"));
   const auto out_topic = node_.declare_parameter("coverage.topic", std::string("/coverage"));
@@ -494,6 +575,14 @@ void CoverageMap::skip(const Pose2D & goal)
 {
   RCLCPP_WARN(node_.get_logger(), "frontier goal (%.2f, %.2f) unreachable: skipped", goal.x, goal.y);
   grid_.skip(goal);
+}
+
+void CoverageMap::forget_seen(double x, double y, double radius, int32_t object_id)
+{
+  const size_t before = grid_.seen_cells();
+  grid_.forget_seen(x, y, radius, object_id);
+  RCLCPP_INFO(node_.get_logger(), "coverage: object %d may lie within %.2f m of (%.2f, %.2f): %zu seen cells forgotten",
+    object_id, radius, x, y, before - grid_.seen_cells());
 }
 
 }  // namespace logicat_mission

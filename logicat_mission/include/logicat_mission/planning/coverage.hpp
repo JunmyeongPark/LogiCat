@@ -1,8 +1,9 @@
 // Coverage of the floor by the wrist camera, and frontier goals for the explore phase (docs/mission-flow.md).
 //
-// CoverageGrid (pure logic, unit tested): on the SLAM map, every scan step marks the floor cells the camera saw,
-// cast as rays from the camera position over its horizontal field of view and cut at walls and boxes
-// (occupied or unknown map cells). Frontier = free map cells not seen yet that touch seen ones; clusters shorter
+// CoverageGrid (pure logic, unit tested): on the SLAM map, every scan step marks the floor cells the camera saw:
+// inside the measured view polygon and in line of sight from the camera, cut at walls and boxes (occupied or
+// unknown map cells). When an object may have moved (dropped, not found at the pick), the floor around where it may
+// lie is forgotten again (forget_seen). Frontier = free map cells not seen yet that touch seen ones; clusters shorter
 // than min_frontier are dropped as in explore_lite (turtlebot3_manipulation_bringup/config/explore.yaml).
 // Each frontier cell is scored by what a scan from there would add:
 //   cost = distance to the robot [m] - gain * unseen floor within reach [m^2] / reach [m]
@@ -14,7 +15,6 @@
 
 #include <optional>
 #include <utility>
-#include <vector>
 #include <vector>
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
@@ -36,8 +36,10 @@ struct CoverageParams
   // part (image u > 400 px, v > 250 px -> right of 8.6 deg and nearer than 0.278 m).
   std::vector<std::pair<double, double>> view{
     {0.091, 0.295}, {0.091, -0.065}, {0.278, -0.080}, {0.278, -0.365}, {0.610, -0.485}, {0.610, 0.485}};
-  // Same in the drive pose (camera 0.378 m high, 27.8 deg down by FK, colour 69 x 42 deg): floor from 0.33 m ahead of
-  // the camera, cut at 1.0 m (detection range while driving; measure on the robot). Jaw not measured in this pose.
+  // Same in the pose [0, -1.0, 0.7, 0.3] (camera 0.378 m high, 27.8 deg down by FK, colour 69 x 42 deg): floor from
+  // 0.33 m ahead of the camera, cut at 1.0 m (detection range while driving; measure on the robot). Jaw not measured in
+  // this pose. It was the drive pose until 2026-12-04; now the carry pose (holding). Driving empty-handed the arm is in
+  // the observation pose, so the views while driving pick the polygon by the arm joints (view_polygon_for).
   std::vector<std::pair<double, double>> drive_view{{0.331, 0.323}, {0.331, -0.323}, {1.0, -0.73}, {1.0, 0.73}};
   // Floor counts as seen only this far inside the polygon (about an object radius): an object whose centre was
   // just outside the image must not sit on "seen" floor.
@@ -58,6 +60,23 @@ struct CoverageParams
   double goal_seen_fraction{0.6};  // of the footprint on seen floor (the front half always)
 };
 
+// Which view polygon fits the arm now (joint1..joint4 [rad]): Observe in the observation pose, Drive in the pose
+// drive_view was made for, None between poses (the arm is moving) or without joint values. joint1 is not compared:
+// the camera heading comes from the TF.
+enum class ViewPolygon : uint8_t {Observe, Drive, None};
+ViewPolygon view_polygon_for(
+  const std::vector<double> & joints, const std::vector<double> & observe_pose,
+  const std::vector<double> & drive_view_pose, double tolerance);
+
+// Floor forgotten because a lost object may lie there (CoverageGrid::forget_seen), in map coordinates.
+struct ForgottenArea
+{
+  double x{0.0};
+  double y{0.0};
+  double radius{0.0};
+  int32_t object_id{-1};
+};
+
 class CoverageGrid
 {
 public:
@@ -71,6 +90,12 @@ public:
   void mark_view(double x, double y, double heading, bool drive = false);
   // The robot stands here (scan pose): its footprint counts as seen.
   void mark_footprint(const Pose2D & robot);
+  // A lost object may lie within this circle (map frame): its floor counts as not seen again. Only the camera
+  // coverage changes; the SLAM map is not touched, so walls and boxes stay 100 in to_msg(). The area is kept in map
+  // coordinates (also across map updates) until the object is recorded again (object_found).
+  void forget_seen(double x, double y, double radius, int32_t object_id = -1);
+  void object_found(int32_t object_id);
+  const std::vector<ForgottenArea> & forgotten() const {return forgotten_;}
   // Next frontier goal (stand-off pose facing the frontier), or nothing.
   std::optional<Pose2D> next_frontier(const Pose2D & robot) const;
   void skip(const Pose2D & goal) {skipped_.push_back(goal);}
@@ -79,6 +104,10 @@ public:
   std::vector<std::pair<double, double>> static_path(
     const Pose2D & from, const Pose2D & to, double inflation = 0.158, double goal_radius = 0.30) const;
 
+  // The footprint (plus margin) at this pose lies inside the map and on no wall or box (map value >= occupied_from).
+  // Unknown cells pass: the robot stood or drove there (cells under it are often unknown to the LiDAR). True
+  // without a map (Nav2's own straight-move check still runs). Straight moves before a turn (turn_clearance.hpp).
+  bool footprint_clear(const Pose2D & pose, double margin = 0.0) const;
   // Point in the camera ground frame inside the view polygon (with the margin).
   bool view_contains(double f, double l) const {return in_view(f, l);}
   // walls 100, seen floor 0, not seen -1
@@ -104,6 +133,7 @@ private:
   nav_msgs::msg::OccupancyGrid map_;
   std::vector<uint8_t> seen_;
   std::vector<Pose2D> skipped_;
+  std::vector<ForgottenArea> forgotten_;
 };
 
 class CoverageMap : public FrontierSource
@@ -120,11 +150,22 @@ public:
     return grid_.static_path(a, b);
   }
   void skip(const Pose2D & goal) override;
+  bool footprint_clear(const Pose2D & pose) const {return grid_.footprint_clear(pose, footprint_margin_);}
+  void forget_seen(double x, double y, double radius, int32_t object_id) override;
+  void object_found(int32_t object_id) override {grid_.object_found(object_id);}
+  // Polygon for a view taken while driving, from the arm joints (coverage.drive_view_pose, coverage.pose_tolerance).
+  ViewPolygon drive_polygon(const std::vector<double> & joints, const std::vector<double> & observe_pose) const
+  {
+    return view_polygon_for(joints, observe_pose, drive_view_pose_, pose_tolerance_);
+  }
 
 private:
   rclcpp::Node & node_;
   RobotState & robot_;
   CoverageGrid grid_;
+  double footprint_margin_{0.01};   // coverage.clear_margin: straight moves before a turn
+  std::vector<double> drive_view_pose_{0.0, -1.0, 0.7, 0.3};  // the pose CoverageParams::drive_view was made for
+  double pose_tolerance_{0.05};     // rad per joint (joint2..joint4) to count as in a pose
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr coverage_pub_;
   rclcpp::TimerBase::SharedPtr publish_timer_;

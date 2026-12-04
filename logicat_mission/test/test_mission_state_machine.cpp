@@ -15,6 +15,8 @@ using MS = MissionState;
 namespace
 {
 
+using LostList = std::vector<std::pair<int32_t, LostCause>>;
+
 struct FakeQueries : MissionQueries
 {
   bool pickable{false};
@@ -56,6 +58,8 @@ struct FakeQueries : MissionQueries
   bool gripper_holds_object() const override {return gripper;}
   void mark_unreachable(int32_t id, const std::string &) override {unreachable.insert(id);}
   void mark_detected(int32_t id) override {detected.insert(id);}
+  LostList lost;   // object_lost calls: the coverage forgotten around a lost object
+  void object_lost(int32_t id, LostCause c) override {lost.emplace_back(id, c);}
   void mark_picked(int32_t id) override {picked.insert(id);}
   void mark_placed(int32_t id) override {placed.insert(id);}
   void forget_bin(int32_t i) override {forgotten.insert(i);}
@@ -261,6 +265,7 @@ TEST_F(MissionSM, G2_drop_while_carrying)
   EXPECT_EQ(sm.context().fault.code, FaultCode::F22_DROPPED);
   EXPECT_FALSE(sm.context().holding);
   EXPECT_TRUE(q.detected.count(7));
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::DroppedCarrying}}));   // fell near the robot: look there again
 }
 
 TEST_F(MissionSM, G3_reset_from_any_state_clears_context)
@@ -423,6 +428,20 @@ TEST_F(MissionSM, P5_no_path_to_bin)
   EXPECT_EQ(sm.context().fault.code, FaultCode::F40_NO_PATH);
 }
 
+TEST_F(MissionSM, R1_after_P5_tries_every_approach_again)
+{
+  to_retreat_holding();
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P5", MS::FAULT);   // all three approach directions used
+  expect(recovery(true), "R1", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+  EXPECT_EQ(sm.context().task.attempt, 0);   // was 2: the next plan failure went straight to P5 again
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+}
+
 TEST_F(MissionSM, P6_start_occupied_unstick_once)
 {
   to_planning_object();
@@ -521,6 +540,7 @@ TEST_F(MissionSM, C1_out_of_reach_then_C2)
   }
   expect(pick_check(CheckReason::NotInReach), "C2", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.attempt, 1);
+  EXPECT_TRUE(q.lost.empty());   // checks before the grasp do not move the object: coverage kept
 }
 
 TEST_F(MissionSM, C3_not_found)
@@ -528,6 +548,18 @@ TEST_F(MissionSM, C3_not_found)
   to_pick();
   expect(pick_check(CheckReason::NotFound), "C3", MS::SEARCH);
   EXPECT_TRUE(q.detected.count(7));
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::PickNotFound}}));
+}
+
+TEST_F(MissionSM, C13_camera_could_not_check_is_F12_object_kept)
+{
+  to_pick();
+  auto e = pick_check(CheckReason::NoView);
+  e.detail = "no floor plane";
+  expect(e, "C13", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F12_CAMERA_POSE_INVALID);
+  EXPECT_FALSE(q.detected.count(7));   // not lost: its position stays
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, C4_then_C5_cannot_grasp)
@@ -542,6 +574,7 @@ TEST_F(MissionSM, C4_then_C5_cannot_grasp)
   q.pickable = false;
   expect(pick_check(CheckReason::CannotGrasp), "C5", MS::SEARCH);
   EXPECT_TRUE(q.unreachable.count(7));
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, C6_class_unknown_look_again)
@@ -549,6 +582,7 @@ TEST_F(MissionSM, C6_class_unknown_look_again)
   to_pick();
   expect(pick_check(CheckReason::ClassUnknown), "C6", MS::PATH_PLANNING);
   EXPECT_TRUE(sm.context().task.reobserve);
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, C7_picked_retreat_to_bin)
@@ -557,6 +591,7 @@ TEST_F(MissionSM, C7_picked_retreat_to_bin)
   EXPECT_TRUE(sm.context().holding);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Retreat);
   EXPECT_TRUE(q.picked.count(7));
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, C7_success_wins_over_fault_code_D5)
@@ -573,6 +608,8 @@ TEST_F(MissionSM, C8_three_retries_then_C9)
   }
   expect(pick_exec(false, FaultCode::F21_GRASP_MISSED), "C9", MS::SEARCH);
   EXPECT_TRUE(q.unreachable.count(7));
+  // A missed grasp may nudge it, but every retry looks again first (C3 if it moved too far); C9 gives it up.
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, C10_hardware_code)
@@ -606,6 +643,7 @@ TEST_F(MissionSM, L1_detected_bin_not_seen)
   expect(e, "L1", MS::SEARCH);
   EXPECT_TRUE(q.forgotten.count(1));
   EXPECT_TRUE(sm.context().search_bins);
+  EXPECT_TRUE(q.lost.empty());   // still held
 }
 
 TEST_F(MissionSM, L2_configured_bin_wrong)
@@ -617,6 +655,7 @@ TEST_F(MissionSM, L2_configured_bin_wrong)
   e.reason = CheckReason::ClassMismatch;
   expect(e, "L2", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, L3_placed_retreat_next)
@@ -626,6 +665,7 @@ TEST_F(MissionSM, L3_placed_retreat_next)
   EXPECT_EQ(sm.context().objects_placed, 1);
   EXPECT_FALSE(sm.context().holding);
   EXPECT_TRUE(q.placed.count(7));
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, L4_last_object_then_done)
@@ -634,6 +674,7 @@ TEST_F(MissionSM, L4_last_object_then_done)
   to_place();
   expect(place_exec(true), "L4", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K5", MS::DONE);
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionSM, L5_fell_outside)
@@ -641,12 +682,14 @@ TEST_F(MissionSM, L5_fell_outside)
   to_place();
   expect(place_exec(false, FaultCode::F31_PLACE_MISSED), "L5", MS::SEARCH);
   EXPECT_TRUE(q.detected.count(7));
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::PlaceMissed}}));
 }
 
 TEST_F(MissionSM, L6_dropped_before_bin)
 {
   to_place();
   expect(place_exec(false, FaultCode::F22_DROPPED), "L6", MS::FAULT);
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::DroppedAtPlace}}));
 }
 
 TEST_F(MissionSM, L7_L8_L9)
@@ -659,6 +702,7 @@ TEST_F(MissionSM, L7_L8_L9)
   sm.handle(ev(EventType::MissionReset));
   to_place();
   expect(ev(EventType::Error, Module::Place), "L9", MS::FAULT);
+  EXPECT_TRUE(q.lost.empty());   // not known whether it is still held: no guess where it lies
 }
 
 // ---- FAULT ----
@@ -841,6 +885,38 @@ TEST_F(MissionFlow, S13_holding_in_route_goes_from_bin_front_to_bin_front)
   q.bin_known = true;                           // read
   expect(search(), "S2", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+// F10 at a bin front (the tag-only scan sees no objects) while holding: the held object still has to go somewhere.
+TEST_F(MissionFlow, S2_after_empty_bin_front_scan_when_the_tags_are_read)
+{
+  q.gripper = true;  // holding, bins unread (as after S12 -> C7 -> K5)
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  drive_and_scan();
+  q.bins_ok = true;  // the tags were read on the way in, the scan itself saw nothing (simulated seed 5)
+  q.bin_known = true;
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S2", MS::PATH_PLANNING);   // was E2: home holding it
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
+}
+
+TEST_F(MissionFlow, S13_after_empty_bin_front_scan_when_the_held_bin_is_unknown)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  drive_and_scan();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S13", MS::PATH_PLANNING);   // was S5: back along the route
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+}
+
+TEST_F(MissionSM, S1_recorded_object_after_empty_scan_out_of_the_route)
+{
+  to_search();       // bins known from the start: deliver phase
+  q.pickable = true;  // recorded earlier, nothing new in this scan
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S1", MS::PATH_PLANNING);   // was S5: next viewpoint
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
 }
 
 TEST_F(MissionFlow, S14_tags_never_read_is_F30)
@@ -1053,6 +1129,7 @@ TEST_F(Swap, failed_put_down_is_not_a_place)
   EXPECT_FALSE(sm.context().dropping);
   EXPECT_EQ(sm.context().swap_target, -1);
   EXPECT_EQ(sm.context().objects_placed, 0);
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::PutDownFailed}}));   // near the put-down point, not at a bin
 }
 
 TEST_F(Swap, hardware_leaving_run_during_put_down_clears_it)
@@ -1065,6 +1142,106 @@ TEST_F(Swap, hardware_leaving_run_during_put_down_clears_it)
   expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
   EXPECT_FALSE(sm.context().dropping);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+// ---- room to turn: put the held object down behind (X4, X5; turn_clearance.hpp) ----
+
+class TurnRoom : public MissionSM
+{
+protected:
+  // planning_master's answer instead of a plan: an object lies within the turning circle, no room ahead.
+  Event put_down()
+  {
+    auto e = plan(false);
+    e.put_down = true;
+    e.detail = "object 9 lies 0.25 m away, within the turning circle, no room ahead";
+    return e;
+  }
+  // Holding object 7 on the way to its bin.
+  void to_bin_planning()
+  {
+    to_retreat_holding();
+    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    ASSERT_EQ(sm.context().task.kind, TaskKind::Bin);
+  }
+};
+
+TEST_F(TurnRoom, X4_X5_put_down_behind_then_the_next_task)
+{
+  to_bin_planning();
+  EXPECT_TRUE(sm.may_put_down_to_turn());
+  expect(put_down(), "X4", MS::PLACE);
+  EXPECT_TRUE(sm.context().dropping);
+  EXPECT_EQ(sm.context().swap_target, -1);
+  EXPECT_EQ(sm.context().swaps, 0);            // not a swap: the swap budget stays
+  EXPECT_FALSE(sm.may_put_down_to_turn());     // dropping now
+  expect(place_exec(true), "X5", MS::PATH_TRACKING);
+  EXPECT_TRUE(q.dropped.count(7));
+  EXPECT_FALSE(q.placed.count(7));
+  EXPECT_FALSE(sm.context().holding);
+  EXPECT_EQ(sm.context().objects_placed, 0);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Retreat);
+  EXPECT_EQ(sm.context().after_retreat, AfterRetreat::Next);
+  // Backed away from it: the next task as after any retreat (the object put down is pickable again).
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(sm.context().task.target_id, 7);
+  EXPECT_TRUE(q.lost.empty());   // put down where planned: position known, coverage kept
+}
+
+TEST_F(TurnRoom, X4_once_per_object)
+{
+  to_bin_planning();
+  expect(put_down(), "X4", MS::PLACE);
+  expect(place_exec(true), "X5", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  expect(pick_exec(true), "C7", MS::PATH_TRACKING);   // object 7 again
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  EXPECT_FALSE(sm.may_put_down_to_turn());
+  EXPECT_FALSE(sm.handle(put_down()).has_value());   // not again: planning_master backs up or plans instead
+  EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+}
+
+TEST_F(TurnRoom, put_down_ignored_when_empty_handed)
+{
+  to_planning_object();
+  EXPECT_FALSE(sm.may_put_down_to_turn());
+  EXPECT_FALSE(sm.handle(put_down()).has_value());
+  EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+}
+
+TEST_F(TurnRoom, failed_put_down_is_a_place_failure)
+{
+  to_bin_planning();
+  expect(put_down(), "X4", MS::PLACE);
+  expect(place_exec(false, FaultCode::F22_DROPPED), "L6", MS::FAULT);
+  EXPECT_FALSE(sm.context().dropping);
+  EXPECT_FALSE(sm.context().holding);
+  EXPECT_EQ(sm.context().objects_placed, 0);
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::PutDownFailed}}));
+}
+
+TEST_F(TurnRoom, put_down_that_falls_over_is_searched_near_the_put_down_point)
+{
+  to_bin_planning();
+  expect(put_down(), "X4", MS::PLACE);
+  expect(place_exec(false, FaultCode::F31_PLACE_MISSED), "L5", MS::SEARCH);
+  EXPECT_TRUE(q.detected.count(7));
+  EXPECT_EQ(q.lost, (LostList{{7, LostCause::PutDownFailed}}));
+}
+
+TEST_F(Swap, X1_swap_still_ends_with_X2_X3)
+{
+  q.blocker = 9;
+  to_bin_without_path();
+  expect(plan(false), "X1", MS::PLACE);
+  expect(place_exec(true), "X2", MS::PATH_TRACKING);
+  EXPECT_EQ(sm.context().after_retreat, AfterRetreat::Blocker);
+  EXPECT_TRUE(sm.context().turn_drops.empty());   // a swap is not counted as a put-down for turning
+  EXPECT_TRUE(q.lost.empty());
 }
 
 TEST_F(MissionFlow, E1_unreachable_frontiers_use_their_own_budget)
@@ -1268,4 +1445,38 @@ TEST_F(DriveDetect, object_lost_at_pick_triggers_a_scan)
   e.stage = CheckStage::Check;
   e.reason = CheckReason::NotFound;
   expect(e, "C3", MS::SEARCH);                              // not where it was recorded: scan
+}
+
+TEST_F(DriveDetect, dropped_object_is_looked_for_after_recovery)
+{
+  q.bins_ok = true;
+  q.pickable = true;
+  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "K2", MS::PICK);
+  auto picked = ev(EventType::PickResult, Module::Pick);
+  picked.stage = CheckStage::Execute;
+  picked.success = true;
+  expect(picked, "C7", MS::PATH_TRACKING);
+  expect(ev(EventType::GripLost), "G2", MS::FAULT);
+  auto recovered = ev(EventType::RecoveryResult, Module::Recovery);
+  recovered.success = true;
+  expect(recovered, "R1", MS::SEARCH);                      // where it fell, although scans at stops are off
+}
+
+TEST_F(DriveDetect, other_faults_recover_without_a_scan)
+{
+  q.bins_ok = true;
+  q.pickable = true;
+  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(arrived(), "K2", MS::PICK);
+  auto e = ev(EventType::PickResult, Module::Pick);
+  e.stage = CheckStage::Check;
+  e.reason = CheckReason::NoView;
+  expect(e, "C13", MS::FAULT);
+  auto recovered = ev(EventType::RecoveryResult, Module::Recovery);
+  recovered.success = true;
+  expect(recovered, "S1", MS::PATH_PLANNING);               // R1 decides from the records: the same object again
+  EXPECT_EQ(sm.context().task.target_id, 7);
 }

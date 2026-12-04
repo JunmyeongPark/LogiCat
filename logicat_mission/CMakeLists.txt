@@ -32,6 +32,7 @@ add_library(${PROJECT_NAME}_core
   src/planning/coverage.cpp
   src/planning/path_planner.cpp
   src/planning/path_tracker.cpp
+  src/planning/turn_clearance.cpp
   src/tasks/arm_motion.cpp
   src/tasks/floor_geometry.cpp
   src/tasks/search.cpp
@@ -82,6 +83,9 @@ if(BUILD_TESTING)
   # Camera coverage and frontier goals of the explore phase (docs/mission-flow.md).
   ament_add_gtest(test_coverage test/test_coverage.cpp)
   target_link_libraries(test_coverage ${PROJECT_NAME}_core)
+
+  ament_add_gtest(test_turn_clearance test/test_turn_clearance.cpp)
+  target_link_libraries(test_turn_clearance ${PROJECT_NAME}_core)
   # Mission flow on three virtual mazes with a faked world (docs/mission-flow.md).
   ament_add_gtest_executable(sim_mission_flow test/sim_mission_flow.cpp)
   target_link_libraries(sim_mission_flow ${PROJECT_NAME}_core)

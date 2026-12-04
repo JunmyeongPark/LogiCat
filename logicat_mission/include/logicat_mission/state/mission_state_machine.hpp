@@ -30,6 +30,9 @@ public:
   virtual bool gripper_holds_object() const = 0;         // measured (D7)
   virtual void mark_unreachable(int32_t object_id, const std::string & why) = 0;
   virtual void mark_detected(int32_t object_id) = 0;     // moved, dropped or fell: position must be found again
+  // After mark_detected, when the object may now lie somewhere else: the floor around where it may be counts as not
+  // seen again, so the camera looks there again (coverage, frontier goals). Only for failures that can move an object.
+  virtual void object_lost(int32_t object_id, LostCause cause) = 0;
   virtual void mark_picked(int32_t object_id) = 0;
   virtual void mark_placed(int32_t object_id) = 0;
   virtual void forget_bin(int32_t bin_index) = 0;
@@ -82,6 +85,10 @@ public:
   // Apply one event. Returns the transition taken, or nothing when the event is ignored
   // (no matching row, or a result of an older request: rule 9.2.2-1).
   std::optional<Transition> handle(const Event & e);
+
+  // X4 allowed: holding a known object that was not put down to make room for a turn before (once per object, so
+  // putting it down and picking it up again cannot repeat). planning_master asks before it sends put_down.
+  bool may_put_down_to_turn() const;
 
 private:
   std::optional<Transition> go(uint8_t to, const std::string & row, const std::string & reason, bool cancel = false);

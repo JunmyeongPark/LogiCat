@@ -42,6 +42,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   if (variants_.empty()) {
     variants_.push_back(0.0);
   }
+  approach_turn_ = node_.declare_parameter("target_planner.approach_turn_deg", approach_turn_ * 180.0 / M_PI) *
+    M_PI / 180.0;
 
   const auto vp = node_.declare_parameter("target_planner.viewpoints", std::vector<double>{});  // x, y, yaw_deg ...
   for (size_t i = 0; i + 2 < vp.size(); i += 3) {
@@ -88,7 +90,16 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   block_radius_ = node_.declare_parameter("target_planner.block_radius", block_radius_);
   block_detour_ = node_.declare_parameter("target_planner.block_detour", block_detour_);
   drop_x_ = node_.declare_parameter("place.floor_x", drop_x_);
-  const auto home = node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
+  // Where a lost object may lie (object_lost, docs/coverage-invalidation-design.md 3).
+  lost_area_.pick_radius = node_.declare_parameter("target_planner.lost_radius_pick", lost_area_.pick_radius);
+  lost_area_.carry_radius = node_.declare_parameter("target_planner.lost_radius_carry", lost_area_.carry_radius);
+  lost_area_.carry_drop_x = node_.declare_parameter("target_planner.carry_drop_x", lost_area_.carry_drop_x);
+  lost_area_.place_radius = node_.declare_parameter("target_planner.lost_radius_place", lost_area_.place_radius);
+  lost_area_.put_down_radius =
+    node_.declare_parameter("target_planner.lost_radius_put_down", lost_area_.put_down_radius);
+  lost_area_.bin_distance = bin_distance_;
+  lost_area_.floor_x = drop_x_;
+  const auto home =node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
   if (home.size() >= 3) {
     home_param_ = Pose2D{home[0], home[1], home[2] * M_PI / 180.0};
   }
@@ -146,7 +157,12 @@ int32_t TargetPlanner::add_sighting(const Sighting & s)
         o.posture = s.posture;
         o.height = s.height;
         o.confidence = s.confidence;
-        lost_.erase(id);
+        // A decided sighting (this branch) confirms it: a lost object (mark_detected left it DETECTED) can be picked
+        // at once instead of being looked at again from closer first (S3).
+        if (o.status == FloorObject::STATUS_DETECTED) {
+          o.status = FloorObject::STATUS_CONFIRMED;
+        }
+        found_again(id);
       } else {
         RCLCPP_WARN(node_.get_logger(), "object %d (%s) seen again %.2f m away with lower confidence: ignored",
           id, o.object_class.c_str(), d);
@@ -172,7 +188,7 @@ int32_t TargetPlanner::add_sighting(const Sighting & s)
     return o.id;
   }
   auto & o = objects_[best];
-  lost_.erase(best);
+  found_again(best);
   o.pose.pose.position.x = s.x;
   o.pose.pose.position.y = s.y;
   if (decided && (o.object_class == FloorObject::CLASS_UNKNOWN || s.confidence >= o.confidence)) {
@@ -299,7 +315,14 @@ void TargetPlanner::update_position(int32_t object_id, double x, double y)
   if (it != objects_.end()) {
     it->second.pose.pose.position.x = x;
     it->second.pose.pose.position.y = y;
-    lost_.erase(object_id);
+    found_again(object_id);
+  }
+}
+
+void TargetPlanner::found_again(int32_t object_id)
+{
+  if (lost_.erase(object_id) && frontiers_) {
+    frontiers_->object_found(object_id);
   }
 }
 
@@ -318,6 +341,20 @@ std::optional<RecycleBin> TargetPlanner::bin(int32_t index) const
     return std::nullopt;
   }
   return bins_[index];
+}
+
+std::vector<ClearanceObject> TargetPlanner::floor_objects() const
+{
+  std::vector<ClearanceObject> out;
+  for (const auto & [id, o] : objects_) {
+    if (lost_.count(id) || id == held_ || o.status == FloorObject::STATUS_PICKED ||
+      o.status == FloorObject::STATUS_PLACED)
+    {
+      continue;
+    }
+    out.push_back(ClearanceObject{id, o.pose.pose.position.x, o.pose.pose.position.y});
+  }
+  return out;
 }
 
 size_t TargetPlanner::objects_found() const
@@ -380,7 +417,16 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
         const double oy = o->pose.pose.position.y;
         const auto r = robot_.pose();
         const double base = r ? std::atan2(oy - r->y, ox - r->x) : 0.0;
-        const double yaw = wrap(base + variant(t.attempt));
+        double yaw = wrap(base + variant(t.attempt));
+        // In a corner only a narrow fan of headings fits the footprint: turn to the nearest one on the map (walls,
+        // boxes) rather than plan into the wall (p3_hidden). None near: as before, the planner says no (P2).
+        if (approach_free_ && approach_turn_ > 0.0) {
+          if (const auto h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, approach_free_,
+              approach_turn_))
+          {
+            yaw = wrap(*h);
+          }
+        }
         return Pose2D{ox - reach_x_ * std::cos(yaw), oy - reach_x_ * std::sin(yaw), yaw};
       }
     case TaskKind::Bin: {
@@ -508,6 +554,25 @@ void TargetPlanner::mark_detected(int32_t object_id)
   }
 }
 
+void TargetPlanner::object_lost(int32_t object_id, LostCause cause)
+{
+  std::optional<std::pair<double, double>> recorded;
+  if (const auto o = object(object_id)) {
+    recorded = std::make_pair(o->pose.pose.position.x, o->pose.pose.position.y);
+  }
+  const auto area = lost_area(cause, robot_.pose(), recorded, lost_area_);
+  if (!area) {
+    RCLCPP_WARN(node_.get_logger(), "object %d %s: no robot pose or record, coverage kept", object_id,
+      lost_cause_name(cause));
+    return;
+  }
+  RCLCPP_INFO(node_.get_logger(), "object %d %s: look again within %.2f m of (%.2f, %.2f)", object_id,
+    lost_cause_name(cause), area->radius, area->x, area->y);
+  if (frontiers_) {
+    frontiers_->forget_seen(area->x, area->y, area->radius, object_id);
+  }
+}
+
 void TargetPlanner::mark_picked(int32_t object_id)
 {
   auto it = objects_.find(object_id);
@@ -515,6 +580,9 @@ void TargetPlanner::mark_picked(int32_t object_id)
     it->second.status = FloorObject::STATUS_PICKED;
   }
   held_ = object_id;
+  // Not an obstacle any more: tell the costmap now, not at the next timer tick (up to 0.5 s). The next plan starts
+  // right here (a failed retreat, K10, plans 0.1 s later), and the old spot sits under the turning footprint.
+  publish_obstacles();
 }
 
 void TargetPlanner::mark_placed(int32_t object_id)
@@ -526,6 +594,7 @@ void TargetPlanner::mark_placed(int32_t object_id)
   if (held_ == object_id) {
     held_ = -1;
   }
+  publish_obstacles();
 }
 
 void TargetPlanner::forget_bin(int32_t bin_index)
@@ -742,6 +811,7 @@ void TargetPlanner::mark_dropped(int32_t object_id)
   if (held_ == object_id) {
     held_ = -1;
   }
+  publish_obstacles();  // an obstacle again, where it now lies
 }
 
 bool TargetPlanner::frontier_left() const

@@ -1,0 +1,90 @@
+// Room to turn before a plan (docs/mission-flow.md "회전 여유").
+//
+// Turning on the spot, the footprint's rear corners swing out to hypot(0.21, 0.158) = 0.263 m from base_link,
+// and almost as far when the robot turns while it starts to drive. Floor objects are lower than the LiDAR: the
+// collision monitor does not see them and MPPI checks the centre only (nav2.yaml), and the planner's footprint
+// check starts 0.10 m along the path. So the turn at the start of a path swept a recorded object lying within that
+// circle (docs/sm-scenario-random.md finding 4). Before a plan the robot first drives straight until no recorded
+// object lies within `radius`:
+//   1. forward, when the way ahead is free (the object lies behind or beside);
+//   2. else, holding an object that may be put down: back up, turn around, put it down there (on the way it came)
+//      and back away from it (X4; the state machine allows it once per object);
+//   3. else backward: the way it came is clean;
+//   4. else nothing (plan as before, and say so).
+// Straight moves are checked on the SLAM map (walls, boxes) and against the recorded objects.
+// Pure logic without ROS, unit tested in test/test_turn_clearance.cpp.
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include "logicat_mission/state/mission_types.hpp"
+
+namespace logicat_mission
+{
+
+struct TurnClearanceParams
+{
+  double radius{0.33};          // m from base_link: footprint corner 0.263 + object 0.05 + margin 0.02
+  double footprint_back{0.21};  // nav2.yaml footprint about base_link
+  double footprint_front{0.10};
+  double footprint_half_width{0.158};
+  double object_radius{0.05};   // target_planner.obstacle_radius
+  double extra{0.03};           // m driven beyond the shortest straight move
+  double max_forward{0.40};
+  double max_backward{0.50};
+  double drop_ahead{0.16};      // place.floor_x: put-down point ahead of base_link after turning around
+  double retreat{0.20};         // path_tracker.retreat_distance: backed up after the put-down (X2, X5)
+  double step{0.02};            // m between checked poses
+};
+
+struct ClearanceObject
+{
+  int32_t id{-1};
+  double x{0.0};
+  double y{0.0};
+};
+
+enum class ClearMove : uint8_t {None, Forward, Backward, PutDown, Blocked};
+
+struct TurnClearance
+{
+  ClearMove move{ClearMove::None};
+  double distance{0.0};         // m to drive straight first (PutDown: to back up before turning around)
+  int32_t object_id{-1};        // nearest counted object within the turning circle
+  double object_distance{0.0};  // its distance from base_link [m]
+};
+
+// The footprint at this pose stays off walls and boxes on the map.
+using PoseFree = std::function<bool(const Pose2D &)>;
+
+// What to do before planning from `robot`. `objects`: recorded floor objects (not the held one). `target_id`:
+// the object the next task drives to; it does not count while it lies straight ahead (the robot drives at it).
+// `may_put_down`: holding an object that may be put down to make room (X4).
+TurnClearance turn_clearance(
+  const Pose2D & robot, const std::vector<ClearanceObject> & objects, int32_t target_id, bool may_put_down,
+  const PoseFree & free, const TurnClearanceParams & p = TurnClearanceParams());
+
+// Before a put-down behind (X1, X4: turn around, put the held object down drop_ahead ahead, back up retreat): how
+// far to back up first so that the turn there, and the next turn after the retreat, keep every object (and the
+// put-down one) outside the turning circle. 0 when it is fine where the robot stands; nothing when no backing up
+// up to max_backward does it.
+std::optional<double> put_down_backup(
+  const Pose2D & robot, const std::vector<ClearanceObject> & objects, const PoseFree & free,
+  const TurnClearanceParams & p = TurnClearanceParams());
+
+const char * clear_move_name(ClearMove m);
+
+// Room for an approach (docs/sm-scenario-random.md, p3_hidden): heading from which to drive at an object at
+// (ox, oy), the footprint facing it off walls and boxes at every distance from `near` (the pick pose, reach_x) to
+// `far` (where the planner's path ends, reach_x + approach_lead). `wanted` first, then wanted +-step, +-2 step, ...
+// up to +-max_turn; nothing when none fits. In a corner only a narrow fan fits (p3_hidden bottle: 120..135 deg),
+// which the approach variants (30 deg apart) hit only by chance.
+std::optional<double> approach_heading(
+  double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
+  double step = 5.0 * M_PI / 180.0, double sample = 0.02);
+
+}  // namespace logicat_mission

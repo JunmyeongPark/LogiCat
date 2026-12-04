@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 
@@ -92,6 +93,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   to.place = declare_parameter("timeouts.place", to.place);
   to.recovery = declare_parameter("timeouts.recovery", to.recovery);
   to.turn = declare_parameter("timeouts.turn", to.turn);
+  to.clear_move = declare_parameter("timeouts.clear_move", to.clear_move);
   grip_lost_time_ = declare_parameter("grip.lost_time", grip_lost_time_);
 
   // Order matters: later modules read parameters declared by earlier ones (grip.*, search.*, perception.*).
@@ -106,8 +108,27 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
   coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
   targets_->set_frontier_source(coverage_.get());
+  targets_->set_approach_check([this](const Pose2D & p) {return coverage_->footprint_clear(p);},
+    planner_->config().approach_lead);
+  // Views while driving: the arm is in the drive pose (empty-handed; the observation pose since 2026-12-04) or in the
+  // carry pose (holding). Mark the polygon of the pose the arm is in now, nothing while it moves between poses.
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
-      coverage_->add_view(tf, v == ViewKind::Drive);
+      if (v != ViewKind::Drive) {
+        coverage_->add_view(tf, false);
+        return;
+      }
+      std::vector<double> joints;
+      for (const char * name : {"joint1", "joint2", "joint3", "joint4"}) {
+        const auto q = robot_->joint(name);
+        if (!q) {
+          return;
+        }
+        joints.push_back(*q);
+      }
+      const auto polygon = coverage_->drive_polygon(joints, arm_->observe_pose());
+      if (polygon != ViewPolygon::None) {
+        coverage_->add_view(tf, polygon == ViewPolygon::Drive);
+      }
     });
   const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
   if (drive_rate > 0.0) {
@@ -117,6 +138,24 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   }
   pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);
   place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_);
+
+  // Room to turn (turn_clearance.hpp): the footprint of the coverage map (nav2.yaml), the object ring of the
+  // obstacle cloud, the put-down point and the retreat after it.
+  auto & tp = turn_params_;
+  turn_clearance_on_ = declare_parameter("turn_clearance.enabled", turn_clearance_on_);
+  tp.footprint_back = get_parameter("coverage.footprint_back").as_double();
+  tp.footprint_front = get_parameter("coverage.footprint_front").as_double();
+  tp.footprint_half_width = get_parameter("coverage.footprint_half_width").as_double();
+  tp.object_radius = get_parameter("target_planner.obstacle_radius").as_double();
+  tp.radius = std::hypot(tp.footprint_back, tp.footprint_half_width) + tp.object_radius +
+    declare_parameter("turn_clearance.margin", 0.02);
+  tp.extra = declare_parameter("turn_clearance.extra", tp.extra);
+  tp.max_forward = declare_parameter("turn_clearance.max_forward", tp.max_forward);
+  tp.max_backward = declare_parameter("turn_clearance.max_backward", tp.max_backward);
+  tp.drop_ahead = get_parameter("place.floor_x").as_double();
+  tp.retreat = tracker_->config().retreat_distance;
+  RCLCPP_INFO(get_logger(), "room to turn: %s, objects closer than %.3f m are moved out first",
+    turn_clearance_on_ ? "on" : "off", tp.radius);
 
   // hw.run / hw.not_run are edges of the hardware state (9.2.1).
   hw_sub_ = create_subscription<HwState>(
@@ -264,12 +303,18 @@ void PlanningMaster::enter(const Transition & t)
             planner_->start(id, g, kind == TaskKind::Object || kind == TaskKind::Bin);
             arm_deadline(Module::Plan, timeouts_.plan);
           };
-        if (c.unstick) {  // K6, P6: rotate free first, plan even if that fails
-          arm_deadline(Module::Plan, timeouts_.unstick);
-          tracker_->unstick(plan);
-        } else {
-          plan();
-        }
+        auto unstick_then_plan = [this, id, plan]() {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+              return;
+            }
+            if (sm_->context().unstick) {  // K6, P6: rotate free first, plan even if that fails
+              arm_deadline(Module::Plan, timeouts_.unstick);
+              tracker_->unstick(plan);
+            } else {
+              plan();
+            }
+          };
+        make_room_to_turn(id, unstick_then_plan);
         break;
       }
 
@@ -297,23 +342,8 @@ void PlanningMaster::enter(const Transition & t)
       break;
 
     case MissionState::PLACE:
-      if (c.dropping) {  // X1: turn around, put the held object down behind
-        arm_deadline(Module::Place, timeouts_.place + timeouts_.turn);
-        tracker_->turn_around([this, id](bool ok, const std::string & why) {
-            if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
-              return;
-            }
-            if (!ok) {
-              Event e;
-              e.type = EventType::Error;
-              e.module = Module::Place;
-              e.request_id = id;
-              e.detail = "turn around before the put-down: " + why;
-              post(e);
-              return;
-            }
-            place_->start_drop(id, targets_->held_object());
-          });
+      if (c.dropping) {  // X1, X4: (back up,) turn around, put the held object down behind
+        put_down_behind(id);
       } else {
         place_->start(id, targets_->held_object(), c.task.target_id);
         arm_deadline(Module::Place, timeouts_.place);
@@ -339,6 +369,113 @@ void PlanningMaster::enter(const Transition & t)
     default:  // WAIT: nothing (G1, G3 cancelled the requests)
       break;
   }
+}
+
+// ---- room to turn (turn_clearance.hpp, docs/mission-flow.md) ---------------------------------------------------
+
+void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
+{
+  const auto r = robot_->pose();
+  if (!turn_clearance_on_ || !r) {
+    next();
+    return;
+  }
+  const auto & c = sm_->context();
+  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  auto tc = turn_clearance(*r, targets_->floor_objects(), c.task.kind == TaskKind::Object ? c.task.target_id : -1,
+    sm_->may_put_down_to_turn(), free, turn_params_);
+  if ((tc.move == ClearMove::Forward || tc.move == ClearMove::Backward) && clear_failed_at_ &&
+    std::hypot(r->x - clear_failed_at_->x, r->y - clear_failed_at_->y) < 0.02 &&
+    std::abs(std::remainder(r->yaw - clear_failed_at_->yaw, 2.0 * M_PI)) < 0.05)
+  {
+    tc.move = ClearMove::Blocked;  // refused from this very pose already: not again for every approach direction
+  }
+  const std::string what = "object " + std::to_string(tc.object_id) + " lies " +
+    std::to_string(tc.object_distance).substr(0, 4) + " m away, within the turning circle";
+  switch (tc.move) {
+    case ClearMove::None:
+      next();
+      return;
+    case ClearMove::Blocked:
+      RCLCPP_WARN(get_logger(), "%s: no room to move straight, plan anyway (a turn here may sweep it)",
+        what.c_str());
+      next();
+      return;
+    case ClearMove::PutDown: {  // X4
+        RCLCPP_INFO(get_logger(), "%s, no room ahead while holding: put the held object down behind", what.c_str());
+        Event e;
+        e.type = EventType::PlanResult;
+        e.module = Module::Plan;
+        e.request_id = id;
+        e.put_down = true;
+        e.detail = what + ", no room ahead";
+        post(e);
+        return;
+      }
+    default: {
+        const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
+        RCLCPP_INFO(get_logger(), "%s: drive %s %.2f m before planning", what.c_str(),
+          clear_move_name(tc.move), tc.distance);
+        arm_deadline(Module::Plan, timeouts_.clear_move);
+        tracker_->drive_straight(d, [this, id, next, at = *r](bool ok, const std::string & why) {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+              return;
+            }
+            if (!ok) {
+              RCLCPP_WARN(get_logger(), "room to turn: %s, plan anyway", why.c_str());
+              clear_failed_at_ = at;
+            }
+            next();
+          });
+      }
+  }
+}
+
+void PlanningMaster::put_down_behind(uint64_t id)
+{
+  double back = 0.0;
+  const auto r = robot_->pose();
+  if (turn_clearance_on_ && r) {
+    const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+    if (const auto b = put_down_backup(*r, targets_->floor_objects(), free, turn_params_)) {
+      back = *b;
+    } else {
+      RCLCPP_WARN(get_logger(), "put-down: no room to back up for the turn, turn where the robot stands");
+    }
+  }
+  arm_deadline(Module::Place, timeouts_.place + timeouts_.turn + (back > 0.0 ? timeouts_.clear_move : 0.0));
+  auto turn_and_drop = [this, id]() {
+      tracker_->turn_around([this, id](bool ok, const std::string & why) {
+          if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+            return;
+          }
+          if (!ok) {
+            Event e;
+            e.type = EventType::Error;
+            e.module = Module::Place;
+            e.request_id = id;
+            e.detail = "turn around before the put-down: " + why;
+            post(e);
+            return;
+          }
+          place_->start_drop(id, targets_->held_object());
+        });
+    };
+  if (back <= 0.0) {
+    turn_and_drop();
+    return;
+  }
+  RCLCPP_INFO(get_logger(), "put-down: back up %.2f m first, so the turn and the retreat keep clear of the objects",
+    back);
+  tracker_->drive_straight(-back, [this, id, turn_and_drop](bool ok, const std::string & why) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+        return;
+      }
+      if (!ok) {
+        RCLCPP_WARN(get_logger(), "put-down: back up %s, turn where the robot stands", why.c_str());
+      }
+      turn_and_drop();
+    });
 }
 
 // FAULT entry: arm to the carry pose if holding (keep the object), else to the drive pose.
