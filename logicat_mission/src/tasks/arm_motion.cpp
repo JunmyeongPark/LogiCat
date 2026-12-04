@@ -27,6 +27,7 @@ ArmMotion::ArmMotion(rclcpp::Node & node, RobotState & robot)
   drive_ = pose_param(node_, "arm.drive_pose", drive_);
   observe_ = pose_param(node_, "arm.observe_pose", observe_);
   carry_ = pose_param(node_, "arm.carry_pose", carry_);
+  bin_look_ = pose_param(node_, "arm.bin_look_pose", bin_look_);
   speed_ = node_.declare_parameter("arm.speed", speed_);
   min_duration_ = node_.declare_parameter("arm.min_duration", min_duration_);
   gripper_joint_ = node_.get_parameter("grip.joint").as_string();
@@ -40,6 +41,13 @@ void ArmMotion::move(const std::vector<double> & joints, Done done)
 void ArmMotion::observe(double joint1, Done done)
 {
   auto j = observe_;
+  j[0] = joint1;
+  move(j, std::move(done));
+}
+
+void ArmMotion::look_for_bins(double joint1, Done done)
+{
+  auto j = bin_look_;
   j[0] = joint1;
   move(j, std::move(done));
 }

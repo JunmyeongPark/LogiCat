@@ -4,7 +4,7 @@
        where it is at power-on). Also the start pose of mock_components and Isaac (sim/scene.py ARM_READY).
        joint1-4 [rad]. -->
   <xacro:property name="arm_ready" value="${[0.0, -1.0, 0.7, 0.3]}"/>
-  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false joint4_lower:=${-pi*0.57}">
+  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-pi*0.3, pi*0.5], [-pi*0.57, pi*0.65]]}">
     <xacro:unless value="${use_sim}">
       <ros2_control name="${name}" type="system">
         <hardware>
@@ -23,11 +23,15 @@
             <param name="dxl_joints_profile_velocity">80</param>  <!-- about 1.9 rad/s; low acceleration keeps it smooth like the parking move -->
             <param name="dxl_gripper_profile_acceleration">20</param>
             <param name="dxl_gripper_profile_velocity">200</param>
-            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Not applied on this robot: motor zero
-                 is the URDF zero (front). Checked by eye 2026-12-03: folded arm along the base x axis (elbow
-                 behind) at joint1 tick 2020 (-2.5 deg); 2026-12-01 rest read 2.0 deg. Another robot may need
-                 the offset (per-robot value; main 5095c38 had pi/2 for joint1 and -0.733 for joint4). -->
-            <param name="joint_position_offsets">0.0 0.0 0.0 0.0</param>
+            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero, per robot (launch argument robot):
+                 team (default): joint1 motor mounted 90 deg turned (front = 270 deg), joint4 horn one 8-bolt
+                   hole (42 deg) off (tools/calibrate_zero.py, 2026-12-03): pi/2 0 0 -0.733.
+                 mine: assembled as shipped, motor zero = URDF zero (folded arm along the base x axis at joint1
+                   tick 2020, 2026-12-03; observe-pose wrist image matched the FK without offsets): 0 0 0 0.
+                 Joint values everywhere else (observe pose, limits, Isaac) are URDF geometry and the same on both. -->
+            <xacro:property name="robot_name" value="$(arg robot)"/>
+            <xacro:if value="${robot_name not in ['team', 'mine'] and xacro.fatal('robot must be team or mine, got: ' + robot_name)}"/>
+            <param name="joint_position_offsets">${'1.5707963 0.0 0.0 -0.733' if robot_name == 'team' else '0.0 0.0 0.0 0.0'}</param>
             <!-- Real robot only: after activation the arm moves from wherever it rests to the ready pose
                  (MoveIt "home"). Before torque off it passes through ready and folds to just above the
                  pose it settles in without torque (joint2 -119.5 deg, joint3 +87.8 deg measured). -->
@@ -93,7 +97,7 @@
             <param name="initial_value">0.0</param>
           </state_interface>
         </sensor>
-        <xacro:arm_interfaces prefix="${prefix}" joint4_lower="${joint4_lower}"/>
+        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}"/>
         <joint name="${prefix}gripper_right_joint">
           <state_interface name="position">
             <param name="initial_value">-0.003</param>
@@ -121,7 +125,7 @@
           <param name="joint_states_topic">/isaac/joint_states</param>
           <param name="trigger_joint_command_threshold">-1</param>
         </hardware>
-        <xacro:arm_interfaces prefix="${prefix}" joint4_lower="${joint4_lower}"/>
+        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}"/>
       </ros2_control>
     </xacro:if>
   </xacro:macro>
@@ -153,13 +157,13 @@
   </xacro:macro>
   <!-- Arm position initial values = the driving pose (arm_ready); gripper at its lower limit. Used by
        mock_components and by the Isaac topic system until the first /isaac/joint_states; the real hardware
-       reads its encoders. joint2 min and joint3 max are wider than OMX (-0.57 pi, 0.44 pi) so that the rest
-       pose (arm_rest_positions) is inside the limits; same values in open_manipulator_x.urdf.xacro. -->
-  <xacro:macro name="arm_interfaces" params="prefix joint4_lower">
+       reads its encoders. Position limits per robot (arm_limits, turtlebot3_manipulation.urdf.xacro), the same
+       values as the URDF joints so direct trajectories are limited too. -->
+  <xacro:macro name="arm_interfaces" params="prefix arm_limits">
     <joint name="${prefix}joint1">
       <command_interface name="position">
-        <param name="min">${-pi*0.9}</param>
-        <param name="max">${pi*0.9}</param>
+        <param name="min">${arm_limits[0][0]}</param>
+        <param name="max">${arm_limits[0][1]}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[0]}</param>
@@ -170,8 +174,8 @@
     </joint>
     <joint name="${prefix}joint2">
       <command_interface name="position">
-        <param name="min">${-pi*0.68}</param>
-        <param name="max">${pi*0.5}</param>
+        <param name="min">${arm_limits[1][0]}</param>
+        <param name="max">${arm_limits[1][1]}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[1]}</param>
@@ -182,8 +186,8 @@
     </joint>
     <joint name="${prefix}joint3">
       <command_interface name="position">
-        <param name="min">${-pi*0.3}</param>
-        <param name="max">${pi*0.5}</param>
+        <param name="min">${arm_limits[2][0]}</param>
+        <param name="max">${arm_limits[2][1]}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[2]}</param>
@@ -194,8 +198,8 @@
     </joint>
     <joint name="${prefix}joint4">
       <command_interface name="position">
-        <param name="min">${joint4_lower}</param>
-        <param name="max">${pi*0.65}</param>
+        <param name="min">${arm_limits[3][0]}</param>
+        <param name="max">${arm_limits[3][1]}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[3]}</param>

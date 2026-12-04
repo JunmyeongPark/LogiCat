@@ -32,7 +32,19 @@ const char * task_name(TaskKind k)
     case TaskKind::Object: return "object";
     case TaskKind::Bin: return "bin";
     case TaskKind::Retreat: return "retreat";
+    case TaskKind::Home: return "home";
     default: return "none";
+  }
+}
+
+const char * phase_name(Phase p)
+{
+  switch (p) {
+    case Phase::Route: return "route";
+    case Phase::Deliver: return "deliver";
+    case Phase::Explore: return "explore";
+    case Phase::Return: return "return";
+    default: return "?";
   }
 }
 
@@ -62,6 +74,12 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.grasp_retries = limit("limits.grasp_retries", limits.grasp_retries);
   limits.fine_approach = limit("limits.fine_approach", limits.fine_approach);
   limits.faults_per_mission = limit("limits.faults_per_mission", limits.faults_per_mission);
+  limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
+  limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
+  limits.swaps = limit("limits.swaps", limits.swaps);
+  limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
+  limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
+  limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -73,6 +91,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   to.pick = declare_parameter("timeouts.pick", to.pick);
   to.place = declare_parameter("timeouts.place", to.place);
   to.recovery = declare_parameter("timeouts.recovery", to.recovery);
+  to.turn = declare_parameter("timeouts.turn", to.turn);
   grip_lost_time_ = declare_parameter("grip.lost_time", grip_lost_time_);
 
   // Order matters: later modules read parameters declared by earlier ones (grip.*, search.*, perception.*).
@@ -85,6 +104,17 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   planner_ = std::make_unique<PathPlanner>(*this, sink, robot_->map_frame());
   tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_);
   search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
+  coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
+  targets_->set_frontier_source(coverage_.get());
+  search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
+      coverage_->add_view(tf, v == ViewKind::Drive);
+    });
+  const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
+  if (drive_rate > 0.0) {
+    drive_detect_call_ = std::make_unique<ActionCall<logicat_interfaces::action::Detect>>(
+      *this, get_parameter("perception.detect_action").as_string());
+    drive_detect_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / drive_rate), [this]() {drive_detect();});
+  }
   pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);
   place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_);
 
@@ -114,6 +144,29 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
     });
   timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this]() {tick();});
   publish_state(true);
+}
+
+void PlanningMaster::drive_detect()
+{
+  const auto & c = sm_->context();
+  if (drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING || c.task.kind == TaskKind::Retreat ||
+    tracker_->mode() != MissionState::MODE_NORMAL)
+  {
+    return;
+  }
+  logicat_interfaces::action::Detect::Goal g;
+  g.detect_bins = !targets_->bins_confirmed();
+  g.frames = 1;
+  drive_detect_busy_ = true;
+  drive_detect_call_->send(
+    g,
+    [this](const ActionCall<logicat_interfaces::action::Detect>::Result & r) {
+      drive_detect_busy_ = false;
+      if (r.result && !is_hardware_code(r.result->fault.code)) {
+        search_->register_result(*r.result, ViewKind::Drive, !targets_->bins_confirmed());
+      }
+    },
+    [this](const std::string &) {drive_detect_busy_ = false;});
 }
 
 void PlanningMaster::post(const Event & e)
@@ -180,7 +233,11 @@ void PlanningMaster::enter(const Transition & t)
 
   switch (t.to) {
     case MissionState::SEARCH:
-      search_->start(id, c.search_bins, t.row == "K1");  // K1: look again from close by, front only
+      // Bin tags are read on every scan until all materials are known (route phase).
+      // K1: a few angles in front; in front of a bin (bin check): one look for its tag; else the full scan
+      search_->start(id, c.search_bins || !targets_->bins_confirmed(),
+        t.row == "K1" ? ScanMode::Narrow : c.task.target_id >= kBinCheck && t.row == "K4" ? ScanMode::TagOnly :
+        ScanMode::Full);
       arm_deadline(Module::Search, timeouts_.search);
       break;
 
@@ -203,7 +260,8 @@ void PlanningMaster::enter(const Transition & t)
             if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
               return;
             }
-            planner_->start(id, g);
+            const auto kind = sm_->context().task.kind;
+            planner_->start(id, g, kind == TaskKind::Object || kind == TaskKind::Bin);
             arm_deadline(Module::Plan, timeouts_.plan);
           };
         if (c.unstick) {  // K6, P6: rotate free first, plan even if that fails
@@ -225,6 +283,7 @@ void PlanningMaster::enter(const Transition & t)
           targets_->set_active_object(c.task.target_id);
         }
         const double len = planner_->path_length();
+        targets_->set_last_path(planner_->path());
         tracker_->start(id, planner_->path(), len, approach);
         arm_deadline(Module::Track,
           std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
@@ -238,8 +297,27 @@ void PlanningMaster::enter(const Transition & t)
       break;
 
     case MissionState::PLACE:
-      place_->start(id, targets_->held_object(), c.task.target_id);
-      arm_deadline(Module::Place, timeouts_.place);
+      if (c.dropping) {  // X1: turn around, put the held object down behind
+        arm_deadline(Module::Place, timeouts_.place + timeouts_.turn);
+        tracker_->turn_around([this, id](bool ok, const std::string & why) {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+              return;
+            }
+            if (!ok) {
+              Event e;
+              e.type = EventType::Error;
+              e.module = Module::Place;
+              e.request_id = id;
+              e.detail = "turn around before the put-down: " + why;
+              post(e);
+              return;
+            }
+            place_->start_drop(id, targets_->held_object());
+          });
+      } else {
+        place_->start(id, targets_->held_object(), c.task.target_id);
+        arm_deadline(Module::Place, timeouts_.place);
+      }
       break;
 
     case MissionState::FAULT:
@@ -345,7 +423,7 @@ std::string PlanningMaster::state_line() const
   const auto & c = sm_->context();
   const auto s = sm_->state();
   std::ostringstream o;
-  o << "State: " << mission_state_name(s);
+  o << "State: " << mission_state_name(s) << " | phase: " << phase_name(c.phase);
   const auto object_class = [this](int32_t id) {
       const auto ob = targets_->object(id);
       return ob ? ob->object_class : std::string("?");
@@ -413,6 +491,7 @@ void PlanningMaster::publish_state(bool force)
   s.target_id = c.task.target_id;
   s.attempt = c.task.attempt;
   s.tracking_mode = tracker_->mode();
+  s.phase = static_cast<uint8_t>(c.phase);
   s.objects_found = static_cast<uint8_t>(std::min<size_t>(targets_->objects_found(), 255));
   s.objects_placed = c.objects_placed;
   s.objects_goal = c.objects_goal;

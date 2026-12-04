@@ -6,7 +6,6 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
-find_package(nav_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FaultCode.msg"
@@ -21,8 +20,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "action/Detect.action"
   "action/ExecutePick.action"
   "action/ExecutePlace.action"
-  "action/RelocateObject.action"
-  DEPENDENCIES builtin_interfaces std_msgs geometry_msgs nav_msgs
+  DEPENDENCIES builtin_interfaces std_msgs geometry_msgs
 )
 
 ament_export_dependencies(rosidl_default_runtime)

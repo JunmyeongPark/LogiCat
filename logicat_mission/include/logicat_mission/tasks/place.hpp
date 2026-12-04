@@ -25,6 +25,8 @@ public:
   Place(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
 
   void start(uint64_t request_id, int32_t object_id, int32_t bin_index);
+  // Put the held object on the floor place.floor_x ahead (bin_class "floor"), X1. Result like start().
+  void start_drop(uint64_t request_id, int32_t object_id);
   void cancel();
 
 private:
@@ -39,6 +41,7 @@ private:
   TargetPlanner & targets_;
   ActionCall<ExecutePlace> exec_;
   double exec_timeout_{0.0};
+  double floor_x_{0.16};
 
   uint64_t request_id_{0};
   bool running_{false};

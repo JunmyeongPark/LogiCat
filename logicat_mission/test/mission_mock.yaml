@@ -19,7 +19,7 @@ planning_master:
     rate: 10.0
     objects_goal: 3
     limits:                  # docs 9.4; a counter below its limit allows one more try
-      plan_attempts: 3       # approach directions per object/bin (0, +30, -30 deg)
+      plan_attempts: 8       # approach directions per object/bin (approach_variants_deg in order)
       track_replans: 2
       reobserve: 2
       grasp_retries: 3       # F21

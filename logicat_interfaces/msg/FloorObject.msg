@@ -15,8 +15,6 @@ uint8 STATUS_CONFIRMED=1    # seen again and class decided
 uint8 STATUS_PICKED=2
 uint8 STATUS_PLACED=3
 uint8 STATUS_UNREACHABLE=4
-uint8 STATUS_CLEARING=5     # blocks the path, being moved away (CLEAR_PATH)
-uint8 STATUS_RELOCATED=6    # moved behind the robot; pose = where it was put down, still to be collected
 
 int32 id
 string object_class

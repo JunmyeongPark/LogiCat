@@ -3,7 +3,7 @@
 <package format="3">
   <name>logicat_interfaces</name>
   <version>0.1.0</version>
-  <description>LogiCat mission interfaces: hardware/mission state, floor objects, recycle bins, search, detect, pick, place and relocate actions (docs/state-machine-design.md)</description>
+  <description>LogiCat mission interfaces: hardware/mission state, floor objects, recycle bins, search, detect, pick and place actions (docs/state-machine-design.md)</description>
   <maintainer email="noreply@example.com">LogiCat</maintainer>
   <license>Apache-2.0</license>
 
@@ -12,7 +12,6 @@
   <depend>builtin_interfaces</depend>
   <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
-  <depend>nav_msgs</depend>
   <exec_depend>rosidl_default_runtime</exec_depend>
   <member_of_group>rosidl_interface_packages</member_of_group>
 

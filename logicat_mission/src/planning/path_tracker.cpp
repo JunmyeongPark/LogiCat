@@ -33,6 +33,14 @@ PathTrackerConfig read_config(rclcpp::Node & node)
   c.output_topic = node.declare_parameter("path_tracker.stuck.output_topic", c.output_topic);
   c.stamped = node.declare_parameter("path_tracker.stuck.stamped", c.stamped);
   c.stuck_time = node.declare_parameter("path_tracker.stuck.time", c.stuck_time);
+  // Same service as the planner's footprint check (declared by path_planner, which is created first).
+  if (node.has_parameter("path_planner.is_path_valid_service")) {
+    c.is_path_valid_service = node.get_parameter("path_planner.is_path_valid_service").as_string();
+  }
+  c.recheck_period = node.declare_parameter("path_tracker.recheck.period", c.recheck_period);
+  c.recheck_confirm = static_cast<int>(node.declare_parameter("path_tracker.recheck.confirm",
+    static_cast<int64_t>(c.recheck_confirm)));
+  c.recheck_lookahead = node.declare_parameter("path_tracker.recheck.lookahead", c.recheck_lookahead);
   return c;
 }
 
@@ -62,6 +70,71 @@ PathTracker::PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot
         [this](T::ConstSharedPtr m) {on_output(m->linear.x, m->angular.z);});
   }
   stuck_timer_ = node_.create_wall_timer(std::chrono::milliseconds(100), [this]() {watch_stuck();});
+  valid_client_ = node_.create_client<nav2_msgs::srv::IsPathValid>(config_.is_path_valid_service);
+  if (config_.recheck_period > 0.0) {
+    recheck_timer_ = node_.create_wall_timer(
+      std::chrono::duration<double>(config_.recheck_period), [this]() {recheck_path();});
+  }
+}
+
+// ---- path re-check while driving ---------------------------------------------------------------------------
+
+// Only in NORMAL mode: in APPROACH the goal stands right at an object or a bin, whose cells may touch the
+// footprint, and the robot is slow enough for the collision monitor.
+void PathTracker::recheck_path()
+{
+  if (!following_ || mode_ != MissionState::MODE_NORMAL || recheck_pending_ || path_.poses.empty() ||
+    !valid_client_->service_is_ready())
+  {
+    return;
+  }
+  auto req = std::make_shared<nav2_msgs::srv::IsPathValid::Request>();
+  // From 0.10 m ahead of the pose nearest the robot: the poses right at the robot carry the path's heading while
+  // the robot may still be turning onto it (the collision monitor covers that).
+  req->path = path_;
+  if (const auto r = robot_.pose()) {
+    size_t near = 0;
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < path_.poses.size(); ++i) {
+      const double d = std::hypot(path_.poses[i].pose.position.x - r->x, path_.poses[i].pose.position.y - r->y);
+      if (d < best) {
+        best = d;
+        near = i;
+      }
+    }
+    size_t first = near;
+    while (first + 1 < path_.poses.size() &&
+      std::hypot(path_.poses[first].pose.position.x - r->x, path_.poses[first].pose.position.y - r->y) < 0.10)
+    {
+      ++first;
+    }
+    req->path.poses.erase(req->path.poses.begin(), req->path.poses.begin() + static_cast<long>(first));
+  }
+  req->max_cost = 254;               // same rule as the planner's footprint check
+  req->consider_unknown_as_obstacle = false;
+  req->footprint = "";
+  req->stop_at_first_collision = true;
+  req->max_lookahead_distance = config_.recheck_lookahead;
+  recheck_pending_ = true;
+  const uint64_t id = request_id_;
+  valid_client_->async_send_request(
+    req, [this, id](rclcpp::Client<nav2_msgs::srv::IsPathValid>::SharedFuture f) {
+      recheck_pending_ = false;
+      const auto res = f.get();
+      if (id != request_id_ || !following_ || mode_ != MissionState::MODE_NORMAL || !res || !res->success) {
+        return;
+      }
+      invalid_in_row_ = res->is_valid ? 0 : invalid_in_row_ + 1;
+      if (invalid_in_row_ < config_.recheck_confirm) {
+        return;
+      }
+      const std::string at = res->invalid_pose_indices.empty() ? std::string("?") :
+        std::to_string(res->invalid_pose_indices.front());
+      RCLCPP_WARN(node_.get_logger(), "path blocked ahead (pose %s of %zu): stop and replan", at.c_str(),
+        path_.poses.size());
+      follow_.cancel();
+      report(EventType::TrackResult, TrackOutcome::PathBlocked, 0, "path blocked at pose " + at);
+    });
 }
 
 // ---- following -----------------------------------------------------------------------------------------
@@ -73,6 +146,7 @@ void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, d
   running_ = true;
   path_ = path;
   use_approach_ = approach;
+  invalid_in_row_ = 0;
   stuck_reported_ = false;
   stuck_since_ = rclcpp::Time(0, 0, node_.get_clock()->get_clock_type());
   if (approach && path_length <= config_.approach_distance) {
@@ -259,6 +333,30 @@ double PathTracker::freer_side() const
 void PathTracker::unstick(std::function<void()> done)
 {
   spin(freer_side() * config_.unstick_angle, true, std::move(done));
+}
+
+void PathTracker::turn_around(std::function<void(bool, const std::string &)> done)
+{
+  auto attempt = std::make_shared<std::function<void(double, bool)>>();
+  *attempt = [this, done, attempt](double angle, bool retry) {
+      Spin::Goal g;
+      g.target_yaw = static_cast<float>(angle);
+      g.time_allowance = rclcpp::Duration::from_seconds(15.0);
+      RCLCPP_INFO(node_.get_logger(), "turn around: spin %.0f deg", angle * 180.0 / M_PI);
+      spin_.send(
+        g,
+        [this, done, attempt, angle, retry](const ActionCall<Spin>::Result & r) {
+          if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
+            done(true, "");
+          } else if (retry) {
+            (*attempt)(-angle, false);
+          } else {
+            done(false, "spin refused both ways");
+          }
+        },
+        [done](const std::string & why) {done(false, why);});
+    };
+  (*attempt)(M_PI, true);
 }
 
 void PathTracker::spin(double angle, bool retry_other_side, std::function<void()> done)
