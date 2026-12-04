@@ -129,7 +129,7 @@ LiDAR와 바퀴 odom만으로 지도를 만들고(Cartographer), Nav2로 주행�
 | `--world src/sim/worlds/project3/usd/project3_layout.usda --start 0.55 0.55 0` | 프로젝트 3 공통 맵(4.4 × 6.3 m, 내부 벽 W1~W10)과 시작 구역 |
 | `--obstacle bypass` / `blocking` | 공통 맵의 장애물 상자(우회 가능 / 공간 3 입구 막음) |
 | `--no-cameras` | D435 렌더링을 끈다. LiDAR만 쓰는 실행에서 빠르다 |
-| `--arm-pose J1 J2 J3 J4 GRIPPER` | 팔 시작 자세. 기본값은 주행 자세(0, −1.0, 0.7, 0.3 rad, 그리퍼 −0.010 m). 실물을 bringup하면 드라이버가 팔을 이 자세(`arm_ready_positions`)로 옮긴다. 접힌 휴식 자세는 `0.0353 -2.0862 1.5171 0.6865 -0.010` |
+| `--arm-pose J1 J2 J3 J4 GRIPPER` | 팔 시작 자세. 기본값은 주행 자세(0, −0.446, −1.072, 1.985 rad = 관측 자세, 그리퍼 −0.010 m. 2026-12-04 전에는 0, −1.0, 0.7, 0.3). 실물을 bringup하면 드라이버가 팔을 이 자세(`arm_ready_positions`)로 옮긴다. 접힌 휴식 자세는 `0.0353 -2.0862 1.5171 0.6865 -0.010` |
 
 공통 맵 에셋은 `~/GIT/project3_isaac_assets /project3_isaac_assets`(2026-11-29판)에서 장면에 필요한 USD·텍스처와 README, 도면만 `sim/worlds/project3/`로 옮겼습니다. 3D 프린팅 STL, 회차 추첨, 재생성 도구는 가져오지 않았습니다. 공통 맵은 SLAM·탐색 시험용이며 미션 지도가 아닙니다.
 

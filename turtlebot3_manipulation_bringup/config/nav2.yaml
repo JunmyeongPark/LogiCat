@@ -385,9 +385,11 @@ local_costmap:
       width: 3
       height: 3
       resolution: 0.03  # same as Cartographer's /map (turtlebot3_2d.lua, cartographer.launch.py)
-      # Driving pose (arm_ready) outline from the URDF (2026-12-03, wrist D435): front = gripper fingers +0.090
-      # (Pi camera +0.085, chassis +0.077), rear = arm elbow -0.205 (chassis -0.197), sides = wheels +-0.153;
-      # +1 cm front, +0.5 cm rear/sides. All heights count: costmaps and the collision monitor are 2D.
+      # Outline of the old driving pose 0 -1.0 0.7 0.3 (now mission.yaml arm.carry_pose) from the URDF (2026-12-03,
+      # wrist D435): front = gripper fingers +0.090 (Pi camera +0.085, chassis +0.077), rear = arm elbow -0.205
+      # (chassis -0.197), sides = wheels +-0.153; +1 cm front, +0.5 cm rear/sides. The driving pose since 2026-12-04
+      # (arm_ready = observation pose) stays inside the chassis (x -0.197..+0.077), so this outline covers both.
+      # All heights count: costmaps and the collision monitor are 2D.
       footprint: "[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]"
       # 2D obstacle layer: the only obstacle sensor is the planar LDS-03 scan, so a voxel grid adds work
       # (a 16-level 3D grid, also published) without any height information to store.
