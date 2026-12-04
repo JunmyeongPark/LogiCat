@@ -70,6 +70,53 @@ LOOKS = {'wall': material('wall', (0.75, 0.75, 0.78)), 'box': material('box', (0
          'floor': material('floor', (0.35, 0.35, 0.37)), 'dyn': material('dyn', (0.85, 0.2, 0.2))}
 
 
+TAG_LOOKS = {}
+
+
+def tag_look(tag):
+    """UsdPreviewSurface with the tag36h11 image (sim/assets/apriltag) as its colour."""
+    if tag not in TAG_LOOKS:
+        png = ASSETS / f'apriltag/tag36h11_{int(tag):05d}.png'
+        if not png.exists():
+            return LOOKS['tag']
+        base = f'/World/Looks/tag_{int(tag)}'
+        m = UsdShade.Material.Define(stage, base)
+        st = UsdShade.Shader.Define(stage, f'{base}/st')
+        st.CreateIdAttr('UsdPrimvarReader_float2')
+        st.CreateInput('varname', Sdf.ValueTypeNames.Token).Set('st')
+        tex = UsdShade.Shader.Define(stage, f'{base}/image')
+        tex.CreateIdAttr('UsdUVTexture')
+        tex.CreateInput('file', Sdf.ValueTypeNames.Asset).Set(str(png))
+        tex.CreateInput('sourceColorSpace', Sdf.ValueTypeNames.Token).Set('sRGB')
+        tex.CreateInput('st', Sdf.ValueTypeNames.Float2).ConnectToSource(st.ConnectableAPI(), 'result')
+        sh = UsdShade.Shader.Define(stage, f'{base}/Shader')
+        sh.CreateIdAttr('UsdPreviewSurface')
+        sh.CreateInput('diffuseColor', Sdf.ValueTypeNames.Color3f).ConnectToSource(tex.ConnectableAPI(), 'rgb')
+        sh.CreateInput('roughness', Sdf.ValueTypeNames.Float).Set(0.8)
+        m.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), 'surface')
+        TAG_LOOKS[tag] = m
+    return TAG_LOOKS[tag]
+
+
+def tag_quad(path, x, y, yaw_deg, tag, size=0.08, z=0.083):
+    """The bin's AprilTag: a size x size square (white border included), centre z above the floor, at (x, y) on the
+    bin front, facing away from the bin (-(cos yaw, sin yaw)), image upright and not mirrored for the robot."""
+    c, s_ = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+    rx, ry, h = s_ * size / 2, -c * size / 2, size / 2      # image right as seen by the robot, half size
+    mesh = UsdGeom.Mesh.Define(stage, path)
+    mesh.CreatePointsAttr([Gf.Vec3f(x - rx, y - ry, z - h), Gf.Vec3f(x + rx, y + ry, z - h),
+                           Gf.Vec3f(x + rx, y + ry, z + h), Gf.Vec3f(x - rx, y - ry, z + h)])
+    mesh.CreateFaceVertexCountsAttr([4])
+    mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    mesh.CreateNormalsAttr([Gf.Vec3f(-c, -s_, 0.0)] * 4)
+    mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
+    mesh.CreateDoubleSidedAttr(True)
+    UsdGeom.PrimvarsAPI(mesh).CreatePrimvar('st', Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex).Set(
+        [Gf.Vec2f(0, 0), Gf.Vec2f(1, 0), Gf.Vec2f(1, 1), Gf.Vec2f(0, 1)])
+    UsdShade.MaterialBindingAPI(mesh.GetPrim()).Bind(tag_look(tag))
+    return mesh
+
+
 def block(path, x0, y0, x1, y1, height, look, z0=0.0):
     c = UsdGeom.Cube.Define(stage, path)
     c.CreateSizeAttr(1.0)
@@ -80,10 +127,26 @@ def block(path, x0, y0, x1, y1, height, look, z0=0.0):
     return c
 
 
-def place(prim, x, y, yaw_deg=0.0, z=0.0):
+def place(prim, x, y, yaw_deg=0.0, z=0.0, tilt=(0.0, 0.0)):
     xf = UsdGeom.XformCommonAPI(prim)
     xf.SetTranslate(Gf.Vec3d(x, y, z))
-    xf.SetRotate(Gf.Vec3f(0, 0, yaw_deg))
+    xf.SetRotate(Gf.Vec3f(tilt[0], tilt[1], yaw_deg))   # X, then Y, then Z (yaw) about the fixed axes
+
+
+# Lying object (FloorObject.POSTURE_LYING = 2) in the prop USDs (origin at the bottom centre, long axis z, length L):
+# the tilt that lays it down, the height of its centre line above the floor, and L (to put the middle, not the
+# end, at the object's x, y). The carton lies on its broad face; its long axis is along -y after the tilt.
+LIE = {'can': ((0.0, 90.0), 0.027, 0.133), 'bottle': ((0.0, 90.0), 0.0265, 0.170),
+       'carton': ((90.0, 0.0), 0.018, 0.115)}
+
+
+def lay(prim, cls, x, y, yaw_deg):
+    tilt, z, length = LIE[cls]
+    yaw = yaw_deg - (90.0 if tilt[0] else 0.0)   # long axis along yaw_deg
+    mid = Gf.Vec3d(0.0, 0.0, length / 2)         # middle of the long axis, rotated like the prop (X, Y, then Z)
+    for axis, deg in ((Gf.Vec3d.XAxis(), tilt[0]), (Gf.Vec3d.YAxis(), tilt[1]), (Gf.Vec3d.ZAxis(), yaw)):
+        mid = Gf.Rotation(axis, deg).TransformDir(mid)
+    place(prim, x - mid[0], y - mid[1], yaw, z, tilt)
 
 
 robot_usd = args.robot
@@ -133,7 +196,7 @@ def build(world):
             block(f'/World/Wall_{i}', x0 - ox, y0 - oy, x1 - ox, y1 - oy, 0.40, 'wall')
             extras.append(f'/World/Wall_{i}')
     for i, (x0, y0, x1, y1) in enumerate(world['boxes']):
-        block(f'/World/Box_{i}', x0 - ox, y0 - oy, x1 - ox, y1 - oy, 0.205, 'box')
+        block(f'/World/Box_{i}', x0 - ox, y0 - oy, x1 - ox, y1 - oy, world.get('box_h', 0.205), 'box')
         extras.append(f'/World/Box_{i}')
     for i, b in enumerate(world['bins']):   # bins (unless the arena USD has them) and the tag on the robot side
         x, y = b['x'] - ox, b['y'] - oy
@@ -143,10 +206,8 @@ def build(world):
         if world.get('draw_bins', True):
             block(f'/World/Bin_{i}', x - hx, y - hy, x + hx, y + hy, 0.16, 'bin')
             extras.append(f'/World/Bin_{i}')
-        tx, ty = b.get('tag_xy', [x, y - hy])
-        tx, ty = tx - ox, ty - oy
-        tw = (0.002, 0.04) if along_x else (0.04, 0.002)
-        block(f'/World/Bin_{i}_tag', tx - tw[0], ty - tw[1], tx + tw[0], ty + tw[1], 0.08, 'tag', z0=0.043)
+        tx, ty = b.get('tag_xy', [b['x'], b['y'] - hy])   # map coordinates
+        tag_quad(f'/World/Bin_{i}_tag', tx - ox, ty - oy, b.get('yaw', 90.0), b.get('tag', 0))   # tag36h11 image
         extras.append(f'/World/Bin_{i}_tag')
     for i, o in enumerate(world['objects']):
         path = f'/World/Object_{i}'
@@ -235,8 +296,11 @@ while app.is_running():
                 m5 = links['link5'][0].ComputeLocalToWorldTransform(Usd.TimeCode.Default())
                 g = m5.Transform(Gf.Vec3d(0.135, 0.0, -0.0016))
                 place(p, g[0], g[1], math.degrees(state['pose'][2]), g[2] - 0.7 * o.get('h', 0.12))
-            else:   # on the floor, or in its bin ('placed' carries the bin centre)
-                place(p, o['x'] - ox, o['y'] - oy, 0.0, 0.01 if o['state'] == 'placed' else 0.0)
+            elif o['state'] == 'floor' and o.get('posture') == 2 and o['cls'] in LIE:   # lying on the floor
+                lay(p, o['cls'], o['x'] - ox, o['y'] - oy, o.get('yaw', 0.0))
+            else:   # standing on the floor, or in its bin ('placed' carries the bin centre)
+                place(p, o['x'] - ox, o['y'] - oy, o.get('yaw', 0.0) if o['state'] == 'floor' else 0.0,
+                      0.01 if o['state'] == 'placed' else 0.0)
         if w['dynamic'] and not dyn_shown[0]:
             x0, y0, x1, y1 = w['dynamic']
             block('/World/Dynamic', x0 - ox, y0 - oy, x1 - ox, y1 - oy, 0.205, 'dyn')
