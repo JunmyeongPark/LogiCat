@@ -46,6 +46,39 @@ def red_can_strip(im):
     return cv2.remap(im, mx, my, cv2.INTER_LINEAR)
 
 
+def even_brightness(tex, red_l=122, sigma=6, paint_ab=(203, 183)):
+    """Remove baked-in lighting (highlight/shadow streaks from the turning can) so the renderer's own lighting
+    and gloss do the shading: the red paint's local brightness (normalized blur over paint pixels only) is
+    divided out and set to one bright level; white text and silver bands get the same local gain."""
+    lab = cv2.cvtColor(tex, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L = lab[..., 0]
+    paint = (lab[..., 1] > 150).astype(np.float32)          # red paint only
+    num = cv2.GaussianBlur(L * paint, (0, 0), sigma)
+    den = cv2.GaussianBlur(paint, (0, 0), sigma)
+    wide = cv2.GaussianBlur(L * paint, (0, 0), 6 * sigma) / np.maximum(cv2.GaussianBlur(paint, (0, 0), 6 * sigma), 1e-3)
+    local = np.where(den > 0.05, num / np.maximum(den, 1e-3), wide)
+    gain = np.clip(red_l / np.maximum(local, 20), 0.6, 2.5)
+    lab[..., 0] = np.clip(L * gain, 0, 255)
+    # one paint colour: red-hued pixels (including washed-out highlights) take the median paint chroma,
+    # blended by how "red" they are so white lettering edges stay clean
+    hsv = cv2.cvtColor(tex, cv2.COLOR_BGR2HSV).astype(np.float32)
+    red = ((hsv[..., 0] < 12) | (hsv[..., 0] > 165)) & (hsv[..., 1] > 50)
+    w = np.clip((hsv[..., 1] - 50) / 60, 0, 1) * red
+    w = cv2.GaussianBlur(w, (0, 0), 1)[..., None]
+    ab = np.array(paint_ab, np.float32)                     # vivid can red (sRGB ~ 225, 10, 30)
+    lab[..., 1:] = w * ab + (1 - w) * lab[..., 1:]
+    lab[..., 0] = w[..., 0] * (0.35 * lab[..., 0] + 0.65 * red_l) + (1 - w[..., 0]) * lab[..., 0]
+    return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
+def lid_brightness(img, target=185):
+    """Lids: flatten the photo's shading to an even bright silver."""
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
+    low = cv2.GaussianBlur(lab[..., 0], (0, 0), 25)
+    lab[..., 0] = np.clip(lab[..., 0] - low + target, 0, 255)
+    return cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
 def label_texture(frames):
     strips = [red_can_strip(cv2.imread(str(f))) for f in frames]
     valid = [i for i, s in enumerate(strips) if s is not None]
@@ -109,7 +142,7 @@ def label_texture(frames):
     if x1 - (x0 + 150) < period:
         raise SystemExit('video does not cover a full turn')
     tex = cv2.resize(pano[:, x0 + 150:x0 + 150 + period], (A_OUT, H_OUT), interpolation=cv2.INTER_AREA)
-    return tex, pano[:, x0:x1]
+    return even_brightness(tex), pano[:, x0:x1]
 
 
 def lid_texture(frame_path, guess):
@@ -124,7 +157,8 @@ def lid_texture(frame_path, guess):
     crop = cv2.resize(im[int(y - r):int(y + r), int(x - r):int(x + r)], (512, 512))
     mask = np.zeros((512, 512), np.uint8)
     cv2.circle(mask, (256, 256), 255, 255, -1)
-    crop[mask == 0] = (190, 192, 196)
+    crop = lid_brightness(crop)
+    crop[mask == 0] = (200, 202, 206)
     return crop
 
 
@@ -156,7 +190,7 @@ def write_obj(out, radius, height, n=64):
         caps[name] = tris
     with open(out / 'can.mtl', 'w') as fh:
         for name in ('label', 'top', 'bottom'):
-            fh.write(f'newmtl {name}\nKd 1 1 1\nKs 0.6 0.6 0.6\nNs 80\nmap_Kd {name}.png\n\n')
+            fh.write(f'newmtl {name}\nKd 1 1 1\nKs 1 1 1\nNs 400\nPr 0.12\nPm {0.3 if name == "label" else 0.9}\nmap_Kd {name}.png\n\n')
     with open(out / 'can.obj', 'w') as fh:
         fh.write('# can asset unwrapped from video (meters, Z up, base at z=0)\nmtllib can.mtl\n')
         fh.writelines(f'v {x:.6f} {y:.6f} {z:.6f}\n' for x, y, z in v)
@@ -187,7 +221,9 @@ def write_usda(out, radius, height, mass, v, vt, side, caps):
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor.connect = </Can/Looks/{name}/Tex.outputs:rgb>
                 float inputs:metallic = {metallic}
-                float inputs:roughness = 0.35
+                float inputs:roughness = {0.12 if name == 'Label' else 0.2}
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.05
                 token outputs:surface
             }}
             def Shader "St" {{

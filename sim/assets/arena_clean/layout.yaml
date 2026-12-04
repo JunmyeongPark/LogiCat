@@ -1,0 +1,33 @@
+# 주행 구역 배치 — assets/room_scan/arena_scan.glb(LiDAR 스캔, 실측 m)에서 벽 점에 직선을 맞춰 뽑은 값.
+# 좌표: scan_to_isaac.py 좌표를 2.9° 돌려 울타리를 축에 맞춘 것(bake_scan_floor.py --yaw 2.9).
+# 다시 만들기:
+#   python tools/bake_scan_floor.py assets/room_scan/arena_scan.glb --yaw 2.9 --min -1.225 -1.605 --max 0.663 0.595
+#   python3 tools/arena_from_layout.py --layout sim/assets/arena_clean/layout.yaml \
+#       --usda sim/assets/arena_clean/arena_clean.usda --map maps/arena_clean
+panel:
+  height: 0.40        # 스캔 칸막이 윗면
+  thickness: 0.012
+  post_radius: 0.02
+  post_height: 0.42   # 스캔 파란 기둥 꼭대기
+  post_spacing: 0.75
+walls:
+  outer:
+    - [[-1.225, -1.605], [0.663, -1.605]]
+    - [[0.663, -1.605], [0.663, 0.595]]
+    - [[0.663, 0.595], [-1.225, 0.595]]
+    - [[-1.225, 0.595], [-1.225, -1.605]]
+  inner:
+    - [[-1.225, -0.865], [-0.81, -0.865]]
+    - [[0.663, -0.115], [0.227, -0.115]]
+floor_texture:
+  file: ./floor.jpg
+  min: [-1.225, -1.605]
+  max: [0.663, 0.595]
+tray:
+  size: [0.35, 0.30, 0.12]
+  wall: 0.005
+  poses: []
+box:
+  size: [0.30, 0.20, 0.12]
+  mass: 0.3
+  poses: []
