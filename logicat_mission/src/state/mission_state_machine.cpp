@@ -192,6 +192,20 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
     ++t.attempt;
     return go(MissionState::PATH_PLANNING, row == "P7" ? row : "P2", why + ", next approach direction");
   }
+  // X1: carrying, no way to the bin (or the bin view) and a recorded object lies on the old path. It has to go
+  // into a bin anyway: put the held object down behind and carry the blocking one instead.
+  if (ctx_.holding && (t.kind == TaskKind::Bin || t.kind == TaskKind::SearchViewpoint) &&
+    ctx_.swaps < limits_.swaps)
+  {
+    const int32_t blocker = q_.blocking_object();
+    if (blocker >= 0 && blocker != ctx_.held_object_id) {
+      ++ctx_.swaps;
+      ctx_.swap_target = blocker;
+      ctx_.dropping = true;
+      return go(MissionState::PLACE, "X1",
+        why + ", object " + std::to_string(blocker) + " blocks the way: put the held object down behind");
+    }
+  }
   switch (t.kind) {
     case TaskKind::Object:
       q_.mark_unreachable(t.target_id, "no path");
@@ -245,6 +259,10 @@ std::optional<Transition> MissionStateMachine::after_retreat(const std::string &
 {
   switch (ctx_.after_retreat) {
     case AfterRetreat::Bin: return to_bin_or_search(row, "retreated");
+    case AfterRetreat::Blocker:  // X3
+      set_task(q_.object_task(ctx_.swap_target));
+      ctx_.swap_target = -1;
+      return go(MissionState::PATH_PLANNING, "X3", "retreated, pick the object that blocked the way");
     case AfterRetreat::Done:
       if (q_.home_known()) {  // K12
         set_task(q_.home_task());
@@ -310,6 +328,8 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
   }
   ctx_.fault = FaultCode();
   ctx_.recoverable = true;
+  ctx_.dropping = false;  // a put-down stopped by G1: the gripper is measured again below (D7)
+  ctx_.swap_target = -1;
   if (!ctx_.started) {
     ctx_.started = true;
     q_.remember_home();
@@ -514,6 +534,10 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   if (e.module != Module::Place) {
     return std::nullopt;
   }
+  if (e.type == EventType::Timeout || e.type == EventType::Error) {
+    ctx_.dropping = false;  // also a put-down (X1): recovery keeps or re-measures what is held
+    ctx_.swap_target = -1;
+  }
   if (e.type == EventType::Timeout) {  // L8 (D6)
     return fault(FaultCode::F90_MODULE_ERROR, "place timeout", "L8");
   }
@@ -522,6 +546,17 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   }
   if (e.type != EventType::PlaceResult) {
     return std::nullopt;
+  }
+  if (ctx_.dropping) {
+    ctx_.dropping = false;
+    if (e.success) {  // X2
+      q_.mark_dropped(ctx_.held_object_id);
+      ctx_.holding = false;
+      ctx_.held_object_id = -1;
+      set_retreat(AfterRetreat::Blocker);
+      return go(MissionState::PATH_TRACKING, "X2", "put down behind, retreat");
+    }
+    ctx_.swap_target = -1;
   }
   if (is_hardware_code(e.fault.code)) {  // L7
     ctx_.fault = e.fault;

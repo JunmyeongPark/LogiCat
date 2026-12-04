@@ -87,7 +87,8 @@ enum class Phase : uint8_t
   Return = MissionState::PHASE_RETURN,
 };
 
-enum class AfterRetreat : uint8_t {Bin, Next, Done};
+// Blocker: after putting the held object down (swap, X2), pick the object that blocked the way.
+enum class AfterRetreat : uint8_t {Bin, Next, Done, Blocker};
 
 struct Pose2D
 {
@@ -111,6 +112,7 @@ struct MissionLimits
   uint8_t faults_per_mission{3}; // recoverable mission faults (R1)
   uint8_t frontier_goals{20};    // frontier drives per mission (E1), then home
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
+  uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
 };
 
 struct Task
@@ -142,6 +144,9 @@ struct MissionContext
   std::map<int32_t, uint8_t> fine_approach;   // per object
   uint8_t fault_count{0};
   uint8_t frontier_goals{0};                  // E1 drives so far
+  bool dropping{false};                       // PLACE puts the held object on the floor behind (X1)
+  int32_t swap_target{-1};                    // object that blocked the way, picked next (X2)
+  uint8_t swaps{0};
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;

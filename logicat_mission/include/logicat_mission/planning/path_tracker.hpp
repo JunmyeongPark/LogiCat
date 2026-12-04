@@ -65,6 +65,8 @@ public:
   void start_retreat(uint64_t request_id);
   // Rotate toward the freer side with Nav2 Spin, the other side if that fails; then `done` (K6, P6).
   void unstick(std::function<void()> done);
+  // Turn 180 deg with Nav2 Spin (left, then right if that fails): done(ok, why). Before a floor put-down (X1).
+  void turn_around(std::function<void(bool, const std::string &)> done);
   void cancel();
   uint8_t mode() const {return mode_;}   // MissionState::MODE_*
   const PathTrackerConfig & config() const {return config_;}

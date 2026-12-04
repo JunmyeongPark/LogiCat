@@ -80,6 +80,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   bin_match_radius_ = node_.declare_parameter("target_planner.bin_match_radius", bin_match_radius_);
   one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
   route_pick_detour_ = node_.declare_parameter("target_planner.route_pick_detour", route_pick_detour_);
+  block_radius_ = node_.declare_parameter("target_planner.block_radius", block_radius_);
+  drop_x_ = node_.declare_parameter("place.floor_x", drop_x_);
   const auto home = node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
   if (home.size() >= 3) {
     home_param_ = Pose2D{home[0], home[1], home[2] * M_PI / 180.0};
@@ -604,6 +606,63 @@ Task TargetPlanner::on_route_object_task() const
     return object_task(best);
   }
   return none;
+}
+
+// Recorded object nearest the rest of the last path (from the pose nearest the robot on), within block_radius
+// (half the robot width plus the object).
+int32_t TargetPlanner::blocking_object() const
+{
+  const auto & poses = last_path_.poses;
+  const auto r = robot_.pose();
+  if (poses.empty() || !r) {
+    return -1;
+  }
+  size_t from = 0;
+  double near = std::numeric_limits<double>::max();
+  for (size_t i = 0; i < poses.size(); ++i) {
+    const double d = std::hypot(poses[i].pose.position.x - r->x, poses[i].pose.position.y - r->y);
+    if (d < near) {
+      near = d;
+      from = i;
+    }
+  }
+  int32_t best = -1;
+  double best_d = block_radius_;
+  for (const auto & [id, o] : objects_) {
+    if (!pickable(o) || id == held_) {
+      continue;
+    }
+    for (size_t i = from; i < poses.size(); ++i) {
+      const double d = std::hypot(poses[i].pose.position.x - o.pose.pose.position.x,
+        poses[i].pose.position.y - o.pose.pose.position.y);
+      if (d <= best_d) {
+        best = id;
+        best_d = d;
+      }
+    }
+  }
+  return best;
+}
+
+void TargetPlanner::mark_dropped(int32_t object_id)
+{
+  auto it = objects_.find(object_id);
+  const auto r = robot_.pose();
+  if (it != objects_.end()) {
+    it->second.status = FloorObject::STATUS_CONFIRMED;
+    lost_.erase(object_id);
+    if (r) {
+      it->second.pose.pose.position.x = r->x + drop_x_ * std::cos(r->yaw);
+      it->second.pose.pose.position.y = r->y + drop_x_ * std::sin(r->yaw);
+    } else {
+      lost_.insert(object_id);  // position unknown: wait for a sighting
+    }
+    RCLCPP_INFO(node_.get_logger(), "object %d (%s) put down on the floor", object_id,
+      it->second.object_class.c_str());
+  }
+  if (held_ == object_id) {
+    held_ = -1;
+  }
 }
 
 bool TargetPlanner::frontier_left() const

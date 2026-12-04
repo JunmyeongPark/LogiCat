@@ -61,6 +61,8 @@ struct FakeQueries : MissionQueries
   bool bins_ok{true};
   bool all_found{false};
   bool on_route{true};       // a pickable object lies on the way to the bins
+  int32_t blocker{-1};       // recorded object on the last path
+  std::set<int32_t> dropped;
   size_t frontiers{0};
   size_t skipped_frontiers{0};
   bool home{false};
@@ -68,6 +70,8 @@ struct FakeQueries : MissionQueries
   size_t viewpoint_count() const override {return viewpoints;}
   bool bins_confirmed() const override {return bins_ok;}
   bool all_objects_found() const override {return all_found;}
+  int32_t blocking_object() const override {return blocker;}
+  void mark_dropped(int32_t id) override {dropped.insert(id);}
   Task on_route_object_task() const override
   {
     return on_route && pickable ? object_task(next_id) : Task{};
@@ -948,4 +952,75 @@ TEST_F(MissionSM, K14_then_no_path_to_an_object_tries_another_direction)
   expect(track(TrackOutcome::PathBlocked), "K14", MS::PATH_PLANNING);
   expect(plan(false), "P2", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.attempt, 1);
+}
+
+// ---- swap while carrying (X1-X3) ----
+
+class Swap : public MissionSM
+{
+protected:
+  // Holding object 7, no path to the bin in any approach direction.
+  void to_bin_without_path()
+  {
+    to_retreat_holding();
+    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(plan(false), "P2", MS::PATH_PLANNING);
+    expect(plan(false), "P2", MS::PATH_PLANNING);
+  }
+};
+
+TEST_F(Swap, X1_X2_X3_put_down_behind_and_carry_the_blocker)
+{
+  q.blocker = 9;
+  to_bin_without_path();
+  expect(plan(false), "X1", MS::PLACE);
+  EXPECT_TRUE(sm.context().dropping);
+  expect(place_exec(true), "X2", MS::PATH_TRACKING);
+  EXPECT_TRUE(q.dropped.count(7));
+  EXPECT_FALSE(q.placed.count(7));
+  EXPECT_FALSE(sm.context().holding);
+  EXPECT_EQ(sm.context().objects_placed, 0);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Retreat);
+  expect(track(TrackOutcome::Arrived), "X3", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(sm.context().task.target_id, 9);
+  EXPECT_FALSE(sm.context().dropping);
+}
+
+TEST_F(Swap, no_blocker_is_still_F40)
+{
+  to_bin_without_path();
+  expect(plan(false), "P5", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F40_NO_PATH);
+}
+
+TEST_F(Swap, swap_budget)
+{
+  q.blocker = 9;
+  sm.context().swaps = sm.limits().swaps;
+  to_bin_without_path();
+  expect(plan(false), "P5", MS::FAULT);
+}
+
+TEST_F(Swap, failed_put_down_is_not_a_place)
+{
+  q.blocker = 9;
+  to_bin_without_path();
+  expect(plan(false), "X1", MS::PLACE);
+  expect(place_exec(false, FaultCode::F22_DROPPED), "L6", MS::FAULT);
+  EXPECT_FALSE(sm.context().dropping);
+  EXPECT_EQ(sm.context().swap_target, -1);
+  EXPECT_EQ(sm.context().objects_placed, 0);
+}
+
+TEST_F(Swap, hardware_leaving_run_during_put_down_clears_it)
+{
+  q.blocker = 9;
+  to_bin_without_path();
+  expect(plan(false), "X1", MS::PLACE);
+  expect(ev(EventType::HwNotRun), "G1", MS::WAIT);
+  q.gripper = true;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  EXPECT_FALSE(sm.context().dropping);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
 }

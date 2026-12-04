@@ -50,6 +50,7 @@ planning_master:
       faults_per_mission: 3
       frontier_goals: 20     # frontier drives per mission (E1), then home (docs/mission-flow.md)
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
+      swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -61,6 +62,7 @@ planning_master:
       pick: 45.0             # still wait + re-observation + executor + carry pose
       place: 40.0
       recovery: 20.0
+      turn: 20.0             # X1: turn around before the floor put-down
     frames:
       map: map
       base: base_link
@@ -103,6 +105,7 @@ planning_master:
     place:
       action: /execute_place
       executor_timeout: 0.0
+      floor_x: 0.16          # X1: put the held object down this far ahead (after turning around)
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
       bin_distance: 0.25     # stand this far from a bin, facing it
@@ -119,6 +122,7 @@ planning_master:
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
       one_per_class: true    # one object of each class: a second sighting moves the first one
+      block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
       # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers

@@ -37,6 +37,7 @@ struct Timeouts
   double pick{45.0};         // still wait + re-observation + executor + carry pose
   double place{40.0};
   double recovery{20.0};
+  double turn{20.0};       // X1: turn around before the floor put-down
 };
 
 class PlanningMaster : public rclcpp::Node

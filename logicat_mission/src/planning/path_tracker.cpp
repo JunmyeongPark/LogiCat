@@ -315,6 +315,30 @@ void PathTracker::unstick(std::function<void()> done)
   spin(freer_side() * config_.unstick_angle, true, std::move(done));
 }
 
+void PathTracker::turn_around(std::function<void(bool, const std::string &)> done)
+{
+  auto attempt = std::make_shared<std::function<void(double, bool)>>();
+  *attempt = [this, done, attempt](double angle, bool retry) {
+      Spin::Goal g;
+      g.target_yaw = static_cast<float>(angle);
+      g.time_allowance = rclcpp::Duration::from_seconds(15.0);
+      RCLCPP_INFO(node_.get_logger(), "turn around: spin %.0f deg", angle * 180.0 / M_PI);
+      spin_.send(
+        g,
+        [this, done, attempt, angle, retry](const ActionCall<Spin>::Result & r) {
+          if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
+            done(true, "");
+          } else if (retry) {
+            (*attempt)(-angle, false);
+          } else {
+            done(false, "spin refused both ways");
+          }
+        },
+        [done](const std::string & why) {done(false, why);});
+    };
+  (*attempt)(M_PI, true);
+}
+
 void PathTracker::spin(double angle, bool retry_other_side, std::function<void()> done)
 {
   Spin::Goal g;

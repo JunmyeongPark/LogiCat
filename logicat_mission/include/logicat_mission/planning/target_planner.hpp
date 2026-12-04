@@ -12,6 +12,7 @@
 #include "logicat_interfaces/msg/recycle_bin.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/state/mission_state_machine.hpp"
+#include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
@@ -59,6 +60,8 @@ public:
   // Returns false for a tag id without a material.
   bool confirm_bin_tag(int32_t tag_id, const Pose2D & tag);
   void set_frontier_source(FrontierSource * f) {frontiers_ = f;}
+  // Last path the tracker followed (blocking_object looks along it).
+  void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
   void update_position(int32_t object_id, double x, double y);
 
@@ -93,6 +96,8 @@ public:
   bool bins_confirmed() const override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
+  int32_t blocking_object() const override;
+  void mark_dropped(int32_t object_id) override;
   bool frontier_left() const override;
   Task frontier_task() const override;
   void skip_frontier(const Task & t) override;
@@ -129,6 +134,9 @@ private:
   double bin_match_radius_{0.5};
   bool one_per_class_{true};
   double route_pick_detour_{0.5};
+  double block_radius_{0.25};
+  double drop_x_{0.16};
+  nav_msgs::msg::Path last_path_;
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
   std::optional<Pose2D> home_;
   std::optional<Pose2D> home_param_;

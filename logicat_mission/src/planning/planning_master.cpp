@@ -76,6 +76,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.faults_per_mission = limit("limits.faults_per_mission", limits.faults_per_mission);
   limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
   limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
+  limits.swaps = limit("limits.swaps", limits.swaps);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -87,6 +88,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   to.pick = declare_parameter("timeouts.pick", to.pick);
   to.place = declare_parameter("timeouts.place", to.place);
   to.recovery = declare_parameter("timeouts.recovery", to.recovery);
+  to.turn = declare_parameter("timeouts.turn", to.turn);
   grip_lost_time_ = declare_parameter("grip.lost_time", grip_lost_time_);
 
   // Order matters: later modules read parameters declared by earlier ones (grip.*, search.*, perception.*).
@@ -243,6 +245,7 @@ void PlanningMaster::enter(const Transition & t)
           targets_->set_active_object(c.task.target_id);
         }
         const double len = planner_->path_length();
+        targets_->set_last_path(planner_->path());
         tracker_->start(id, planner_->path(), len, approach);
         arm_deadline(Module::Track,
           std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
@@ -256,8 +259,27 @@ void PlanningMaster::enter(const Transition & t)
       break;
 
     case MissionState::PLACE:
-      place_->start(id, targets_->held_object(), c.task.target_id);
-      arm_deadline(Module::Place, timeouts_.place);
+      if (c.dropping) {  // X1: turn around, put the held object down behind
+        arm_deadline(Module::Place, timeouts_.place + timeouts_.turn);
+        tracker_->turn_around([this, id](bool ok, const std::string & why) {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+              return;
+            }
+            if (!ok) {
+              Event e;
+              e.type = EventType::Error;
+              e.module = Module::Place;
+              e.request_id = id;
+              e.detail = "turn around before the put-down: " + why;
+              post(e);
+              return;
+            }
+            place_->start_drop(id, targets_->held_object());
+          });
+      } else {
+        place_->start(id, targets_->held_object(), c.task.target_id);
+        arm_deadline(Module::Place, timeouts_.place);
+      }
       break;
 
     case MissionState::FAULT:
