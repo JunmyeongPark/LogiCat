@@ -24,7 +24,7 @@ import omni.appwindow
 import omni.usd
 from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
 
-USD = args.usd
+USD = args.usd.resolve()  # 상대 경로면 안쪽 ./floor.jpg, ./bin.usdc 참조가 풀리지 않는다
 COLLIDERS = '/persistent/physics/visualizationDisplayColliders'  # 0 끔, 2 전부
 
 ctx = omni.usd.get_context()
@@ -63,7 +63,10 @@ UsdLux.DomeLight.Define(stage, '/World/Dome').CreateIntensityAttr(1000)
 cam = UsdGeom.Camera.Define(stage, '/World/View')
 cam.CreateClippingRangeAttr(Gf.Vec2f(0.01, 100))  # 기본 1 m면 가까운 소품이 잘린다
 xf = UsdGeom.XformCommonAPI(cam)
-xf.SetTranslate(Gf.Vec3d(-2.2, -2.6, 1.8))
+import yaml
+_o = [q for w in yaml.safe_load(args.layout.read_text())['walls']['outer'] for q in w]
+cx, cy = (min(q[0] for q in _o) + max(q[0] for q in _o)) / 2, (min(q[1] for q in _o) + max(q[1] for q in _o)) / 2
+xf.SetTranslate(Gf.Vec3d(cx - 2.2, cy - 2.6, 1.8))  # 장면 가운데를 비스듬히 내려다본다
 xf.SetRotate(Gf.Vec3f(60, 0, -40))
 try:
     from omni.kit.viewport.utility import get_active_viewport
