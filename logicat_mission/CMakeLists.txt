@@ -7,10 +7,16 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
 find_package(action_msgs REQUIRED)
+find_package(control_msgs REQUIRED)
 find_package(controller_manager_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(logicat_interfaces REQUIRED)
+find_package(nav2_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(trajectory_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -21,9 +27,12 @@ add_library(${PROJECT_NAME}_core
   src/state/hardware_state_machine.cpp
   src/state/mission_state_machine.cpp
   src/planning/planning_master.cpp
+  src/planning/robot_state.cpp
   src/planning/target_planner.cpp
   src/planning/path_planner.cpp
   src/planning/path_tracker.cpp
+  src/tasks/arm_motion.cpp
+  src/tasks/floor_geometry.cpp
   src/tasks/search.cpp
   src/tasks/pick.cpp
   src/tasks/place.cpp)
@@ -33,10 +42,16 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
 target_link_libraries(${PROJECT_NAME}_core PUBLIC
   rclcpp::rclcpp
+  rclcpp_action::rclcpp_action
   ${action_msgs_TARGETS}
+  ${control_msgs_TARGETS}
   ${controller_manager_msgs_TARGETS}
+  ${geometry_msgs_TARGETS}
   ${logicat_interfaces_TARGETS}
+  ${nav2_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
   ${sensor_msgs_TARGETS}
+  ${trajectory_msgs_TARGETS}
   ${std_msgs_TARGETS}
   ${std_srvs_TARGETS}
   tf2::tf2
@@ -53,12 +68,16 @@ install(TARGETS mission_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(FILES test/mission_mock.yaml DESTINATION share/${PROJECT_NAME}/test)
+install(PROGRAMS test/mission_mock_world.py test/hardware_mock_check.py DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   # Transition table of docs/state-machine-design.md 9.2.3, one test per row.
   ament_add_gtest(test_mission_state_machine test/test_mission_state_machine.cpp)
   target_link_libraries(test_mission_state_machine ${PROJECT_NAME}_core)
+  # Camera detection -> map with the floor plane (docs 4.4).
+  ament_add_gtest(test_floor_geometry test/test_floor_geometry.cpp)
+  target_link_libraries(test_floor_geometry ${PROJECT_NAME}_core)
 endif()
 
 ament_package()

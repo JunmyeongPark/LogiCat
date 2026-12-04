@@ -293,6 +293,17 @@ TEST_F(MissionSM, S9_error_is_F90)
   EXPECT_EQ(sm.context().fault.code, FaultCode::F90_MODULE_ERROR);
 }
 
+TEST_F(MissionSM, S10_hardware_code_kept_and_not_recovered)
+{
+  to_search();
+  expect(search(FaultCode::H03_CAMERA_NO_FRAMES), "S10", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::H03_CAMERA_NO_FRAMES);
+  auto r = ev(EventType::RecoveryResult, Module::Recovery);
+  r.success = true;
+  expect(r, "R2", MS::FAULT);
+  EXPECT_FALSE(sm.context().recoverable);
+}
+
 TEST_F(MissionSM, stale_result_is_dropped)
 {
   to_search();

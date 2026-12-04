@@ -198,6 +198,10 @@ path_planner·path_tracker·target_planner가 Nav2를 부를 때 쓰는 이름�
 | 후진 action | `/backup`, 0.20 m, 0.05 m/s | 있음. 단 `backup.minimum_speed`가 0.10 m/s라 0.05 m/s를 요청해도 0.10 m/s로 올라간다. **0.05 이하로 낮춰야 함** |
 | 막힘 감지 토픽 | 명령 `/cmd_vel_nav`, 실제 `/cmd_vel`, 2 s | 맞음. controller_server·behavior_server → `/cmd_vel_nav` → velocity_smoother → `/cmd_vel_smoothed` → collision_monitor → `/cmd_vel` → `diff_drive_controller` |
 | 바닥 물체 장애물 | `/floor_objects/obstacles`(`sensor_msgs/PointCloud2`, `map`) | **없음.** global·local costmap obstacle layer의 관측원으로 추가(표시만, 지우기 없음) |
+| 회전 빼내기(K6, P6) | `/spin`, 0.6 rad. 스캔에서 여유가 큰 쪽으로, 거절되면 반대쪽 | 있음(behavior_server `spin`) |
+| 속도 명령 형식 | `geometry_msgs/TwistStamped`(`path_tracker.stuck.stamped`) | Lyrical 기본값 `enable_stamped_cmd_vel: true` |
+
+PC 쪽 action 이름(Nav2 아님, 설정 `perception.detect_action`, `pick.action`, `place.action`): `/detect`, `/execute_pick`, `/execute_place`. 하드웨어 상태 기계의 FAULT 취소 목록에도 넣었다.
 
 ## 5. 인터페이스 (`logicat_interfaces` 패키지)
 
@@ -266,7 +270,8 @@ State: FAULT | code: F21 | in: PICK | object: can
 | 2 | **D9 인터페이스 합의**: `ExecutePick`/`ExecutePlace` 필드(5절)를 VLA 담당과 맞춤 | 합의된 action 정의 | 없음. VLA 계획 B0이 기다림 |
 | 3 | `logicat_interfaces` 패키지(msg·action, FAULT 코드 상수) | 초안 완료(2026-12-03). 2의 합의 결과로 고침 | – |
 | 4 | 하드웨어 상태 기계(`logicat_mission` `hardware_state_machine`) | 완료(2026-12-03). mock 시험 `test/hardware_mock_check.py` 15항목 통과(H1–H7, W3, G1). 실물 시험 남음 | – |
-| 5 | 미션 상태 기계 전이 전부 + 단위 시험 | 완료(2026-12-03). 9.2.3의 모든 행 구현, D1–D8 제안대로. gtest 57개 통과(행마다 1개 이상 + 3개 수거 전체 시나리오). planning_master 진입 동작과 모듈은 아직 뼈대 | – |
+| 5 | 미션 상태 기계 전이 전부 + 단위 시험 | 완료(2026-12-03). 9.2.3의 모든 행 구현, D1–D8 제안대로. gtest 58개 통과(행마다 1개 이상 + 3개 수거 전체 시나리오) | – |
+| 5a | planning_master 진입 동작·시간 제한, 모든 모듈(target_planner, path_planner, path_tracker, search, pick, place, 팔 동작, 복구) | 완료(2026-12-03). mock 미션 전체 시험 `test/mission_mock_world.py`(가짜 Nav2·인식·실행기, 실제 mock 팔·그리퍼): 정상, 빈손 재시도(C8), 막힘(K6) 세 경우 모두 물체 3개 DONE. 좌표 변환 gtest 4개(41° 틀린 TF에서도 위치가 맞음) | – |
 | 6 | path_planner·path_tracker 실물 연결(물체 없이 탐색 지점·재활용함 좌표만) | 미로에서 NORMAL·APPROACH·RETREAT, 막힘 감지 시험 | 5, footprint 줄자 확인 |
 | 7 | Smac State Lattice 전환 | 3 cm 동작 조각 파일, loop7 지도에서 계획 시간 | 동작 조각 생성 |
 | 8 | **41° 원인 시험**(VLA 계획 B3과 함께): joint4만 돌리며 바닥 평면 기울기·높이 기록 | 보정값 또는 URDF 수정 | 로봇, 회색 바닥 |
@@ -372,6 +377,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | S7 | `search.result` | fault F12 | fault F12 | FAULT |
 | S8 | `search.timeout` | – | 요청 취소, fault F12(detail: timeout) | FAULT |
 | S9 | `search.error` | – | fault F90[D4] | FAULT |
+| S10 | `search.result` | fault가 H 코드(H03 카메라 끊김) | 코드 그대로(9.2.2 규칙 5, 복구 안 함) | FAULT |
 
 **PATH_PLANNING** (진입: `unstick` 표시가 있으면 먼저 돌 수 있는 방향으로 회전 빼내기(실패해도 계속), 그다음 경로 요청. OBJECT·BIN은 `attempt`번째 접근 방향(0°, +30°, −30°, +60°, −60°). RETREAT는 이 상태를 거치지 않는다)
 
@@ -473,8 +479,9 @@ FAULT 진입 동작: Nav2 목표 취소, `diff_drive_controller` 비활성화(�
 | `retreat.distance` / `retreat.speed` | 0.20 m / 0.05 m/s | 후방 ±19° 사각 |
 | `pick.reach_x` / `pick.reach_y` | 0.13–0.20 m / ±0.05 m (`base_link`) | joint1 축에서 0.22–0.29 m(시뮬) |
 | `pick.still` | 0.005 m/s, 0.01 rad/s, 0.5 s 이상 | |
-| `pick.max_attempts` / `pick.max_fine_approach` / `pick.timeout` | 3 / 2 / 30 s | F21 3회(팀 초안) |
-| `place.timeout` | 30 s | |
+| `pick.max_attempts` / `pick.max_fine_approach` / `pick.timeout` | 3 / 2 / 45 s | F21 3회(팀 초안). 제한 시간은 정지 대기·다시 관측·실행기·운반 자세까지(구현 `timeouts.pick`) |
+| `place.timeout` | 40 s | 실행기와 주행 자세 복귀까지(`timeouts.place`) |
+| `plan.timeout`(회전 빼내기 포함) / `recovery.timeout` | 25 s / 20 s | Spin 두 번 + 경로 요청(`timeouts.unstick`), 팔 자세 복구(`timeouts.recovery`) |
 | `grip.empty_margin` | 0.002 m | 닫힌 값 −0.010 m 대비 |
 | `fault.max_per_mission` | 3 | |
 
@@ -666,11 +673,11 @@ flowchart TD
                                     ▼
                  PlanningMaster::apply()
                     ├ cancel_requests → 모든 모듈 cancel()
-                    ├ /mission/events 발행 (행 ID와 이유)
-                    ├ run_entry → enter(to): 새 request_id, 새 상태의 모듈 start()   ← TODO
+                    ├ run_entry → enter(to): 새 request_id, 새 상태의 모듈 start(), 제한 시간
+                    ├ /mission/events 발행 (행 ID와 이유, 새 상태 줄)
                     └ /mission/state 발행 (transient local)
 ```
 
-- 지금(2026-12-03)은 `enter()`와 상태별 timeout 타이머가 비어 있다. 그래서 실제로 움직이는 것은 상위 SM과 WAIT의 전이뿐이고, 나머지 전이는 단위 시험에서만 확인했다.
+- `enter()`는 새 `request_id`를 받아 그 상태의 모듈을 시작하고 제한 시간을 건다. 제한 시간이 지나면 모든 요청을 취소하고 `<모듈>.timeout`을 낸다. 운반 중(PATH_PLANNING·PATH_TRACKING) 그리퍼가 0.5 s 넘게 닫힌 값이면 `grip.lost`를 낸다(2026-12-03 구현, mock 미션 전체 시험 통과).
 - R2–R4는 `run_entry = false`라서 FAULT에 머물러도 복구를 다시 하지 않는다.
 

@@ -37,9 +37,10 @@ Planning Master                planning_master 노드
 | 부분 | 상태 |
 |---|---|
 | 하드웨어 상태 기계 | **완료.** 감시 항목, 전이 H1–H7, FAULT 동작. mock 시험 15항목 통과. 실물 시험 남음 |
-| 미션 상태 기계 | **완료.** 전이표(설계 9.2.3) 전부, 정책 D1–D8은 제안대로. 단위 시험 57개 통과 |
-| planning_master | 뼈대. 상위 상태 → 이벤트, `/mission/reset`, 상태·이벤트 발행, 취소. 상태 진입 때 모듈 시작은 TODO |
-| target_planner, path_planner, path_tracker, search, pick, place | 뼈대(클래스와 함수 선언, TODO) |
+| 미션 상태 기계 | **완료.** 전이표(설계 9.2.3) 전부, 정책 D1–D8은 제안대로. 단위 시험 58개 통과 |
+| planning_master | **완료.** 상태 진입 동작, 상태별 시간 제한, 운반 중 그리퍼 감시(`grip.lost`), FAULT 복구(팔 자세), 상태 줄 |
+| target_planner, path_planner, path_tracker, search, pick, place | **완료.** mock 미션 전체 시험(`test/mission_mock_world.py`) 세 경우 통과: 정상, 빈손 재시도, 막힘 |
+| 실물에서 남은 것 | PC 쪽 action 서버(`/detect`, `/execute_pick`, `/execute_place`)가 아직 없음. Nav2 APPROACH 모드(`planning/path-planner` 브랜치). 하드웨어 상태 기계 실물 시험. 탐색 지점·재활용함 좌표 |
 
 ## 빌드와 실행
 
@@ -70,7 +71,14 @@ ros2 topic echo /mission/events                      # 상태 전이 기록 (두
 | 노드 | 받는 것 | 내는 것 | 서비스 |
 |---|---|---|---|
 | `hardware_state_machine` | 감시 토픽(`/scan`, `/odom`, `/joint_states`), `/battery_state`, `/estop`, `/mission/state`, TF `map → odom`, controller_manager 목록 | `/hw/state`(transient local), `/mission/events` | `/hw/start`, `/hw/stop`, `/hw/reset` |
-| `planning_master` | `/hw/state` (모듈이 붙으면 Nav2·인식·실행기 action 결과) | `/mission/state`(transient local), `/mission/events` | `/mission/reset` |
+| `planning_master` | `/hw/state`, `/odom`, `/joint_states`, `/scan`, TF `map → base_link`·카메라, `/cmd_vel_nav`·`/cmd_vel`(막힘 감지) | `/mission/state`(transient local), `/mission/events`, `/floor_objects/obstacles` | `/mission/reset` |
+
+`planning_master`가 부르는 action·서비스:
+- Nav2: `/compute_path_to_pose`, `/is_path_valid`, `/follow_path`, `/backup`, `/spin`
+- 팔: `/arm_controller/follow_joint_trajectory`, `/gripper_controller/follow_joint_trajectory`
+- PC: `/detect`, `/execute_pick`, `/execute_place`
+
+이름은 모두 `config/mission.yaml` 파라미터이고, Nav2와의 약속은 설계 4.7절에 있습니다.
 
 ## 시험
 
@@ -85,14 +93,41 @@ python3 src/logicat_mission/test/hardware_mock_check.py                     # �
 
 `hardware_mock_check.py`는 가짜 `map → odom`을 직접 보내며 H1–H7, W3, G1을 차례로 확인하고, 항목마다 `[PASS]`/`[FAIL]` 한 줄을 냅니다. 실패가 있으면 종료 코드 1입니다.
 
-미션 상태 기계 단위 시험(ROS 실행 불필요, 시험 이름 = 전이표 행 ID):
+미션 전체 mock 시험은 터미널 3에서 `hardware_mock_check.py` 대신 아래를 돌립니다.
+
+```bash
+python3 src/logicat_mission/test/mission_mock_world.py --scenario normal    # 또는 miss, stuck
+```
+
+- 가짜 세계가 맡는 것:
+  - 로봇 위치(`map → odom`)
+  - Nav2(경로 계산, 경로 검사, 추종, 후진, 회전)
+  - PC 인식(`Detect`: 실제 카메라 TF로 물체를 카메라 좌표에 찍음)
+  - 집기·놓기 실행기
+- 팔과 그리퍼는 mock의 실제 컨트롤러입니다.
+- 물체 3개 가운데 하나는 시작 위치에서 보이지 않습니다. 그래서 탐색 지점(`test/mission_mock.yaml`)까지 갑니다.
+- 결과: `/hw/start`를 보낸 뒤 DONE 3/3이면 `[PASS]`이고, 거친 행 ID 순서를 출력합니다.
+
+| 시나리오 | 확인하는 행 | 2026-12-03 결과 |
+|---|---|---|
+| `normal` | W3 S1 P1 K2 C7 K5 P1 K3 L3 K5 … S5 P1 K4 S1 … L4 K5 | DONE 3/3, 행 30개 |
+| `miss` | 물체마다 첫 집기 F21 → C8 → C7 | DONE 3/3 |
+| `stuck` | 첫 주행 막힘 → K6(회전 빼내기 34°) → P1 | DONE 3/3 |
+
+단위 시험(ROS 실행 불필요):
 
 ```bash
 colcon build --symlink-install --packages-select logicat_mission --cmake-args -DBUILD_TESTING=ON
-./build/logicat_mission/test_mission_state_machine          # 또는 colcon test --packages-select logicat_mission
+./build/logicat_mission/test_mission_state_machine   # 전이표 58개, 시험 이름 = 행 ID
+./build/logicat_mission/test_floor_geometry          # 카메라 검출 -> map, TF pitch가 41° 틀려도 맞는지
+# 또는 colcon test --packages-select logicat_mission
 ```
+
+같은 컴퓨터에서 다른 작업이 mock·Isaac을 같은 도메인으로 돌리면 TF가 섞입니다(2026-12-03, 도메인 97에서 시뮬레이션 시각의 TF가 섞여 들어옴). 겹치지 않는 도메인을 쓰세요.
 
 ## 주의
 
-- 설정 파일에 빈 목록 `[]`을 쓰면 ROS 파라미터 타입을 정할 수 없어 노드가 바로 종료됩니다. 값이 생길 때까지 그 줄을 빼 둡니다(`target_planner.viewpoints`).
+- 설정 파일에 빈 목록 `[]`을 쓰면 ROS 파라미터 타입을 정할 수 없어 노드가 바로 종료됩니다. 값이 생길 때까지 그 줄을 빼 둡니다(`target_planner.viewpoints`, `bin_classes`, `bin_poses`).
+- 시작할 때 그리퍼가 반쯤 닫혀 있으면(닫힘 + 0.002 m ~ 0.015 m) "들고 있음"으로 보고 W2로 갑니다(D7). 시작 전에 그리퍼를 완전히 열거나 닫아 두세요.
+- PC 쪽 서버가 없으면 SEARCH가 2 s 뒤 F90으로 FAULT가 됩니다. 복구 뒤 다시 SEARCH를 하다가 세 번이 넘으면 상위 FAULT로 갑니다.
 - FAULT에서는 바퀴 컨트롤러를 끄므로 `/odom`도 끊깁니다. `controllers.drive_topics`에 적은 토픽은 FAULT·리셋 검사에서 빠집니다. 바퀴 컨트롤러가 내는 토픽을 새로 감시하면 여기에도 추가하세요.

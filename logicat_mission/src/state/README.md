@@ -50,11 +50,12 @@
 |---|---|---|
 | 전체 | G1 상위 RUN 이탈, G2 운반 중 떨어뜨림, G3 리셋 | 구현 |
 | WAIT | W1–W3 | 구현 |
-| SEARCH, PATH_PLANNING, PATH_TRACKING, PICK, PLACE, FAULT | S1–S9, P1–P8, K1–K11, C1–C12, L1–L9, R1–R4 | 구현 (D1–D8 제안대로) |
+| SEARCH, PATH_PLANNING, PATH_TRACKING, PICK, PLACE, FAULT | S1–S10, P1–P8, K1–K11, C1–C12, L1–L9, R1–R4 | 구현 (D1–D8 제안대로) |
 
 - 재시도 한도는 `MissionLimits`(파라미터 `planning_master.limits.*`)입니다. 횟수가 한도보다 작으면 한 번 더 시도합니다.
 - R2–R4(복구 불가)는 FAULT에 머물고 `Transition::run_entry = false`라 복구를 다시 하지 않습니다.
-- 시험: `test/test_mission_state_machine.cpp`(gtest 57개). 시험 이름이 행 ID로 시작합니다.
+- 시험: `test/test_mission_state_machine.cpp`(gtest 58개). 시험 이름이 행 ID로 시작합니다.
+- S10(2026-12-03 추가): search 결과에 H 코드(H03 카메라 끊김)가 오면 F90으로 바꾸지 않고 그 코드로 FAULT에 가서 복구하지 않습니다(9.2.2 규칙 5).
 
 ### 행을 하나 구현하는 법
 
