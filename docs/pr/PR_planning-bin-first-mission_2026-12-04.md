@@ -31,7 +31,7 @@ PR #8(state-machine) 병합 뒤의 main 위에 쌓은 브랜치입니다. 낮 �
 
 새 매개변수는 `mission.yaml`에 있습니다: `turn_clearance.*`, `timeouts.clear_move`, `drive_on_heading_action`, `clear_speed`, `coverage.clear_margin`, `coverage.drive_view_pose`, `coverage.pose_tolerance`, `target_planner.lost_radius_*`, `carry_drop_x`, `approach_turn_deg`.
 
-## 확인 (12-04 22:1x)
+## 확인 (12-04 22:06)
 
 | 항목 | 결과 |
 |---|---|
