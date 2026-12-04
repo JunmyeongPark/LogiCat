@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<!-- 손목 D435 (프로젝트 3, 12-02). 브라켓 출력물 모양 (project3_wrist.stl, 나사 project3_hardware.stl) 은
+  SpartaPA/waffle-mpx-lyrical 8042260 의 design/project3 것. 브라켓은 그리퍼 모터 윗면 나사 두 개
+  (M2.5x10 + 와셔) 로 link5 에 고정되고, D435 는 브라켓 경사면에 붙는다.
+  위치·각도는 우리 모델과 실측으로 정함 (설계 좌표를 그대로 쓰지 않음):
+  - 브라켓 위치 (wrist_bracket_joint): 설계 좌표는 OMX 원래 link5 기준이라, 우리 Onshape link5 메시에서
+    잰 나사 축과 앉는 면에 맞춰 옮김.
+      모터 나사 축   설계 x 39.0, y +-8.0 mm   우리 x 38.05, y +7.95 / -8.05 mm -> x -0.95, y -0.05 mm
+      브라켓 발 자리 설계 z 37.8 mm           우리 z 37.42 mm                -> z -0.38 mm
+  - 카메라 각도 (camera_joint rpy): 실물에서 잼 (아래 주석)
+  - 질량·관성: 두 STL 로 다시 계산해서 맞는 것 확인 (PLA 채움 100 % 가정, 실제 출력물은 더 가벼울 수 있음)
+  - 손목 하한: turtlebot3_manipulation.urdf.xacro 의 joint4_lower (브라켓이 link4 에 닿는 각도로 계산) -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="wrist_d435" params="prefix nominal">
+    <joint name="${prefix}wrist_bracket_joint" type="fixed">
+      <parent link="${prefix}link5"/>
+      <child link="${prefix}wrist_bracket"/>
+      <origin xyz="-0.00095 -0.00005 -0.00038" rpy="0 0 0"/>
+    </joint>
+    <link name="${prefix}wrist_bracket">
+      <visual>
+        <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/mount/project3_wrist.stl" scale="0.001 0.001 0.001"/></geometry>
+        <material name="mount_orange"><color rgba="0.97 0.56 0.14 1"/></material>
+      </visual>
+      <visual>
+        <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/mount/project3_hardware.stl" scale="0.001 0.001 0.001"/></geometry>
+        <material name="steel"><color rgba="0.68 0.70 0.74 1"/></material>
+      </visual>
+      <collision>
+        <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/mount/project3_wrist.stl" scale="0.001 0.001 0.001"/></geometry>
+      </collision>
+      <!-- 12-02 실측: 카메라 + 나사 + 브라켓 84 g - 카메라 71 g = 13 g (설계값 28.1 g). 관성은 같은 비율 -->
+      <inertial>
+        <origin xyz="0.02759856 0 0.06096450"/>
+        <mass value="0.013"/>
+        <inertia ixx="7.0913591e-06" ixy="0" ixz="3.2982313e-07" iyy="3.9901705e-06" iyz="0" izz="4.1458984e-06"/>
+      </inertial>
+    </link>
+    <!-- camera_bottom_screw_frame = D435 밑면 삼각대 나사 자리 (sensor_d435 매크로 기준점).
+      각도는 실측 (12-02, project3/perception/cam_tilt_check.py: 깊이로 찾은 바닥 평면을 팔 자세 10 개에서,
+      J1 -0.9 ~ +0.9 rad):
+        pitch 설계 30.0 도 -> 27.8 도 (0.4851 rad). 팔을 앞으로 뻗은 자세 8 개 평균, 흩어짐 +-0.5 도.
+              접은 자세에서는 2 도쯤 덜 숙여 보임: 뻗으면 팔이 처져 손목이 더 숙고 카메라가 0.5~0.8 cm 낮아짐.
+        roll  0.0279 rad (카메라 x 축 둘레 +1.6 도). cam_tilt_check.py 는 같은 기울기를 '-1.6 deg' 로 출력함
+              (그 도구는 광학 좌표에서 위쪽 벡터로 잼: 부호만 반대, 이 값을 넣은 URDF 로 예측하면 -1.6 deg 로 실측과 같음).
+              J1 을 돌려도 그대로 -> 몸통 기울어짐이 아니라 브라켓이 비틀려 앉은 것. -->
+    <!-- 12-02 좌우 각도 추가: 카메라가 왼쪽으로 1.04 도 돌아가 달림. 바닥 평면으로는 안 보이는 각도라 처음에는 0 으로 뒀음.
+      같은 팔 자세의 실물/시뮬 사진에서 양쪽 손가락이 5.5 px 어긋난 것으로 구함. 실물에서 집는 자리가 로봇 오른쪽으로 1 cm 치우친 것과
+      맞음 (이 값으로 9~10 mm 옮겨짐). 원래 자세 (roll 0.0279, pitch 0.4851) 에 카메라 자기 축으로 1.04 도를 더한 rpy -->
+    <xacro:sensor_d435 parent="${prefix}wrist_bracket" name="${prefix}camera" use_nominal_extrinsics="${nominal}">
+      <origin xyz="0.03254423 0 0.05809733" rpy="0.0375 0.4845 0.0205"/>
+    </xacro:sensor_d435>
+  </xacro:macro>
+</robot>

@@ -4,7 +4,7 @@
        where it is at power-on). Also the start pose of mock_components and Isaac (sim/scene.py ARM_READY).
        joint1-4 [rad]. -->
   <xacro:property name="arm_ready" value="${[0.0, -1.0, 0.7, 0.3]}"/>
-  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix floor_pick:=false wrist_lower:=${-pi*0.57} use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false">
+  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false joint4_lower:=${-pi*0.57}">
     <xacro:unless value="${use_sim}">
       <ros2_control name="${name}" type="system">
         <hardware>
@@ -19,14 +19,14 @@
             <param name="opencr_id">200</param>
             <param name="opencr_usb_port">$(arg opencr_port)</param>
             <param name="opencr_baud_rate">1000000</param>
-            <param name="dxl_joints_profile_acceleration">100</param>
-            <param name="dxl_joints_profile_velocity">500</param>
+            <param name="dxl_joints_profile_acceleration">7</param>  <!-- about 2.6 rad/s2: just above MoveIt (0.5 x 4.0), so the motor follows the stream without stopping between points -->
+            <param name="dxl_joints_profile_velocity">80</param>  <!-- about 1.9 rad/s; low acceleration keeps it smooth like the parking move -->
             <param name="dxl_gripper_profile_acceleration">20</param>
             <param name="dxl_gripper_profile_velocity">200</param>
-            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero. main sets joint1 to pi/2 with floor_pick
-                 (joint1 motor mounted 90 deg rotated); not applied on this robot: motor zero is the URDF zero (front).
-                 Checked by eye 2026-12-03: folded arm along the base x axis (elbow behind) at joint1 tick 2020
-                 (-2.5 deg); 2026-12-01 rest read 2.0 deg. Another robot may need the offset (per-robot value). -->
+            <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Not applied on this robot: motor zero
+                 is the URDF zero (front). Checked by eye 2026-12-03: folded arm along the base x axis (elbow
+                 behind) at joint1 tick 2020 (-2.5 deg); 2026-12-01 rest read 2.0 deg. Another robot may need
+                 the offset (per-robot value; main 5095c38 had pi/2 for joint1 and -0.733 for joint4). -->
             <param name="joint_position_offsets">0.0 0.0 0.0 0.0</param>
             <!-- Real robot only: after activation the arm moves from wherever it rests to the ready pose
                  (MoveIt "home"). Before torque off it passes through ready and folds to just above the
@@ -93,10 +93,10 @@
             <param name="initial_value">0.0</param>
           </state_interface>
         </sensor>
-        <xacro:arm_interfaces prefix="${prefix}" wrist_lower="${wrist_lower}" floor_pick="${floor_pick}"/>
+        <xacro:arm_interfaces prefix="${prefix}" joint4_lower="${joint4_lower}"/>
         <joint name="${prefix}gripper_right_joint">
           <state_interface name="position">
-            <param name="initial_value">-0.010</param>
+            <param name="initial_value">-0.003</param>
           </state_interface>
           <state_interface name="velocity">
             <param name="initial_value">0.0</param>
@@ -121,7 +121,7 @@
           <param name="joint_states_topic">/isaac/joint_states</param>
           <param name="trigger_joint_command_threshold">-1</param>
         </hardware>
-        <xacro:arm_interfaces prefix="${prefix}" wrist_lower="${wrist_lower}" floor_pick="${floor_pick}"/>
+        <xacro:arm_interfaces prefix="${prefix}" joint4_lower="${joint4_lower}"/>
       </ros2_control>
     </xacro:if>
   </xacro:macro>
@@ -151,14 +151,15 @@
       </state_interface>
     </joint>
   </xacro:macro>
-  <!-- Arm position initial values = the driving pose (arm_ready); gripper at its lower limit, as the real
-       gripper reads at rest. Used by mock_components and by the Isaac topic system until the first
-       /isaac/joint_states; the real hardware reads its encoders. -->
-  <xacro:macro name="arm_interfaces" params="prefix floor_pick:=false wrist_lower:=${-pi*0.57}">
+  <!-- Arm position initial values = the driving pose (arm_ready); gripper at its lower limit. Used by
+       mock_components and by the Isaac topic system until the first /isaac/joint_states; the real hardware
+       reads its encoders. joint2 min and joint3 max are wider than OMX (-0.57 pi, 0.44 pi) so that the rest
+       pose (arm_rest_positions) is inside the limits; same values in open_manipulator_x.urdf.xacro. -->
+  <xacro:macro name="arm_interfaces" params="prefix joint4_lower">
     <joint name="${prefix}joint1">
       <command_interface name="position">
-        <param name="min">${-1.52 if floor_pick else -pi*0.9}</param>
-        <param name="max">${1.52 if floor_pick else pi*0.9}</param>
+        <param name="min">${-pi*0.9}</param>
+        <param name="max">${pi*0.9}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[0]}</param>
@@ -193,8 +194,8 @@
     </joint>
     <joint name="${prefix}joint4">
       <command_interface name="position">
-        <param name="min">${wrist_lower}</param>
-        <param name="max">${1.35 if floor_pick else pi*0.65}</param>
+        <param name="min">${joint4_lower}</param>
+        <param name="max">${pi*0.65}</param>
       </command_interface>
       <state_interface name="position">
         <param name="initial_value">${arm_ready[3]}</param>
@@ -205,11 +206,11 @@
     </joint>
     <joint name="${prefix}gripper_left_joint">
       <command_interface name="position">
-        <param name="min">-0.010</param>
-        <param name="max">0.019</param>
+        <param name="min">-0.003</param>
+        <param name="max">0.0225</param>
       </command_interface>
       <state_interface name="position">
-        <param name="initial_value">-0.010</param>
+        <param name="initial_value">-0.003</param>
       </state_interface>
       <state_interface name="velocity">
         <param name="initial_value">0.0</param>
