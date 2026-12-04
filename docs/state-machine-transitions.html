@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="LogiCat 하위 Mission 상태 머신과 상위 Hardware 상태 머신의 이벤트 기반 전이표">
+  <title>LogiCat 상태 머신 전이표</title>
+  <style>
+    :root{color-scheme:light;--ink:#17212b;--muted:#586777;--line:#d9e1e8;--paper:#fff;--canvas:#f3f6f8;--blue:#1458a6;--pale:#eaf2fb;--green:#176b50;--amber:#815600;--red:#a22b32}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.58 system-ui,-apple-system,"Segoe UI",sans-serif}
+    header{background:#142c45;color:#fff;padding:38px max(24px,calc((100% - 1280px)/2)) 30px}header p{color:#d6e2ee;max-width:850px;margin:8px 0 0}h1{font-size:clamp(28px,4vw,42px);line-height:1.2;margin:0}h2{font-size:24px;margin:0 0 14px}h3{font-size:19px;margin:0 0 5px}main{max-width:1280px;margin:24px auto;padding:0 20px 64px}.panel,.state{background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 8px #152b3b0a}.panel{padding:20px 22px;margin-bottom:18px}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.summary div{background:#f7f9fb;border:1px solid var(--line);border-radius:10px;padding:13px 15px}.summary b{display:block;color:var(--blue);font-size:13px;letter-spacing:.02em}.summary span{display:block;margin-top:4px}.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.toolbar input{flex:1;min-width:250px;border:1px solid #aebdca;border-radius:9px;padding:11px 13px;font:inherit}.toolbar button{border:0;border-radius:9px;background:var(--blue);color:white;padding:11px 16px;font:inherit;cursor:pointer}.toolbar small{color:var(--muted)}nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}nav a{color:var(--blue);text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:13px}nav a:hover{background:var(--pale)}.state{margin:18px 0;overflow:hidden;scroll-margin-top:16px}.state-head{padding:17px 20px;background:#f8fafc;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:12px}.state-head p{margin:0;color:var(--muted);font-size:13px}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:790px}th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid #e7edf1}th{font-size:12px;text-transform:none;color:#425365;background:#fdfefe;position:sticky;top:0}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#f8fbff}td:first-child{font-weight:700;color:var(--blue);white-space:nowrap;width:55px}td:nth-child(2){width:190px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;background:#edf2f6;border-radius:4px;padding:1px 4px;overflow-wrap:anywhere}.note{border-left:4px solid #d79b20;background:#fff9e9;padding:12px 15px;border-radius:0 8px 8px 0;margin:10px 0}.note.red{border-color:var(--red);background:#fff2f2}.rules li{margin:5px 0}.muted{color:var(--muted)}.tag{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--pale);color:var(--blue);font-size:12px}footer{color:var(--muted);font-size:13px;padding:18px 4px}.empty{display:none;padding:18px;color:var(--muted)}
+    @media(max-width:700px){header{padding:28px 20px}main{padding:0 12px 40px}.panel{padding:16px}.state-head{padding:14px}.state-head p{display:none}th,td{padding:9px 10px;font-size:13px}}
+    @media print{body{background:#fff;font-size:11px}header{background:#fff;color:#000;padding:10px 0;border-bottom:2px solid #222}header p{color:#333}main{max-width:none;margin:0;padding:8px 0}.panel,.state{box-shadow:none;break-inside:avoid}.state{break-inside:auto}thead{display:table-header-group}tr{break-inside:avoid}nav,.toolbar button,.toolbar input{display:none}.table-wrap{overflow:visible}table{min-width:0}th,td{padding:5px}.state-head{padding:8px}a{color:inherit}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>상태 머신 전이표</h1>
+    <p>LogiCat 미션 하위 상태 머신(Mission)과 이를 제어하는 상위 하드웨어 상태 머신의 이벤트 기반 전이 기준입니다.</p>
+  </header>
+  <main>
+    <section class="panel summary" aria-label="빠른 참조">
+      <div><b>하위 SM</b><span>WAIT → SEARCH → PATH_PLANNING → PATH_TRACKING → PICK / PLACE → FAULT 또는 DONE</span></div>
+      <div><b>공통 제어</b><span><code>hw.not_run</code>은 WAIT 전환, <code>mission.reset</code>은 context 초기화</span></div>
+      <div><b>오류 규칙</b><span>모듈 오류는 F90, 하드웨어 H 코드 결과는 복구 없이 FAULT</span></div>
+    </section>
+    <section class="panel">
+      <h2>찾기</h2>
+      <div class="toolbar"><input id="filter" type="search" placeholder="상태, 이벤트, 전이 ID, fault 코드 검색" aria-label="전이표 검색"><button id="clear" type="button">초기화</button><small id="count" aria-live="polite"></small></div>
+      <nav aria-label="상태별 목차">
+        <a href="#common">공통</a><a href="#wait">WAIT</a><a href="#search">SEARCH</a><a href="#planning">PATH_PLANNING</a><a href="#tracking">PATH_TRACKING</a><a href="#pick">PICK</a><a href="#place">PLACE</a><a href="#fault">FAULT</a><a href="#done">DONE</a><a href="#hardware">상위 SM</a><a href="#rules">결과 규칙</a><a href="#decisions">D1–D8</a>
+      </nav>
+    </section>
+
+    <section class="state" id="common"><div class="state-head"><h2>공통 전이</h2><p>G1은 WAIT·DONE 제외, G2는 PATH_PLANNING·PATH_TRACKING, G3은 모든 상태에서 적용</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>G1</td><td><code>hw.not_run</code></td><td>WAIT·DONE 외 상태</td><td>진행 요청 취소, 차체 정지, 팔 토크 유지</td><td>WAIT</td></tr>
+      <tr><td>G2</td><td><code>grip.lost</code></td><td>PATH_PLANNING 또는 PATH_TRACKING</td><td><code>holding</code> 해제, 물체를 위치 미상 DETECTED로 변경, F22 설정</td><td>FAULT</td></tr>
+      <tr><td>G3</td><td><code>mission.reset</code></td><td>모든 상태</td><td>진행 요청 취소, context 초기화</td><td>WAIT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="wait"><div class="state-head"><h2>WAIT</h2><p>진입 동작 없음</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>W1</td><td><code>hw.run</code></td><td><code>objects_placed ≥ objects_goal</code></td><td>없음</td><td>DONE</td></tr>
+      <tr><td>W2</td><td><code>hw.run</code></td><td>그리퍼 실측상 물체를 들고 있음 (D7)</td><td><code>holding</code> 확정, task=BIN</td><td>PATH_PLANNING</td></tr>
+      <tr><td>W3</td><td><code>hw.run</code></td><td>그 밖</td><td><code>holding</code> 해제</td><td>SEARCH</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="search"><div class="state-head"><h2>SEARCH</h2><p>진입 시 search 모듈 요청. 필요한 재활용함 위치를 모르면 detect_bins 활성화</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>S1</td><td><code>search.result</code></td><td>fault 없음, 안 들고 있음, CONFIRMED 집을 물체 있음</td><td>target_planner가 대상 선택, task=OBJECT</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S2</td><td><code>search.result</code></td><td>fault 없음, holding, 해당 종류 재활용함 위치를 앎</td><td>task=BIN</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S3</td><td><code>search.result</code></td><td>F11, 재관측 횟수 미만</td><td>task=OBJECT + reobserve, 횟수 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S4</td><td><code>search.result</code></td><td>F11, 재관측 소진</td><td>물체 UNREACHABLE(분류 불가), S5·S6 판정</td><td>S5 또는 S6</td></tr>
+      <tr><td>S5</td><td><code>search.result</code></td><td>F10 또는 fault 없음·쓸 목표 없음, 탐색 지점 남음</td><td>다음 탐색 지점 선택, viewpoint_index 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S6</td><td><code>search.result</code></td><td>F10 또는 fault 없음·쓸 목표 없음, 탐색 지점 없음</td><td>결과 보고</td><td>DONE</td></tr>
+      <tr><td>S7</td><td><code>search.result</code></td><td>F12</td><td>fault F12 설정</td><td>FAULT</td></tr>
+      <tr><td>S8</td><td><code>search.timeout</code></td><td>–</td><td>요청 취소, F12(detail: timeout)</td><td>FAULT</td></tr>
+      <tr><td>S9</td><td><code>search.error</code></td><td>–</td><td>F90 설정 (D4)</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="planning"><div class="state-head"><h2>PATH_PLANNING</h2><p>진입 시 필요하면 unstick 회전 시도 후 경로 요청. RETREAT는 이 상태를 거치지 않음</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>P1</td><td><code>plan.result</code></td><td>경로 있음, footprint 검사 통과</td><td>unstick 표시 해제</td><td>PATH_TRACKING</td></tr>
+      <tr><td>P2</td><td><code>plan.result</code></td><td>실패, START_OCCUPIED 아님, task OBJECT/BIN, 접근 시도 남음</td><td>attempt 증가</td><td>PATH_PLANNING 재시도</td></tr>
+      <tr><td>P3</td><td><code>plan.result</code></td><td>실패, task OBJECT, 시도 소진</td><td>물체 UNREACHABLE, 다른 집을 물체가 있으면 대상 변경</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
+      <tr><td>P4</td><td><code>plan.result</code></td><td>실패, task SEARCH_VIEWPOINT</td><td>지점 건너뛰고 viewpoint_index 증가</td><td>PATH_PLANNING 또는 DONE</td></tr>
+      <tr><td>P5</td><td><code>plan.result</code></td><td>실패, task BIN, 시도 소진</td><td>F40 설정</td><td>FAULT</td></tr>
+      <tr><td>P6</td><td><code>plan.result</code></td><td>Nav2 START_OCCUPIED, 최초 발생 (D3)</td><td>unstick 표시</td><td>PATH_PLANNING 재시도</td></tr>
+      <tr><td>P7</td><td><code>plan.timeout</code></td><td>–</td><td>요청 취소, 경로 실패와 동일 처리 (D1)</td><td>P2–P5 규칙에 따름</td></tr>
+      <tr><td>P8</td><td><code>plan.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="tracking"><div class="state-head"><h2>PATH_TRACKING</h2><p>OBJECT·BIN은 접근 거리에서 APPROACH, SEARCH_VIEWPOINT는 NORMAL, RETREAT는 Nav2 BackUp</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>K1</td><td><code>track.result</code></td><td>ARRIVED, task OBJECT, reobserve</td><td>없음</td><td>SEARCH(좁은 각도)</td></tr>
+      <tr><td>K2</td><td><code>track.result</code></td><td>ARRIVED, task OBJECT</td><td>없음</td><td>PICK</td></tr>
+      <tr><td>K3</td><td><code>track.result</code></td><td>ARRIVED, task BIN</td><td>없음</td><td>PLACE</td></tr>
+      <tr><td>K4</td><td><code>track.result</code></td><td>ARRIVED, task SEARCH_VIEWPOINT</td><td>없음</td><td>SEARCH</td></tr>
+      <tr><td>K5</td><td><code>track.result</code></td><td>ARRIVED, task RETREAT</td><td>after_retreat에 따라 BIN·OBJECT task 설정</td><td>PATH_PLANNING, SEARCH 또는 DONE</td></tr>
+      <tr><td>K6</td><td><code>track.stuck</code></td><td>RETREAT 아님, 재계획 횟수 남음</td><td>추종 취소, unstick 표시, replans 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>K7</td><td><code>track.result</code></td><td>NAV2_FAILED, RETREAT 아님, 재계획 횟수 남음</td><td>replans 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>K8</td><td><code>track.timeout</code></td><td>RETREAT 아님, 재계획 횟수 남음</td><td>추종 취소, replans 증가 (D2)</td><td>PATH_PLANNING</td></tr>
+      <tr><td>K9</td><td><code>track.stuck</code> / NAV2_FAILED / timeout</td><td>RETREAT 아님, 재계획 횟수 소진</td><td>timeout이면 추종 취소, F41 설정</td><td>FAULT</td></tr>
+      <tr><td>K10</td><td><code>track.result</code> BACKUP_FAILED 또는 <code>track.timeout</code></td><td>task RETREAT</td><td>후퇴 생략 기록, K5의 후속 task 결정 적용</td><td>K5와 같음</td></tr>
+      <tr><td>K11</td><td><code>track.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="pick"><div class="state-head"><h2>PICK</h2><p>차체 정지 확인 → 재관측 → 집기 가능 검사 → ExecutePick</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>C1</td><td><code>pick.result</code></td><td>CHECK, NOT_IN_REACH, 미세 접근 남음</td><td>새 관측으로 접근 자세 재계산, 같은 OBJECT task, 미세 접근 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>C2</td><td><code>pick.result</code></td><td>CHECK, NOT_IN_REACH, 미세 접근 소진</td><td>F20으로 처리</td><td>C4 또는 C5</td></tr>
+      <tr><td>C3</td><td><code>pick.result</code></td><td>CHECK, NOT_FOUND</td><td>물체를 위치 변경 DETECTED로 변경</td><td>SEARCH(제자리)</td></tr>
+      <tr><td>C4</td><td><code>pick.result</code></td><td>CHECK, CANNOT_GRASP(F20), 접근 시도 남음</td><td>attempt 증가</td><td>PATH_PLANNING</td></tr>
+      <tr><td>C5</td><td><code>pick.result</code></td><td>CHECK, F20, 접근 시도 소진</td><td>물체 UNREACHABLE</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
+      <tr><td>C6</td><td><code>pick.result</code></td><td>CHECK, CLASS_UNKNOWN</td><td>S3·S4의 재관측 규칙 적용</td><td>PATH_PLANNING 또는 S5·S6</td></tr>
+      <tr><td>C7</td><td><code>pick.result</code></td><td>EXECUTE, 성공</td><td>holding 설정, 물체 PICKED, 팔 운반 자세, task RETREAT, after_retreat=BIN</td><td>PATH_TRACKING</td></tr>
+      <tr><td>C8</td><td><code>pick.result</code></td><td>EXECUTE, F21, grasp 시도 남음</td><td>grasp_attempts 증가, 집기 재요청</td><td>PICK 재시도</td></tr>
+      <tr><td>C9</td><td><code>pick.result</code></td><td>EXECUTE, F21, 시도 소진</td><td>UNREACHABLE(집기 실패), 팔 주행 자세</td><td>SEARCH(제자리)</td></tr>
+      <tr><td>C10</td><td><code>pick.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
+      <tr><td>C11</td><td><code>pick.timeout</code></td><td>–</td><td>요청·실행기 취소, F90(detail: timeout) (D6)</td><td>FAULT</td></tr>
+      <tr><td>C12</td><td><code>pick.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="place"><div class="state-head"><h2>PLACE</h2><p>놓기 가능 검사 → ExecutePlace</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>L1</td><td><code>place.result</code></td><td>CHECK, BIN_NOT_SEEN 또는 CLASS_MISMATCH, 검출 위치 출처</td><td>재활용함 제거, detect_bins 활성화</td><td>SEARCH</td></tr>
+      <tr><td>L2</td><td><code>place.result</code></td><td>CHECK, BIN_NOT_SEEN 또는 CLASS_MISMATCH, 설정 위치 출처</td><td>F30(설정 좌표 오류)</td><td>FAULT</td></tr>
+      <tr><td>L3</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 미달</td><td>holding 해제, 물체 PLACED, 개수 증가, task RETREAT, after_retreat=NEXT</td><td>PATH_TRACKING</td></tr>
+      <tr><td>L4</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 달성</td><td>L3과 동일, after_retreat=DONE</td><td>PATH_TRACKING</td></tr>
+      <tr><td>L5</td><td><code>place.result</code></td><td>EXECUTE, F31</td><td>holding 해제, 떨어진 물체를 새 DETECTED로 등록</td><td>SEARCH(제자리)</td></tr>
+      <tr><td>L6</td><td><code>place.result</code></td><td>EXECUTE, F22</td><td>G2와 같은 처리</td><td>FAULT</td></tr>
+      <tr><td>L7</td><td><code>place.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
+      <tr><td>L8</td><td><code>place.timeout</code></td><td>–</td><td>요청 취소, F90(detail: timeout) (D6)</td><td>FAULT</td></tr>
+      <tr><td>L9</td><td><code>place.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="fault"><div class="state-head"><h2>FAULT</h2><p>진입 시 진행 요청 취소, 차체 정지, fault_count 증가·기록, 복구 동작 요청</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>R1</td><td><code>recovery.result</code></td><td>복구 성공, 복구 가능한 F 코드(F30 제외), fault 횟수 한도 이내</td><td>없음</td><td>holding이면 BIN→PATH_PLANNING, 아니면 SEARCH</td></tr>
+      <tr><td>R2</td><td><code>recovery.result</code></td><td>복구 성공, H 코드 또는 F30 또는 횟수 초과</td><td>recoverable=false 발행, 상위 SM에 FAULT 전파</td><td>FAULT 유지, 상위 전이에 따라 WAIT</td></tr>
+      <tr><td>R3</td><td><code>recovery.result</code></td><td>복구 실패</td><td>R2와 같이 복구 불가 처리</td><td>FAULT 유지</td></tr>
+      <tr><td>R4</td><td><code>recovery.timeout</code> 또는 <code>recovery.error</code></td><td>–</td><td>복구 불가 처리</td><td>FAULT 유지</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="done"><div class="state-head"><h2>DONE</h2><p>완료 상태는 hw.not_run·hw.run에 반응하지 않음 (D8)</p></div><div class="panel" style="margin:14px"><ul><li>진입 시 팔을 주행 자세로 두고 결과를 보고합니다.</li><li><code>mission.reset</code>만 새 미션 시작 이벤트로 처리합니다. 공통 전이 G3에 따라 WAIT로 돌아가며 context를 초기화합니다.</li></ul></div></section>
+
+    <section class="state" id="hardware"><div class="state-head"><h2>상위 Hardware SM</h2><p>상위 상태: IDLE, RUN, FAULT</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>현재 상태</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>H1</td><td>IDLE</td><td><code>/hw/start</code></td><td>감시 항목 모두 정상</td><td>–</td><td>RUN</td></tr>
+      <tr><td>H2</td><td>IDLE</td><td><code>/hw/start</code></td><td>하나라도 비정상</td><td>거부하고 이유 응답</td><td>IDLE</td></tr>
+      <tr><td>H3</td><td>RUN</td><td><code>/hw/stop</code></td><td>–</td><td>하위 SM에 G1 적용</td><td>IDLE</td></tr>
+      <tr><td>H4</td><td>IDLE 또는 RUN</td><td>감시 항목 위반(H01–H06)</td><td>–</td><td>FAULT 진입 동작</td><td>FAULT</td></tr>
+      <tr><td>H5</td><td>RUN</td><td>하위 SM recoverable=false</td><td>–</td><td>FAULT 진입 동작, 하위 fault 기록</td><td>FAULT</td></tr>
+      <tr><td>H6</td><td>FAULT</td><td><code>/hw/reset</code></td><td>감시 항목 모두 정상</td><td>diff_drive_controller 재활성화</td><td>IDLE</td></tr>
+      <tr><td>H7</td><td>FAULT</td><td><code>/hw/reset</code></td><td>비정상 항목 남음</td><td>거부하고 이유 응답</td><td>FAULT</td></tr>
+    </tbody></table></div><div class="panel" style="margin:14px"><b>상위 FAULT 진입 동작</b><p>Nav2 목표 취소, diff_drive_controller 비활성화(바퀴 정지), 팔 토크 유지, HwState.faults 발행. 감시 항목이 정상으로 돌아와도 자동 해제하지 않습니다.</p></div></section>
+
+    <section class="state" id="rules"><div class="state-head"><h2>결과·이벤트 처리 공통 규칙</h2></div><div class="panel rules"><ol>
+      <li>요청마다 ID를 붙이고, 현재 상태가 보낸 최신 요청이 아닌 결과는 버립니다.</li>
+      <li>planning_master가 직접 취소한 요청의 결과는 무시합니다. 취소 원인 이벤트로 이미 전이했기 때문입니다.</li>
+      <li>서버 응답 지연, 요청 거부, 외부 취소·중단은 <code>&lt;모듈&gt;.error</code>로 처리합니다. 모듈은 search, plan, track, pick, place, recovery입니다.</li>
+      <li><code>success=true</code>인데 fault도 있으면 성공을 따르고 경고 기록 (D5). <code>success=false</code>인데 fault가 비어 있으면 모듈 error (D4).</li>
+      <li>결과 fault가 H 코드면 항상 FAULT로 가며 복구하지 않습니다.</li>
+      <li>timeout은 요청 전송 시점부터 계산하며, 상태 안에서 새 요청을 보내면 타이머를 다시 시작합니다.</li>
+      <li>task를 BIN으로 설정할 때 해당 종류의 재활용함 위치가 없으면 SEARCH에서 detect_bins를 수행합니다.</li>
+    </ol></div></section>
+
+    <section class="state" id="decisions"><div class="state-head"><h2>설계 결정 참조 D1–D8</h2><p>전이표 행에서 인용하는 정책 결정 번호</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>결정 항목</th><th>적용 기준</th></tr></thead><tbody>
+      <tr><td>D1</td><td>경로 계획 timeout</td><td>경로 없음과 같은 실패로 처리하고 접근 방향을 바꿔 재시도</td></tr>
+      <tr><td>D2</td><td>경로 추종 timeout</td><td>막힘(F41)과 같이 재계획</td></tr>
+      <tr><td>D3</td><td>시작 위치가 장애물 칸(START_OCCUPIED)</td><td>접근 방향 변경 대신 unstick 1회, 재발하면 일반 계획 실패 처리</td></tr>
+      <tr><td>D4</td><td>결과 누락·거부·외부 취소·success=false인데 fault 누락</td><td>F90 모듈 오류로 FAULT, 자동 재시도 없음</td></tr>
+      <tr><td>D5</td><td>success=true인데 fault 존재</td><td>성공을 따르고 경고 기록</td></tr>
+      <tr><td>D6</td><td>집기·놓기 실행 timeout</td><td>F90(detail: timeout), FAULT 진입</td></tr>
+      <tr><td>D7</td><td>중단 후 RUN 재개 시 holding 판단</td><td>context보다 그리퍼 실측을 우선</td></tr>
+      <tr><td>D8</td><td>DONE 중 상위 SM 중단 후 재개</td><td>DONE 유지, 새 미션은 mission.reset으로 시작</td></tr>
+    </tbody></table></div></section>
+    <footer>기준 문서: <code>src/docs/state-machine-design.md</code> §9 · 이 파일은 저장소에서 독립적으로 열 수 있는 HTML 요약본입니다.</footer>
+  </main>
+  <script>
+    const input=document.getElementById('filter'),clear=document.getElementById('clear'),count=document.getElementById('count');
+    function filterRows(){const q=input.value.trim().toLocaleLowerCase();let shown=0,total=0;document.querySelectorAll('tbody tr').forEach(row=>{total++;const hit=!q||row.innerText.toLocaleLowerCase().includes(q);row.hidden=!hit;if(hit)shown++});document.querySelectorAll('.state').forEach(section=>{const rows=section.querySelectorAll('tbody tr');if(rows.length)section.hidden=[...rows].every(r=>r.hidden)});count.textContent=q?`${shown} / ${total}개 전이 표시`: `${total}개 전이`}
+    input.addEventListener('input',filterRows);clear.addEventListener('click',()=>{input.value='';filterRows();input.focus()});filterRows();
+  </script>
+</body>
+</html>
