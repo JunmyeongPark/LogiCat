@@ -29,9 +29,9 @@ def Scope "Looks"
         {
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.3, 0.33, 0.42)
-            float inputs:roughness = 1.0
-            float inputs:opacity = 0.45
-            float inputs:ior = 1.0
+            float inputs:roughness = 0.32
+            float inputs:opacity = 1.0
+            float inputs:ior = 1.5
             token outputs:surface
         }
     }
