@@ -24,7 +24,7 @@ import omni.appwindow
 import omni.usd
 from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
 
-USD = args.usd
+USD = args.usd.resolve()  # 상대 경로면 안쪽 ./floor.jpg, ./bin.usdc 참조가 풀리지 않는다
 COLLIDERS = '/persistent/physics/visualizationDisplayColliders'  # 0 끔, 2 전부
 
 ctx = omni.usd.get_context()
