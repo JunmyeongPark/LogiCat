@@ -68,6 +68,10 @@ bt_navigator:
     # nav2_bt_navigator/navigate_to_pose_w_replanning_and_recovery.xml
     # nav2_bt_navigator/navigate_through_poses_w_replanning_and_recovery.xml
     # They can be set here or via a RewrittenYaml remap from a parent launch file to Nav2.
+    # 2026-12-03: Nav2's navigate_to_pose tree calls FollowPath without goal / progress checker ids, which fails
+    # now that controller_server has two of each (APPROACH mode). This copy passes them; Nav2's
+    # navigate_through_poses tree already does. slam_navigation backup:=false replaces it (no BackUp).
+    default_nav_to_pose_bt_xml: $(find-pkg-share turtlebot3_manipulation_bringup)/config/behavior_trees/navigate_to_pose.xml
 
     # plugin_lib_names is used to add custom BT plugins to the executor (vector of strings).
     # Built-in plugins are added automatically
@@ -97,24 +101,46 @@ controller_server:
     min_y_velocity_threshold: 0.5
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.3
-    progress_checker_plugins: ["progress_checker"]
-    goal_checker_plugins: ["general_goal_checker"] # "precise_goal_checker"
-    controller_plugins: ["FollowPath"]
+    # Driving modes (docs/state-machine-design.md 4.3, 4.7): a FollowPath goal picks one plugin of each list with
+    # controller_id / goal_checker_id / progress_checker_id. NORMAL = FollowPath + general_goal_checker +
+    # progress_checker, APPROACH = Approach + precise_goal_checker + approach_progress_checker (added 2026-12-03).
+    # With two plugins in a list an empty id is an error (controller_server findGoalCheckerId), so every
+    # navigate_to_pose tree here passes all three ids (config/behavior_trees/, bt_navigator below).
+    progress_checker_plugins: ["progress_checker", "approach_progress_checker"]
+    goal_checker_plugins: ["general_goal_checker", "precise_goal_checker"]
+    controller_plugins: ["FollowPath", "Approach"]
     path_handler_plugins: ["PathHandler"]
     use_realtime_priority: false
     speed_limit_topic: "speed_limit"
 
     # Progress checker parameters
     progress_checker:
-      plugin: "nav2_controller::SimpleProgressChecker"
+      # Was nav2_controller::SimpleProgressChecker (distance only) until 2026-12-03. PoseProgressChecker also counts
+      # a turn of required_movement_angle from the baseline pose as progress, so a slow turn in place is not
+      # aborted (docs 4.3). Note on 2026-12-02 loop7 leg 7 (the case that asked for this): the robot turned 114 deg
+      # in the first 6 s and then stood still for 19 s, because MPPI kept commanding a forward arc (0.07 m/s,
+      # 0.35 rad/s) and the collision monitor zeroed /cmd_vel (FootprintApproach). This checker would have
+      # aborted that leg at ~26 s instead of 20 s; that stall is the path_tracker's stuck detection (docs 4.3).
+      plugin: "nav2_controller::PoseProgressChecker"
       required_movement_radius: 0.5
+      required_movement_angle: 0.5   # rad (29 deg, the Nav2 default): 1.3 s of turning at 0.4 rad/s
       movement_time_allowance: 20.0  # s; was 10: at 0.08 m/s and 0.4 rad/s a 180 deg turn (~8 s) plus 0.5 m (~6 s) exceeded it and every explore goal aborted (real robot, 2026-12-01)
+    approach_progress_checker:
+      # APPROACH: the last 0.30 m at 0.04 m/s. 0.05 m takes 1.25 s; 0.2 rad moves the footprint's far corner
+      # (radius 0.26 m) by the same 5 cm.
+      plugin: "nav2_controller::PoseProgressChecker"
+      required_movement_radius: 0.05
+      required_movement_angle: 0.2
+      movement_time_allowance: 20.0
     # Goal checker parameters
-    #precise_goal_checker:
-    #  plugin: "nav2_controller::SimpleGoalChecker"
-    #  xy_goal_tolerance: 0.25
-    #  yaw_goal_tolerance: 0.25
-    #  stateful: true
+    precise_goal_checker:
+      # APPROACH (docs 4.1, 9.4): the hand reaches objects 0.13-0.20 m ahead of the wheel axle, so the stop has to
+      # be within 2 cm and 0.05 rad (2.9 deg). Was a commented-out 0.25 / 0.25 template until 2026-12-03.
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.02
+      yaw_goal_tolerance: 0.05
+      stateful: true
+      path_length_tolerance: 1.0
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -240,6 +266,113 @@ controller_server:
       #   enabled: true
       #   twirling_cost_power: 1
       #   twirling_cost_weight: 10.0
+    # APPROACH controller (docs 4.3, 4.7; added 2026-12-03): a copy of FollowPath; only the lines marked
+    # "Approach:" differ. Keep the rest in step with FollowPath (ROS parameter files cannot use YAML anchors:
+    # rcl refuses aliases). slam_navigation.launch.py caps vx_max / wz_max by max_speed / max_turn as well.
+    # The whole APPROACH path (<= 0.30 m) is within 0.5 m of the goal, so the path critics below are off
+    # (threshold_to_consider) and GoalCritic / GoalAngleCritic / CostCritic do the driving.
+    Approach:
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 56
+      model_dt: 0.05
+      model_delay_vx: 0.0
+      model_delay_vy: 0.0
+      model_delay_wz: 0.0
+      batch_size: 2000
+      open_loop: false
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_max: 3.0
+      ay_min: -3.0
+      az_max: 3.5
+      vx_std: 0.05  # Approach: 0.2 in FollowPath; sampling noise scaled to the 0-0.04 m/s range
+      vy_std: 0.2
+      wz_std: 0.2   # Approach: 0.4 in FollowPath, scaled with wz_max
+      vx_max: 0.04  # Approach: docs 4.3
+      vx_min: 0.0   # Approach: never backs up in the last 0.30 m (the LiDAR cannot see behind the arm base)
+      vy_max: 0.5
+      # Approach: 0.2 rad/s. The wheels react ~0.1 s after a command (dead time 0.07 s + time constant 0.03 s,
+      # tools/dev/speed_fit.py, 2026-12-02); at 0.4 rad/s that lag alone is 0.04 rad of the 0.05 rad tolerance.
+      wz_max: 0.2
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      visualize: false
+      publish_optimal_trajectory: true
+      regenerate_noises: true
+      motion_model: "diff_drive"
+      diff_drive:
+        plugin: "mppi::DiffDriveMotionModel"
+      TrajectoryVisualizer:
+        trajectory_step: 5
+        time_step: 3
+      TrajectoryValidator:
+        plugin: "mppi::DefaultOptimalTrajectoryValidator"
+        collision_lookahead_time: 2.0
+        consider_footprint: false  # see FollowPath
+      critics:
+        [
+          "ConstraintCritic",
+          "CostCritic",
+          "GoalCritic",
+          "GoalAngleCritic",
+          "PathAlignCritic",
+          "PathFollowCritic",
+          "PathAngleCritic",
+          "PreferForwardCritic",
+        ]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.81
+        near_collision_cost: 253
+        critical_cost: 300.0
+        consider_footprint: false  # see FollowPath
+        collision_cost: 1000000.0
+        near_goal_distance: 1.0
+        trajectory_point_step: 2
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
+        mode: 0
 
 local_costmap:
   local_costmap:
@@ -258,7 +391,9 @@ local_costmap:
       footprint: "[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]"
       # 2D obstacle layer: the only obstacle sensor is the planar LDS-03 scan, so a voxel grid adds work
       # (a 16-level 3D grid, also published) without any height information to store.
-      plugins: ["obstacle_layer", "inflation_layer"]
+      # floor_objects_layer (2026-12-03): detected objects lower than the LiDAR (docs 4.1, 4.7); see global_costmap.
+      # navigation.launch.py nvblox:=true matches this exact list to insert its layer.
+      plugins: ["obstacle_layer", "floor_objects_layer", "inflation_layer"]
       # Optional GPU layer: navigation.launch.py nvblox:=true inserts it between the two layers above
       # (isaac_ros/README.md). Unused unless listed in plugins.
       nvblox_layer:
@@ -301,6 +436,32 @@ local_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 2.5
           obstacle_min_range: 0.0
+      floor_objects_layer:  # same as global_costmap (explained there)
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        min_obstacle_height: -0.10
+        max_obstacle_height: 2.0
+        observation_sources: floor_objects scan_clearing
+        floor_objects:
+          topic: /floor_objects/obstacles
+          data_type: "PointCloud2"
+          sensor_frame: base_link
+          marking: true
+          clearing: false
+          min_obstacle_height: -0.10
+          max_obstacle_height: 2.0
+          obstacle_max_range: 50.0
+          obstacle_min_range: 0.0
+          observation_persistence: 0.0
+          expected_update_rate: 0.0
+        scan_clearing:
+          topic: scan
+          data_type: "LaserScan"
+          marking: false
+          clearing: true
+          max_obstacle_height: 2.0
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
@@ -317,7 +478,7 @@ global_costmap:
       footprint: "[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]"  # see local_costmap
       resolution: 0.03  # same as Cartographer's /map; the static layer resizes to the map anyway
       track_unknown_space: true
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "floor_objects_layer", "inflation_layer"]
       filters: ["keepout_filter", "speed_filter"]
       keepout_filter:
         plugin: "nav2_costmap_2d::KeepoutFilter"
@@ -350,6 +511,49 @@ global_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 2.5
           obstacle_min_range: 0.0
+      # Floor objects (docs 4.1, 4.7; added 2026-12-03): target_planner publishes the objects that are not the
+      # current target as sensor_msgs/PointCloud2 in map, the whole current list each time. They are lower than
+      # the LiDAR (0.132 m), so in obstacle_layer the scan would clear them at once (its beams pass over them).
+      # A layer of their own:
+      # - floor_objects marks every point of the latest cloud (observation_persistence 0 keeps only that one).
+      # - scan_clearing raytraces the LiDAR beams through this layer only. Clearing runs before marking in each
+      #   update (ObstacleLayer::updateBounds), so an object still in the cloud stays marked, and an object that
+      #   left the list (picked, or now the target) is cleared once a beam passes over its cell. Cells the
+      #   LiDAR does not see (behind the arm base, behind walls, > 3 m) keep the old mark until it does.
+      # - sensor_frame base_link: the marking origin is the robot. With the cloud's own frame (map) the origin
+      #   is the map origin, which leaves the local costmap's 3 m window and then every point is skipped.
+      # - The subscription is best effort and volatile (SensorDataQoS): republish the list (1-2 Hz) with a current
+      #   stamp, also so the local costmap (odom) follows map -> odom corrections.
+      # - The layer keeps the last cloud until another arrives (no staleness check), so an empty list must still
+      #   be published as an empty cloud (fields x, y, z, width 0); a publisher that just stops leaves its last
+      #   objects marked for good.
+      # min_obstacle_height -0.10: points at floor level (z = 0) must pass both height filters.
+      floor_objects_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        min_obstacle_height: -0.10
+        max_obstacle_height: 2.0
+        observation_sources: floor_objects scan_clearing
+        floor_objects:
+          topic: /floor_objects/obstacles  # logicat_mission mission.yaml target_planner.obstacles_topic
+          data_type: "PointCloud2"
+          sensor_frame: base_link
+          marking: true
+          clearing: false
+          min_obstacle_height: -0.10
+          max_obstacle_height: 2.0
+          obstacle_max_range: 50.0  # from the robot; the whole map
+          obstacle_min_range: 0.0
+          observation_persistence: 0.0
+          expected_update_rate: 0.0  # no staleness check: Nav2 also runs without target_planner
+        scan_clearing:
+          topic: scan
+          data_type: "LaserScan"
+          marking: false
+          clearing: true
+          max_obstacle_height: 2.0
+          raytrace_max_range: 3.0  # same as obstacle_layer
+          raytrace_min_range: 0.0
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
@@ -409,7 +613,54 @@ planner_server:
     planner_plugins: ["GridBased"]
     costmap_update_timeout: 1.0
     introspection_mode: "disabled"
+    # Smac State Lattice since 2026-12-03 (was NavFn, kept below as GridBased_navfn). The id stays GridBased
+    # (docs/state-machine-design.md 4.2, 4.7). NavFn plans a point robot and leaves every intermediate pose at
+    # yaw 0, so /is_path_valid checked the footprint facing +x everywhere; the lattice plans the footprint
+    # with real headings, turns in place (diff primitives) and never reverses (allow_reverse_expansion false).
+    # slam_navigation.launch.py / navigation.launch.py planner:=navfn switch back to NavFn.
     GridBased:
+      plugin: "nav2_smac_planner::SmacPlannerLattice"
+      # Motion primitives for the 3 cm costmap (config/lattice/README.md). Smac does not check that the file's
+      # grid_resolution matches the costmap: on a map of another resolution (maps/isaac_room, 5 cm) the
+      # primitives come out scaled wrong. Use planner:=navfn there.
+      lattice_filepath: $(find-pkg-share turtlebot3_manipulation_bringup)/config/lattice/diff_r030_3cm_16h.json
+      allow_unknown: true           # same as NavFn: the live Cartographer map has unknown cells
+      tolerance: 0.25               # m: if the goal cannot be reached exactly, a path ending this close is returned
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      terminal_checking_interval: 5000
+      # The state machine allows 2 s per plan (docs 9.4 plan.timeout; 4.2 says 1 s). On timeout the closest path
+      # within tolerance is returned, otherwise "no valid path".
+      max_planning_time: 1.5
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 3.0
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: false
+      reverse_penalty: 2.0
+      change_penalty: 0.05
+      non_straight_penalty: 1.05
+      cost_penalty: 2.0
+      rotation_penalty: 5.0
+      retrospective_penalty: 0.015
+      # Precomputed motion heuristic window [m]. The Nav2 default 20 m is a 667 x 667 x 16 table at 3 cm, built
+      # at startup; 7 m (233 cells) covers any two points of the 2 x 2.4 m maze.
+      lookup_table_size: 7.0
+      cache_obstacle_heuristic: false  # the live map and the obstacle layers change between plans
+      downsample_obstacle_heuristic: true
+      allow_reverse_expansion: false   # never plan backward: the LiDAR cannot see behind the arm base
+      goal_heading_mode: "DEFAULT"     # arrive with the requested heading (APPROACH faces the object)
+      coarse_search_resolution: 1
+      debug_visualizations: false
+      smooth_path: true
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
+    # NavFn as it was until 2026-12-03 (unused unless planner:=navfn copies it over GridBased).
+    GridBased_navfn:
       plugin: "nav2_navfn_planner::NavfnPlanner"
       tolerance: 0.5
       use_astar: false
@@ -451,7 +702,11 @@ behavior_server:
       plugin: "nav2_behaviors::BackUp"
       acceleration_limit: 2.5
       deceleration_limit: -2.5
-      minimum_speed: 0.10
+      # Was 0.10 until 2026-12-03. DriveOnHeading raises any command slower than this to it, so RETREAT's
+      # 0.05 m/s request ran at 0.10 m/s (docs 4.7). 0.02 m/s: the wheels hold 0.02 m/s within 1 % (0.0198,
+      # tools/dev/speed_fit.py 2026-12-02); the driver sends 0.01 m/s steps. The real-robot launch must also let
+      # the velocity smoother pass the reverse command (slam_navigation.launch.py retreat_speed).
+      minimum_speed: 0.02
     drive_on_heading:
       plugin: "nav2_behaviors::DriveOnHeading"
       acceleration_limit: 2.5

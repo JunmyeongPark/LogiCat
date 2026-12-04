@@ -5,11 +5,17 @@ Start the robot first: robot.launch.py on the real robot, or the Isaac setup wit
 
 Real robot profile (slow, never drives backward, no back-up recovery; the LiDAR cannot see behind the arm base):
   ... max_speed:=0.08 max_turn:=0.4 reverse:=false backup:=false
+With reverse:=false the controllers never reverse and the trees have no BackUp, but the velocity smoother still
+passes reverse commands down to retreat_speed (default 0.05 m/s): that is the mission's RETREAT, an explicit
+/backup goal (docs/state-machine-design.md 4.2). retreat_speed:=0 blocks every reverse command, as before 2026-12-03.
+The APPROACH controller (nav2.yaml Approach, 0.04 m/s, 0.2 rad/s) is capped by max_speed and max_turn too.
+planner:=navfn replaces the Smac State Lattice planner (id GridBased, 3 cm primitives) with NavFn as before 2026-12-03.
 stop_distance:=D (m, default 0 = off) adds a collision monitor "stop" zone D deep in front of the footprint: any
 6 or more scan points in it zero the velocity command at once. Without it only the "approach" footprint acts,
 which slows the robot so a collision stays 1.2 s away (at 0.08 m/s it starts about 10 cm before contact and
 creeps closer). The stop zone also blocks turning in place while a wall is inside it.
 """
+import copy
 import tempfile
 from pathlib import Path
 
@@ -39,12 +45,20 @@ def nav2_params(context):
 
     speed, turn = float(arg('max_speed')), float(arg('max_turn'))
     reverse = arg('reverse').lower() == 'true'
+    retreat = float(arg('retreat_speed'))
+    if not 0.0 <= retreat <= 0.2:
+        raise RuntimeError(f'retreat_speed {retreat} m/s must be within 0-0.2')
     follow = p['controller_server']['ros__parameters']['FollowPath']
+    approach = p['controller_server']['ros__parameters']['Approach']
     smoother = p['velocity_smoother']['ros__parameters']
     follow['vx_max'] = speed
     follow['wz_max'] = turn
+    approach['vx_max'] = min(approach['vx_max'], speed)
+    approach['wz_max'] = min(approach['wz_max'], turn)
     smoother['max_velocity'] = [speed, 0.0, turn]
-    smoother['min_velocity'] = [-min(speed, 0.2) if reverse else 0.0, 0.0, -turn]
+    # Before 2026-12-03 reverse:=false set this to 0.0, which also stopped /backup (behavior_server -> cmd_vel_nav
+    # -> velocity_smoother): the RETREAT goal could not move at all.
+    smoother['min_velocity'] = [-min(speed, 0.2) if reverse else -retreat, 0.0, -turn]
     if not reverse:
         follow['vx_min'] = 0.0
     p['behavior_server']['ros__parameters']['max_rotational_vel'] = min(turn, 1.0)  # Spin recovery
@@ -70,6 +84,11 @@ def nav2_params(context):
             layer['inflation_radius'] = float(infl)
         if scale:
             layer['cost_scaling_factor'] = float(scale)
+    planner = p['planner_server']['ros__parameters']
+    if arg('planner') == 'navfn':
+        # A copy: one dict under two keys is written as a YAML anchor + alias, and rcl refuses aliases (the Nav2
+        # container died with "Failed to parse global arguments", 2026-12-03).
+        planner['GridBased'] = copy.deepcopy(planner['GridBased_navfn'])
     if arg('backup').lower() != 'true':
         # Same recovery tree as Nav2's default, minus BackUp.
         p['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'] = str(
@@ -113,6 +132,11 @@ def generate_launch_description():
         DeclareLaunchArgument('max_speed', default_value='0.26', description='Forward speed limit [m/s]'),
         DeclareLaunchArgument('max_turn', default_value='1.82', description='Turn rate limit [rad/s]'),
         DeclareLaunchArgument('reverse', default_value='true', description='Allow the controller to drive backward'),
+        DeclareLaunchArgument('planner', default_value='lattice', choices=['lattice', 'navfn'],
+                              description='GridBased planner: Smac State Lattice (3 cm maps) or NavFn'),
+        DeclareLaunchArgument('retreat_speed', default_value='0.05',
+                              description='With reverse:=false: reverse speed the velocity smoother still passes, '
+                                          'for /backup goals (RETREAT) [m/s]; 0 = no reversing at all'),
         DeclareLaunchArgument('backup', default_value='true', description='Keep the BackUp recovery behavior'),
         DeclareLaunchArgument('inflation_radius', default_value='',
                               description='Costmap obstacle inflation [m], both costmaps (empty: nav2.yaml, 0.35)'),

@@ -41,6 +41,12 @@ def generate_launch_description():
         DeclareLaunchArgument('inflation_radius', default_value='', description='m; empty keeps nav2.yaml (0.35)'),
         DeclareLaunchArgument('cost_scaling', default_value='', description='empty keeps nav2.yaml (5.0)'),
         DeclareLaunchArgument('lethal_cost_threshold', default_value='65'),
+        # NavFn here (verified for Auto SLAM on the real robot, 2026-12-02). explore_lite goals carry yaw 0
+        # (orientation w = 1); the Smac State Lattice planner (slam_navigation's default since 2026-12-03) plans every
+        # path to arrive facing +x (goal_heading_mode DEFAULT), which adds a turn to each frontier path, while NavFn
+        # plans the position only. Auto SLAM with the lattice is untested.
+        DeclareLaunchArgument('planner', default_value='navfn', choices=['lattice', 'navfn'],
+                              description='GridBased planner passed to slam_navigation.launch.py'),
         DeclareLaunchArgument('explore_params', default_value=str(bringup / 'config/explore.yaml'),
                               description='explore_lite parameter file'),
         DeclareLaunchArgument('explore_delay', default_value='15.0',
@@ -59,7 +65,8 @@ def generate_launch_description():
                               'stop_distance': LaunchConfiguration('stop_distance'),
                               'inflation_radius': LaunchConfiguration('inflation_radius'),
                               'cost_scaling': LaunchConfiguration('cost_scaling'),
-                              'lethal_cost_threshold': LaunchConfiguration('lethal_cost_threshold')}.items()),
+                              'lethal_cost_threshold': LaunchConfiguration('lethal_cost_threshold'),
+                              'planner': LaunchConfiguration('planner')}.items()),
         TimerAction(period=LaunchConfiguration('explore_delay'),
                     condition=IfCondition(LaunchConfiguration('start_explore')), actions=[
             Node(package='explore_lite', executable='explore', name='explore_node', output='screen',
