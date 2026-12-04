@@ -240,6 +240,7 @@ def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects
         inl = f.pop("inliers") | occupied(f, uv[idx], h[idx])
         f["point_idx"] = idx[inl]
         f["center"] = floor.to_camera(f["center_uv"], f["center_h"])
+        f["long_axis_camera"] = long_axis_camera(f, floor)
         out.append(f)
         idx = idx[~inl]
         if len(idx) < max(min_points, 0.15 * keep.sum()):
@@ -258,6 +259,40 @@ def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects
         if len(idx) >= max(min_points, 0.1 * keep.sum()):
             out.append(dict(shape="unknown", pose=None, score=0.0, center=np.median(P[idx], 0), point_idx=idx))
     return out
+
+
+def long_axis_camera(f, floor):
+    """Return the fitted object's undirected major-axis unit vector in camera optical coordinates, or None.
+
+    Standing cylinders and boxes whose height is their longest dimension use the floor normal. Lying cylinders and
+    boxes whose footprint contains their longest dimension use the fitted floor-plane axis. The sign is canonicalized
+    for stable output; callers must still treat +/- as the same physical axis.
+    """
+    shape = f.get("shape")
+    if shape == "cylinder":
+        axis_uv = None if f.get("pose") == "standing" else f.get("axis_uv")
+        if axis_uv is None:
+            axis = floor.n.copy()
+        else:
+            axis_uv = np.asarray(axis_uv, float)
+            axis = axis_uv[0] * floor.e1 + axis_uv[1] * floor.e2
+    elif shape == "box":
+        w, l, top = f["dims"]
+        if top >= max(w, l):
+            axis = floor.n.copy()
+        else:
+            axis_uv = np.asarray(f["axis_uv"], float)
+            axis = axis_uv[0] * floor.e1 + axis_uv[1] * floor.e2
+    else:
+        return None
+    norm = np.linalg.norm(axis)
+    if norm < 1e-9:
+        return None
+    axis = axis / norm
+    first = np.flatnonzero(np.abs(axis) > 1e-9)
+    if len(first) and axis[first[0]] < 0:
+        axis = -axis
+    return axis.tolist()
 
 
 def outline_points(f, floor, n=24):

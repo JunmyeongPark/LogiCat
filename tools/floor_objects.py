@@ -131,6 +131,7 @@ def find_objects(color, depth_mm, K, a, robot_mask=None):
             center = f["center"] if "center" in f and f["shape"] != "unknown" else np.median(Pf[pix], axis=0)
             objs.append(dict(bbox=(x1, y1, x2, y2), pixels=len(pix) if len(fits) == 1 else int(len(pix) * len(sel) / len(sub)),
                              xyz=np.round(center, 3).tolist(), height=float(np.percentile(Hf[pix], 95).round(3)),
+                             frame_id="camera_color_optical_frame", long_axis_camera=f.get("long_axis_camera"),
                              touches_edge=touches, shape=describe(f) if f["shape"] != "unknown" else "unknown shape",
                              fit=f, hull=cv2.convexHull(hull_pts.astype(np.int32))))
     objs.sort(key=lambda o: -o["pixels"])
