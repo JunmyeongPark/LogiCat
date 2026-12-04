@@ -1,0 +1,17 @@
+# PC perception: detect floor objects (and optionally bins) in the current wrist-camera view.
+# Goal
+bool detect_bins
+uint8 frames                   # depth frames to median (0 = server default, 5 in the 2026-12-02 tests)
+---
+# Result
+std_msgs/Header header         # camera optical frame and image stamp
+Detection[] detections
+# Floor plane a*x + b*y + c*z + d = 0 in the camera optical frame (unit normal toward the camera).
+# Gives the camera height, pitch and roll directly; search uses it instead of FK while the 41 deg
+# wrist-camera mismatch is open (docs/state-machine-design.md 4.4).
+float32[4] floor_plane
+bool floor_valid
+FaultCode fault                # H03 no frames, F12 no floor plane, or ""
+---
+# Feedback
+string phase                   # "capture", "plane", "fit", "classify"

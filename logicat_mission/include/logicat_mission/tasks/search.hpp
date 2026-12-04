@@ -1,0 +1,66 @@
+// search: observation pose, joint1 scan, Detect per step, camera pose from the floor plane, map registration.
+// docs 4.4. Base stands still. Result: Event SearchResult with fault
+//   ""  objects or bins registered (the state machine decides S1 / S2 / S5 / S6),
+//   F10 nothing seen, F11 only unclear objects (object_id = nearest), F12 no floor plane in any step,
+//   an H code from the perception (H03), or Error (Detect server missing, arm failed).
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "logicat_interfaces/action/detect.hpp"
+#include "logicat_mission/planning/action_call.hpp"
+#include "logicat_mission/planning/robot_state.hpp"
+#include "logicat_mission/planning/target_planner.hpp"
+#include "logicat_mission/state/mission_types.hpp"
+#include "logicat_mission/tasks/arm_motion.hpp"
+#include "rclcpp/rclcpp.hpp"
+
+namespace logicat_mission
+{
+
+class Search
+{
+public:
+  Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
+
+  // `narrow`: a few angles around the front only (K1, looking again from close by).
+  void start(uint64_t request_id, bool detect_bins, bool narrow);
+  void cancel();
+  size_t step() const {return step_;}
+  size_t total_steps() const {return plan_.size();}
+  const std::vector<std::string> & found() const {return found_;}
+
+private:
+  using Detect = logicat_interfaces::action::Detect;
+  void next_step();
+  void detect();
+  void on_detect(const Detect::Result & r);
+  void finish();
+  void report(const FaultCode & fault, int32_t object_id);
+  void error(const std::string & detail);
+
+  rclcpp::Node & node_;
+  EventSink sink_;
+  RobotState & robot_;
+  ArmMotion & arm_;
+  TargetPlanner & targets_;
+  ActionCall<Detect> detect_;
+  std::vector<double> angles_;          // rad
+  std::vector<double> narrow_angles_;   // rad
+  double settle_{0.5};
+  int frames_{0};
+
+  uint64_t request_id_{0};
+  bool running_{false};
+  bool detect_bins_{false};
+  std::vector<double> plan_;
+  size_t step_{0};
+  size_t valid_steps_{0};
+  size_t objects_seen_{0};
+  size_t bins_seen_{0};
+  std::vector<std::string> found_;
+  rclcpp::TimerBase::SharedPtr settle_timer_;
+};
+
+}  // namespace logicat_mission

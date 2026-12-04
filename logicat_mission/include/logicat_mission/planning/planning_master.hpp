@@ -1,0 +1,95 @@
+// planning_master: runs the mission state machine, owns the modules, turns ROS inputs and module results into
+// events (docs/state-machine-design.md 1, 9.2). Publishes /mission/state and /mission/events.
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "logicat_interfaces/msg/mission_event.hpp"
+#include "logicat_mission/planning/path_planner.hpp"
+#include "logicat_mission/planning/path_tracker.hpp"
+#include "logicat_mission/planning/robot_state.hpp"
+#include "logicat_mission/planning/target_planner.hpp"
+#include "logicat_mission/state/mission_state_machine.hpp"
+#include "logicat_mission/tasks/arm_motion.hpp"
+#include "logicat_mission/tasks/pick.hpp"
+#include "logicat_mission/tasks/place.hpp"
+#include "logicat_mission/tasks/search.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "std_srvs/srv/trigger.hpp"
+
+namespace logicat_mission
+{
+
+// Time limits per state (docs 9.4), measured from the request (rule 9.2.2-6).
+struct Timeouts
+{
+  double search{60.0};
+  double plan{2.0};
+  double unstick{25.0};      // two Nav2 Spin tries before planning (K6, P6)
+  double track_min{30.0};    // track: max(track_min, track_factor * path length / track_speed)
+  double track_factor{3.0};
+  double track_speed{0.08};
+  double retreat{20.0};
+  double pick{45.0};         // still wait + re-observation + executor + carry pose
+  double place{40.0};
+  double recovery{20.0};
+};
+
+class PlanningMaster : public rclcpp::Node
+{
+public:
+  explicit PlanningMaster(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+
+private:
+  void post(const Event & e);   // thread-safe, from module callbacks
+  void tick();                  // drain events, check time limits and the gripper, run the state machine
+  void apply(const Transition & t);
+  void enter(const Transition & t);   // entry actions of 9.2.3
+  void start_recovery(uint64_t request_id);
+  void arm_deadline(Module m, double seconds);
+  void check_deadline();
+  void watch_grip();
+  void cancel_all();
+  std::string state_line() const;
+  void publish_state(bool force);
+
+  std::unique_ptr<RobotState> robot_;
+  std::unique_ptr<TargetPlanner> targets_;
+  std::unique_ptr<MissionStateMachine> sm_;
+  std::unique_ptr<ArmMotion> arm_;
+  std::unique_ptr<PathPlanner> planner_;
+  std::unique_ptr<PathTracker> tracker_;
+  std::unique_ptr<Search> search_;
+  std::unique_ptr<Pick> pick_;
+  std::unique_ptr<Place> place_;
+  Timeouts timeouts_;
+  double grip_lost_time_{0.5};
+
+  std::mutex queue_mutex_;
+  std::deque<Event> queue_;
+  uint8_t hw_state_{HwState::IDLE};
+  bool hw_seen_{false};
+  uint8_t fault_in_{MissionState::WAIT};   // state the last FAULT came from (state line "in:")
+  rclcpp::Time last_state_pub_;
+  uint8_t last_published_state_{255};
+
+  // The one running time limit
+  bool deadline_armed_{false};
+  rclcpp::Time deadline_;
+  Module deadline_module_{Module::None};
+  uint64_t deadline_request_{0};
+
+  rclcpp::Time grip_empty_since_;
+  bool grip_lost_sent_{false};
+
+  rclcpp::Subscription<HwState>::SharedPtr hw_sub_;
+  rclcpp::Publisher<MissionState>::SharedPtr state_pub_;
+  rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
+  rclcpp::TimerBase::SharedPtr timer_;
+};
+
+}  // namespace logicat_mission
