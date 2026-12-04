@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""스캔에서 잘라낸 수거함 GLB를 한 가지 색으로 칠한 정적 충돌 USD로 바꾼다.
-바닥 중심이 원점, 바닥면 z=0. 색은 밝은 표면 텍스처의 평균(스캔 구멍·얼룩을 덮는다)."""
+"""스캔에서 잘라낸 수거함 GLB의 크기·색을 재서, 흰 PLA 수거함(정적 충돌) USD로 다시 그린다.
+윗면과 서쪽(-x, 입구) 면이 없는 속 빈 직육면체. 바닥 중심이 원점, 바닥면 z=0."""
 import argparse
 from pathlib import Path
 
@@ -23,27 +23,32 @@ col = tex[np.clip(((1 - uv[:, 1]) * th).astype(int), 0, th - 1), np.clip((uv[:, 
 bright = col.min(1) > 150
 color = (col[bright].mean(0) / 255).round(3)
 lo, hi = v.min(0), v.max(0)
-v -= [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]
 
 st = Usd.Stage.CreateNew(str(a.out))
 UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
 UsdGeom.SetStageMetersPerUnit(st, 1.0)
 root = UsdGeom.Xform.Define(st, '/Bin')
 st.SetDefaultPrim(root.GetPrim())
-mesh = UsdGeom.Mesh.Define(st, '/Bin/Mesh')
-mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(v.astype(np.float32)))
-mesh.CreateFaceVertexCountsAttr([3] * len(m.faces))
-mesh.CreateFaceVertexIndicesAttr(m.faces.reshape(-1).tolist())
-mesh.CreateSubdivisionSchemeAttr('none')
-mesh.CreateDoubleSidedAttr(True)
-UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
-UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr('none')
+sx, sy, sz = (hi - lo).tolist()
+t = 0.004  # 벽 두께
+parts = []
+for name, c, size in [('Bottom', (0, 0, t / 2), (sx, sy, t)),
+                      ('East', (sx / 2 - t / 2, 0, sz / 2), (t, sy, sz)),
+                      ('North', (0, sy / 2 - t / 2, sz / 2), (sx, t, sz)), ('South', (0, -sy / 2 + t / 2, sz / 2), (sx, t, sz))]:
+    cube = UsdGeom.Cube.Define(st, f'/Bin/{name}')
+    cube.CreateSizeAttr(1.0)
+    x = UsdGeom.XformCommonAPI(cube)
+    x.SetTranslate(Gf.Vec3d(*c))
+    x.SetScale(Gf.Vec3f(*size))
+    UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+    parts.append(cube.GetPrim())
 mat = UsdShade.Material.Define(st, '/Bin/Look')
 sh = UsdShade.Shader.Define(st, '/Bin/Look/Shader')
 sh.CreateIdAttr('UsdPreviewSurface')
-sh.CreateInput('diffuseColor', Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
-sh.CreateInput('roughness', Sdf.ValueTypeNames.Float).Set(0.6)
+sh.CreateInput('diffuseColor', Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.92, 0.92, 0.90))  # 흰 PLA
+sh.CreateInput('roughness', Sdf.ValueTypeNames.Float).Set(0.45)
 mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), 'surface')
-UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(mat)
+for q in parts:
+    UsdShade.MaterialBindingAPI.Apply(q).Bind(mat)
 st.GetRootLayer().Save()
 print(a.out, 'size', (hi - lo).round(3), 'color', color)
