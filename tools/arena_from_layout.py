@@ -163,7 +163,19 @@ def build_usda(L):
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
 {cube('Body', (0, 0, 0), (bx, by, bz), 0, 'Cardboard', indent='            ')}
         }}''')
-    parts.append('    }\n}\n')
+    parts.append('    }')
+    bins = L.get('bins')
+    if bins:  # 스캔으로 만든 수거함 USD를 자리마다 참조한다
+        parts.append('    def Xform "Bins"\n    {')
+        for i, (x, y, yaw) in enumerate(bins['poses']):
+            parts.append(f'''        def Xform "Bin_{i}" (prepend references = @{bins['usd']}@)
+        {{
+            double3 xformOp:translate = ({x}, {y}, 0)
+            float3 xformOp:rotateXYZ = (0, 0, {yaw})
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }}''')
+        parts.append('    }')
+    parts.append('}\n')
     return '\n'.join(parts)
 
 
@@ -183,8 +195,10 @@ def build_map(L, res):
         t = np.clip(((pts - a) @ v) / (v @ v), 0, 1)
         dist = np.linalg.norm(pts - (a + t[..., None] * v), axis=-1)
         occ |= dist <= half
-    sx, sy, _ = L['tray']['size']
-    for x, y, yaw in L['tray']['poses']:
+    boxes = [(L['tray']['size'], q) for q in L['tray']['poses']]
+    if L.get('bins'):
+        boxes += [(L['bins']['size'], q) for q in L['bins']['poses']]
+    for (sx, sy, _), (x, y, yaw) in boxes:
         c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
         dx, dy = gx - x, gy - y
         u, w = c * dx + s * dy, -s * dx + c * dy
