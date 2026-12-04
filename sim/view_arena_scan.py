@@ -13,6 +13,8 @@ ap.add_argument('--props', type=Path, nargs='+', default=[ASSETS / 'matchaemon/c
                                                           ASSETS / 'pokemon_bottle/bottle.usda'])
 ap.add_argument('--count', type=int, default=6)
 ap.add_argument('--seed', type=int, default=None)
+ap.add_argument('--wall-prop', action=argparse.BooleanOptionalAction, default=True,
+                help='소품 하나를 벽 바로 앞에 두어 반사 확인')
 ap.add_argument('--screenshot', type=Path, help='종료 전 장면 이미지를 저장')
 ap.add_argument('--headless', action='store_true')
 ap.add_argument('--steps', type=int, default=0, help='검증용 프레임 수, 0이면 계속 실행')
@@ -39,7 +41,8 @@ UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
 UsdGeom.SetStageMetersPerUnit(stage, 1.0)
 UsdPhysics.Scene.Define(stage, '/physicsScene')
 stage.DefinePrim('/World/Arena').GetReferences().AddReference(str(USD))
-from arena_random import sample_poses
+from arena_random import sample_poses, wall_segments
+import numpy as np
 
 
 def place(prim_path, pose):
@@ -56,7 +59,26 @@ seed = [args.seed]
 
 
 def shuffle():
-    robot, props = sample_poses(args.layout, args.count, object_radius=0.035, seed=seed[0])
+    fixed = None
+    reserved = []
+    if args.wall_prop and args.count:
+        segs, layout = wall_segments(args.layout)
+        outer = np.array([p for wall in layout['walls']['outer'] for p in wall])
+        center = (outer.min(0) + outer.max(0)) / 2
+        # 안쪽 칸막이 중앙을 사용하면 카메라에서 소품과 반사를 함께 보기 쉽다.
+        a, b = segs[len(layout['walls']['outer'])] if layout['walls']['inner'] else segs[0]
+        tangent = (b - a) / np.linalg.norm(b - a)
+        normal = np.array([-tangent[1], tangent[0]])
+        middle = (a + b) / 2
+        if (center - middle) @ normal < 0:
+            normal = -normal
+        xy = middle + normal * (layout['panel']['thickness'] / 2 + 0.035 + 0.01)
+        fixed = (float(xy[0]), float(xy[1]), float(np.degrees(np.arctan2(normal[1], normal[0]))))
+        reserved = [(xy, 0.035)]
+    robot, props = sample_poses(args.layout, args.count - int(fixed is not None),
+                               object_radius=0.035, seed=seed[0], reserved=reserved)
+    if fixed is not None:
+        props.insert(0, fixed)
     seed[0] = None if seed[0] is None else seed[0] + 1
     place('/World/Robot', robot)
     for i, c in enumerate(props):
