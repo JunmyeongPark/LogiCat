@@ -4,6 +4,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <queue>
 
 #include "logicat_mission/tasks/floor_geometry.hpp"
 
@@ -65,22 +66,6 @@ void CoverageGrid::mark_view(double x, double y, double heading)
     return;
   }
   const double res = map_.info.resolution;
-  // The floor under and next to the robot is below the camera's view but the robot stands there.
-  const int n = static_cast<int>(std::ceil(p_.self_radius / res));
-  int ox, oy;
-  if (cell(x, y, ox, oy)) {
-    for (int dy = -n; dy <= n; ++dy) {
-      for (int dx = -n; dx <= n; ++dx) {
-        const int cx = ox + dx;
-        const int cy = oy + dy;
-        if (cx >= 0 && cy >= 0 && cx < width() && cy < height() && free(cx, cy) &&
-          std::hypot(dx * res, dy * res) <= p_.self_radius)
-        {
-          seen_[cy * width() + cx] = 1;
-        }
-      }
-    }
-  }
   // Rays close enough that neighbouring rays at range_max are less than a cell apart.
   const int rays = std::max(3, static_cast<int>(std::ceil(2.0 * p_.half_fov * p_.range_max / res)) + 1);
   const double step = res * 0.5;
@@ -101,6 +86,25 @@ void CoverageGrid::mark_view(double x, double y, double heading)
         continue;  // uncertain cell between free and occupied: see past it, do not mark it
       }
       if (r >= p_.range_min) {
+        seen_[cy * width() + cx] = 1;
+      }
+    }
+  }
+}
+
+// The robot stands here: nothing to find under its footprint (the camera cannot see it).
+void CoverageGrid::mark_footprint(const Pose2D & robot)
+{
+  if (!has_map()) {
+    return;
+  }
+  const double step = map_.info.resolution * 0.5;
+  const double c = std::cos(robot.yaw);
+  const double s = std::sin(robot.yaw);
+  for (double fx = -p_.footprint_back; fx <= p_.footprint_front + 1e-9; fx += step) {
+    for (double fy = -p_.footprint_half_width; fy <= p_.footprint_half_width + 1e-9; fy += step) {
+      int cx, cy;
+      if (cell(robot.x + c * fx - s * fy, robot.y + s * fx + c * fy, cx, cy) && free(cx, cy)) {
         seen_[cy * width() + cx] = 1;
       }
     }
@@ -173,30 +177,37 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       const int fi = cluster[k];
       const double fx = wx(fi % w);
       const double fy = wy(fi / w);
-      bool skipped = false;
-      for (const auto & s : skipped_) {
-        // Compare with the frontier point the skipped goal faced.
-        const double sx = s.x + p_.standoff * std::cos(s.yaw);
-        const double sy = s.y + p_.standoff * std::sin(s.yaw);
-        skipped = skipped || std::hypot(sx - fx, sy - fy) < p_.skip_radius;
-      }
-      if (skipped) {
-        continue;
-      }
       const auto [area, yaw] = unseen_around(fi % w, fi / w);
       if (area <= 0.0) {
         continue;
       }
-      // Stand back from the frontier into the seen area, facing the unseen floor.
-      Pose2D goal{fx, fy, yaw};
-      for (double back = p_.standoff; back >= 0.0; back -= res) {
-        int gx, gy;
-        if (cell(fx - back * std::cos(yaw), fy - back * std::sin(yaw), gx, gy) && free(gx, gy)) {
-          goal = Pose2D{wx(gx), wy(gy), yaw};
+      // Stand back from the frontier, facing it, where the robot fits on seen floor. Facing the unseen floor
+      // first, then turned up to 90 deg either way; between min_standoff (the camera's nearest view) and
+      // standoff. No such place: not a goal.
+      std::optional<Pose2D> goal;
+      for (double off : {0.0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57}) {
+        const double dir = yaw + off;
+        for (double back = p_.standoff; back >= p_.min_standoff - 1e-9 && !goal; back -= res) {
+          int gx, gy;
+          if (cell(fx - back * std::cos(dir), fy - back * std::sin(dir), gx, gy) && fits(wx(gx), wy(gy), dir)) {
+            goal = Pose2D{wx(gx), wy(gy), dir};
+          }
+        }
+        if (goal) {
           break;
         }
       }
-      const double cost = std::hypot(goal.x - robot.x, goal.y - robot.y) - p_.gain * area / p_.range_max;
+      if (!goal) {
+        continue;
+      }
+      bool skipped = false;
+      for (const auto & s : skipped_) {
+        skipped = skipped || std::hypot(s.x - goal->x, s.y - goal->y) < p_.skip_radius;
+      }
+      if (skipped) {
+        continue;
+      }
+      const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / p_.range_max;
       if (cost < best_cost) {
         best_cost = cost;
         best = goal;
@@ -204,6 +215,36 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
     }
   }
   return best;
+}
+
+// The footprint (plus margin) at this pose covers only free cells: no wall, box or unknown cell. The front half
+// of the footprint must lie on floor the camera has seen, and goal_seen_fraction of all of it: an unseen object
+// there would be under the robot (floor objects are below the LiDAR, so Nav2 does not know them).
+bool CoverageGrid::fits(double x, double y, double yaw) const
+{
+  const double step = map_.info.resolution * 0.5;
+  const double m = p_.footprint_margin;
+  const double c = std::cos(yaw);
+  const double s = std::sin(yaw);
+  size_t inside = 0, seen_inside = 0;
+  for (double fx = -p_.footprint_back - m; fx <= p_.footprint_front + m + 1e-9; fx += step) {
+    for (double fy = -p_.footprint_half_width - m; fy <= p_.footprint_half_width + m + 1e-9; fy += step) {
+      int cx, cy;
+      if (!cell(x + c * fx - s * fy, y + s * fx + c * fy, cx, cy) || !free(cx, cy)) {
+        return false;
+      }
+      if (fx < -p_.footprint_back || fx > p_.footprint_front || std::abs(fy) > p_.footprint_half_width) {
+        continue;
+      }
+      ++inside;
+      const bool is_seen = seen(cx, cy);
+      seen_inside += is_seen;
+      if (fx >= 0.0 && !is_seen) {  // the front half meets the floor first: it must have been seen
+        return false;
+      }
+    }
+  }
+  return inside > 0 && seen_inside >= p_.goal_seen_fraction * inside;
 }
 
 // Unseen free floor within range_max of a cell: area [m^2] and the direction of its centre.
@@ -230,6 +271,101 @@ std::pair<double, double> CoverageGrid::unseen_around(int cx, int cy) const
   return {count * res * res, std::atan2(sy, sx)};
 }
 
+std::vector<std::pair<double, double>> CoverageGrid::static_path(
+  const Pose2D & from, const Pose2D & to, double inflation, double goal_radius) const
+{
+  std::vector<std::pair<double, double>> out;
+  int sx, sy, gx, gy;
+  if (!cell(from.x, from.y, sx, sy) || !cell(to.x, to.y, gx, gy)) {
+    return out;
+  }
+  const int w = width();
+  const int h = height();
+  const double res = map_.info.resolution;
+  // Distance to the nearest non-free cell, capped at `inflation` (brushfire).
+  std::vector<double> dist(map_.data.size(), std::numeric_limits<double>::max());
+  std::deque<int> open;
+  for (int i = 0; i < w * h; ++i) {
+    if (!free(i % w, i / w)) {
+      dist[i] = 0.0;
+      open.push_back(i);
+    }
+  }
+  while (!open.empty()) {
+    const int i = open.front();
+    open.pop_front();
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        const int x = i % w + dx;
+        const int y = i / w + dy;
+        if ((!dx && !dy) || x < 0 || y < 0 || x >= w || y >= h) {
+          continue;
+        }
+        const int j = y * w + x;
+        const double d = dist[i] + std::hypot(dx, dy) * res;
+        if (d < dist[j] && d <= inflation + res) {
+          dist[j] = d;
+          open.push_back(j);
+        }
+      }
+    }
+  }
+  const auto passable = [&](int x, int y) {
+      const double wxx = wx(x), wyy = wy(y);
+      const double need = std::hypot(wxx - to.x, wyy - to.y) < goal_radius ? 0.10 : inflation;
+      return free(x, y) && dist[y * w + x] >= need;
+    };
+  std::vector<double> g(map_.data.size(), std::numeric_limits<double>::max());
+  std::vector<int> parent(map_.data.size(), -1);
+  using Q = std::pair<double, int>;
+  std::priority_queue<Q, std::vector<Q>, std::greater<Q>> pq;
+  const int s = sy * w + sx;
+  const int t = gy * w + gx;
+  g[s] = 0.0;
+  pq.push({0.0, s});
+  while (!pq.empty()) {
+    const auto [f, i] = pq.top();
+    pq.pop();
+    if (i == t) {
+      break;
+    }
+    if (f > g[i] + std::hypot(i % w - gx, i / w - gy) * res + 1e-9) {
+      continue;
+    }
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        const int x = i % w + dx;
+        const int y = i / w + dy;
+        if ((!dx && !dy) || x < 0 || y < 0 || x >= w || y >= h) {
+          continue;
+        }
+        // The start may lie in the inflation (next to a wall after a retreat): let the robot leave it.
+        if (!passable(x, y) && !(free(x, y) && std::hypot(x - sx, y - sy) * res <= 0.15)) {
+          continue;
+        }
+        const int j = y * w + x;
+        const double ng = g[i] + std::hypot(dx, dy) * res;
+        if (ng < g[j]) {
+          g[j] = ng;
+          parent[j] = i;
+          pq.push({ng + std::hypot(x - gx, y - gy) * res, j});
+        }
+      }
+    }
+  }
+  if (s != t && parent[t] < 0) {
+    return out;
+  }
+  for (int i = t; i >= 0; i = parent[i]) {
+    out.emplace_back(wx(i % w), wy(i / w));
+    if (i == s) {
+      break;
+    }
+  }
+  std::reverse(out.begin(), out.end());
+  return out;
+}
+
 nav_msgs::msg::OccupancyGrid CoverageGrid::to_msg() const
 {
   nav_msgs::msg::OccupancyGrid m;
@@ -250,21 +386,26 @@ size_t CoverageGrid::seen_cells() const
 
 // ---- CoverageMap ---------------------------------------------------------------------------------------------
 
-CoverageMap::CoverageMap(rclcpp::Node & node, const std::string & map_frame)
-: node_(node), map_frame_(map_frame)
+CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
+: node_(node), robot_(robot)
 {
   CoverageParams p;
   p.half_fov = node_.declare_parameter("coverage.half_fov_deg", p.half_fov * 180.0 / M_PI) * M_PI / 180.0;
   p.range_min = node_.declare_parameter("coverage.range_min", p.range_min);
   p.range_max = node_.declare_parameter("coverage.range_max", p.range_max);
-  p.self_radius = node_.declare_parameter("coverage.self_radius", p.self_radius);
   p.free_below = static_cast<int>(node_.declare_parameter("coverage.free_below", static_cast<int64_t>(p.free_below)));
   p.occupied_from =
     static_cast<int>(node_.declare_parameter("coverage.occupied_from", static_cast<int64_t>(p.occupied_from)));
   p.min_frontier = node_.declare_parameter("coverage.min_frontier", p.min_frontier);
   p.gain = node_.declare_parameter("coverage.gain", p.gain);
   p.standoff = node_.declare_parameter("coverage.standoff", p.standoff);
+  p.min_standoff = node_.declare_parameter("coverage.min_standoff", p.min_standoff);
+  p.goal_seen_fraction = node_.declare_parameter("coverage.goal_seen_fraction", p.goal_seen_fraction);
   p.skip_radius = node_.declare_parameter("coverage.skip_radius", p.skip_radius);
+  p.footprint_back = node_.declare_parameter("coverage.footprint_back", p.footprint_back);
+  p.footprint_front = node_.declare_parameter("coverage.footprint_front", p.footprint_front);
+  p.footprint_half_width = node_.declare_parameter("coverage.footprint_half_width", p.footprint_half_width);
+  p.footprint_margin = node_.declare_parameter("coverage.footprint_margin", p.footprint_margin);
   grid_ = CoverageGrid(p);
   const auto map_topic = node_.declare_parameter("coverage.map_topic", std::string("/map"));
   const auto out_topic = node_.declare_parameter("coverage.topic", std::string("/coverage"));
@@ -287,6 +428,9 @@ void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from
 {
   const auto & t = map_from_camera.transform.translation;
   grid_.mark_view(t.x, t.y, camera_heading(map_from_camera));
+  if (const auto r = robot_.pose()) {
+    grid_.mark_footprint(*r);
+  }
 }
 
 void CoverageMap::skip(const Pose2D & goal)

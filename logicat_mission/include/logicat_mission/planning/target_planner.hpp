@@ -44,6 +44,12 @@ public:
   virtual std::optional<Pose2D> next_frontier(const Pose2D & robot) const = 0;
   // The goal could not be reached: do not offer frontiers near it again.
   virtual void skip(const Pose2D & goal) = 0;
+  // Path on the SLAM map (walls and boxes only, floor objects ignored) from `from` to `to`, empty if none:
+  // the objects lying on it are the ones that block the way (P9, X1).
+  virtual std::vector<std::pair<double, double>> path_without_objects(const Pose2D &, const Pose2D &) const
+  {
+    return {};
+  }
 };
 
 class TargetPlanner : public MissionQueries
@@ -96,7 +102,7 @@ public:
   bool bins_confirmed() const override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
-  int32_t blocking_object() const override;
+  int32_t blocking_object(const Task & t) const override;
   void mark_dropped(int32_t object_id) override;
   bool frontier_left() const override;
   Task frontier_task() const override;
@@ -135,6 +141,7 @@ private:
   bool one_per_class_{true};
   double route_pick_detour_{0.5};
   double block_radius_{0.25};
+  double block_detour_{0.3};
   double drop_x_{0.16};
   nav_msgs::msg::Path last_path_;
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material

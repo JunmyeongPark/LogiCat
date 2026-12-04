@@ -42,15 +42,17 @@ planning_master:
     rate: 10.0
     objects_goal: 3
     limits:                  # docs 9.4; a counter below its limit allows one more try
-      plan_attempts: 3       # approach directions per object/bin (0, +30, -30 deg)
+      plan_attempts: 8       # approach directions per object/bin (approach_variants_deg in order)
       track_replans: 2
       reobserve: 2
       grasp_retries: 3       # F21
       fine_approach: 2
       faults_per_mission: 3
       frontier_goals: 20     # frontier drives per mission (E1), then home (docs/mission-flow.md)
+      frontier_skips: 30     # unreachable frontiers per mission, then home
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
       swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
+      bin_view_tries: 3      # drives to the bin view before the tags count as unreadable (S14)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -110,7 +112,7 @@ planning_master:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
       bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
-      approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0]   # by attempt (P2, C4)
+      approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
       obstacle_radius: 0.05
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
@@ -123,6 +125,7 @@ planning_master:
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
+      block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
       route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
       # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
@@ -130,16 +133,21 @@ planning_master:
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
       topic: /coverage       # walls 100, seen floor 0, not seen -1
-      half_fov_deg: 34.0     # D435 colour ~69 deg
+      half_fov_deg: 28.0     # inside the reliable detection cone (D435 colour ~69 deg) with a margin
       range_min: 0.15        # m from the camera
-      range_max: 0.9         # m: objects detected reliably up to here (measure on the robot)
-      self_radius: 0.25      # m around the camera counted as seen (the robot stands there)
+      range_max: 0.8         # m: below the range where objects are detected reliably (measure on the robot)
       free_below: 50         # Cartographer /map: free cells are below this
       occupied_from: 65
       min_frontier: 0.35     # m, as explore.yaml
       gain: 1.0
-      standoff: 0.35
+      standoff: 0.45         # m: stand between min_standoff and this far before a frontier, facing it
+      min_standoff: 0.27     # camera ~0.12 m ahead of base_link + range_min
       skip_radius: 0.3
+      footprint_back: 0.21   # a frontier goal must fit the footprint (nav2.yaml) facing the frontier
+      footprint_front: 0.10
+      footprint_half_width: 0.158
+      footprint_margin: 0.02
+      goal_seen_fraction: 0.6  # of the goal footprint on seen floor (its front half always)
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.

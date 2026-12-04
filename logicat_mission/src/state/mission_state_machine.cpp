@@ -105,11 +105,13 @@ std::optional<Transition> MissionStateMachine::next_viewpoint_or_done(
   return explore_or_home(row, reason + ", no viewpoint left");
 }
 
-// Route -> Deliver once every bin has its material, or when the route is used up.
+// Route -> Deliver once every bin has its material, once the bin view has been scanned (tags unreadable there
+// is S14), or without a route at all. Running out of route indices alone is not enough: the bin view may have
+// been skipped (blocked) or left for a swap (X1).
 void MissionStateMachine::update_phase()
 {
   if (ctx_.phase == Phase::Route &&
-    (q_.bins_confirmed() || !q_.viewpoints_left(ctx_.viewpoint_index)))
+    (q_.bins_confirmed() || q_.viewpoint_count() == 0 || ctx_.bin_view_scanned))
   {
     ctx_.phase = Phase::Deliver;
   }
@@ -120,7 +122,11 @@ void MissionStateMachine::update_phase()
 std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & row, const std::string & reason)
 {
   const size_t n = q_.viewpoint_count();
-  ctx_.viewpoint_index = n > 0 ? n - 1 : 0;
+  if (n == 0 || ctx_.bin_view_tries >= limits_.bin_view_tries) {  // S14
+    return fault(FaultCode::F30_CANNOT_PLACE, "bin view not reached, bin tags not read", "S14", false);
+  }
+  ++ctx_.bin_view_tries;
+  ctx_.viewpoint_index = n - 1;
   ctx_.search_bins = true;
   return next_viewpoint_or_done(row, reason + ", to the bin view");
 }
@@ -129,12 +135,19 @@ std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & r
 std::optional<Transition> MissionStateMachine::explore_or_home(const std::string & row, const std::string & reason)
 {
   if (!ctx_.holding && ctx_.objects_placed < ctx_.objects_goal &&
-    ctx_.frontier_goals < limits_.frontier_goals && q_.frontier_left())
+    ctx_.frontier_goals < limits_.frontier_goals && ctx_.frontier_skips < limits_.frontier_skips &&
+    q_.frontier_left())
   {
     ++ctx_.frontier_goals;
     set_task(q_.frontier_task());
-    ctx_.phase = Phase::Explore;
+    if (ctx_.phase != Phase::Route) {  // in the route phase exploring may open the way to the bin view
+      ctx_.phase = Phase::Explore;
+    }
     return go(MissionState::PATH_PLANNING, "E1", reason + ", explore a frontier");
+  }
+  update_phase();
+  if (ctx_.phase == Phase::Route) {  // bins not read yet: back to the bin view (S14 after bin_view_tries)
+    return to_bin_view(row, reason + ", bins not read yet");
   }
   if (q_.home_known()) {
     set_task(q_.home_task());
@@ -160,10 +173,14 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
           return go(MissionState::PATH_PLANNING, "S12", "all objects found, pick the one on the way");
         }
       }
-      // S11: record what was seen and drive on toward the bins. update_phase() guarantees a viewpoint left.
-      set_task(q_.viewpoint_task(ctx_.viewpoint_index));
-      ++ctx_.viewpoint_index;
-      return go(MissionState::PATH_PLANNING, "S11", "objects recorded, on along the route");
+      // S11: record what was seen and drive on toward the bins.
+      if (q_.viewpoints_left(ctx_.viewpoint_index)) {
+        set_task(q_.viewpoint_task(ctx_.viewpoint_index));
+        ++ctx_.viewpoint_index;
+        return go(MissionState::PATH_PLANNING, "S11", "objects recorded, on along the route");
+      }
+      // S15: route used up but the bin view was never scanned (it was skipped): try it again.
+      return to_bin_view("S15", "route used up, bins not read yet");
     }
   }
   if (q_.viewpoint_count() > 0 && !q_.bins_confirmed()) {  // S14: route done, bin tags not read
@@ -192,12 +209,25 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
     ++t.attempt;
     return go(MissionState::PATH_PLANNING, row == "P7" ? row : "P2", why + ", next approach direction");
   }
-  // X1: carrying, no way to the bin (or the bin view) and a recorded object lies on the old path. It has to go
-  // into a bin anyway: put the held object down behind and carry the blocking one instead.
+  // P9: empty-handed, no way to a viewpoint or an object, and a recorded object blocks it. Every floor object goes
+  // into a bin anyway: pick the blocking one (it is carried to the bins, which clears the way).
+  if (!ctx_.holding && (t.kind == TaskKind::SearchViewpoint || t.kind == TaskKind::Object)) {
+    const int32_t blocker = q_.blocking_object(t);
+    if (blocker >= 0 && !(t.kind == TaskKind::Object && blocker == t.target_id)) {
+      set_task(q_.object_task(blocker));
+      if (ctx_.phase == Phase::Explore) {
+        ctx_.phase = Phase::Deliver;
+      }
+      return go(MissionState::PATH_PLANNING, "P9",
+        why + ", object " + std::to_string(blocker) + " blocks the way: pick it");
+    }
+  }
+  // X1: carrying, no way to the bin (or the bin view) and a recorded object blocks it. It has to go into a bin
+  // anyway: put the held object down behind and carry the blocking one instead.
   if (ctx_.holding && (t.kind == TaskKind::Bin || t.kind == TaskKind::SearchViewpoint) &&
     ctx_.swaps < limits_.swaps)
   {
-    const int32_t blocker = q_.blocking_object();
+    const int32_t blocker = q_.blocking_object(t);
     if (blocker >= 0 && blocker != ctx_.held_object_id) {
       ++ctx_.swaps;
       ctx_.swap_target = blocker;
@@ -214,6 +244,10 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
       // A blocked route viewpoint is skipped here. Clearing the object that blocks it is a separate module.
       if (t.target_id < 0) {
         q_.skip_frontier(t);
+        if (ctx_.frontier_goals > 0) {
+          --ctx_.frontier_goals;  // not driven
+        }
+        ++ctx_.frontier_skips;
       }
       return next_viewpoint_or_done(row == "P7" ? row : "P4", why + ", viewpoint skipped");
     case TaskKind::Home:  // E4
@@ -423,7 +457,18 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
         }
         return go(MissionState::PICK, "K2", "arrived at the object");  // K2
       case TaskKind::Bin: return go(MissionState::PLACE, "K3", "arrived at the bin");
-      case TaskKind::SearchViewpoint: return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");
+      case TaskKind::SearchViewpoint:
+        if (q_.viewpoint_count() > 0 &&
+          ctx_.task.target_id == static_cast<int32_t>(q_.viewpoint_count()) - 1)
+        {
+          ctx_.bin_view_scanned = true;
+        }
+        if (ctx_.task.target_id < 0) {
+          // A frontier is visited once: if the scan from here cannot see it (behind a corner), it would be
+          // chosen again and again.
+          q_.skip_frontier(ctx_.task);
+        }
+        return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");
       case TaskKind::Retreat: return after_retreat("K5");
       case TaskKind::Home: return go(MissionState::DONE, "K13", "back at the start");
       default: return std::nullopt;

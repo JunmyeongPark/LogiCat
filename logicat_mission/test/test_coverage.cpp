@@ -55,9 +55,12 @@ TEST(Coverage, view_marks_floor_in_range_and_gives_a_frontier_ahead)
   CoverageGrid g;
   g.set_map(make_map());
   g.mark_view(0.2, 0.5, 0.0);
+  g.mark_footprint(Pose2D{0.1, 0.5, 0.0});
   EXPECT_GT(g.seen_cells(), 0u);
   EXPECT_EQ(coverage_at(g, 0.6, 0.5), 0);    // 0.4 m ahead: seen
-  EXPECT_EQ(coverage_at(g, 0.25, 0.5), 0);   // closer than range_min, but the robot stands there
+  EXPECT_EQ(coverage_at(g, 0.25, 0.5), -1);  // closer than range_min
+  g.mark_footprint(Pose2D{0.1, 0.5, 0.0});
+  EXPECT_EQ(coverage_at(g, 0.1, 0.5), 0);    // the robot stood there
   EXPECT_EQ(coverage_at(g, 1.6, 0.5), -1);   // beyond range_max
   EXPECT_EQ(coverage_at(g, 0.025, 0.5), 100);
   const auto f = g.next_frontier(Pose2D{0.2, 0.5, 0.0});
@@ -114,4 +117,44 @@ TEST(Coverage, seen_cells_survive_a_growing_map)
   g.set_map(make_map(-1.0, 60, -0.5));  // map grew by 0.5 m on each side in x
   EXPECT_EQ(g.seen_cells(), before);
   EXPECT_EQ(coverage_at(g, 0.6, 0.5), 0);
+}
+
+TEST(Coverage, goals_keep_clear_of_walls_and_skips_hold)
+{
+  CoverageGrid g;
+  g.set_map(make_map(1.0));
+  g.mark_view(0.5, 0.5, M_PI / 2);  // looking at the side wall: frontiers run close to walls
+  const Pose2D robot{0.5, 0.5, 0.0};
+  const auto m = g.to_msg();
+  for (int i = 0; i < 20; ++i) {
+    const auto f = g.next_frontier(robot);
+    if (!f) {
+      break;
+    }
+    // the footprint (x -0.21..0.10, y +-0.158) at the goal yaw lies on free cells
+    for (double fx = -0.21; fx <= 0.10; fx += 0.02) {
+      for (double fy = -0.158; fy <= 0.158; fy += 0.02) {
+        const double x = f->x + std::cos(f->yaw) * fx - std::sin(f->yaw) * fy;
+        const double y = f->y + std::sin(f->yaw) * fx + std::cos(f->yaw) * fy;
+        EXPECT_NE(coverage_at(g, x, y), 100) << "goal footprint in a wall at (" << f->x << ", " << f->y << ")";
+      }
+    }
+    g.skip(*f);
+    const auto again = g.next_frontier(robot);
+    if (again) {
+      EXPECT_GT(std::hypot(again->x - f->x, again->y - f->y), 0.25) << "skipped goal offered again";
+    }
+  }
+}
+
+TEST(Coverage, static_path_ignores_floor_objects_and_respects_walls)
+{
+  CoverageGrid g;
+  g.set_map(make_map(1.0));  // wall across x = 1.0: no way from left to right
+  EXPECT_TRUE(g.static_path(Pose2D{0.3, 0.5, 0.0}, Pose2D{1.7, 0.5, 0.0}).empty());
+  g.set_map(make_map());
+  const auto p = g.static_path(Pose2D{0.3, 0.5, 0.0}, Pose2D{1.7, 0.5, 0.0});
+  ASSERT_FALSE(p.empty());
+  EXPECT_NEAR(p.front().first, 0.3, 0.05);
+  EXPECT_NEAR(p.back().first, 1.7, 0.05);
 }

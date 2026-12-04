@@ -77,6 +77,8 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
   limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
   limits.swaps = limit("limits.swaps", limits.swaps);
+  limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
+  limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -101,7 +103,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   planner_ = std::make_unique<PathPlanner>(*this, sink, robot_->map_frame());
   tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_);
   search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
-  coverage_ = std::make_unique<CoverageMap>(*this, robot_->map_frame());
+  coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
   targets_->set_frontier_source(coverage_.get());
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf) {coverage_->add_view(tf);});
   pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);

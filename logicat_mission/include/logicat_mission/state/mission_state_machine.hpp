@@ -38,13 +38,14 @@ public:
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
   // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
   virtual Task on_route_object_task() const = 0;
-  // Recorded object lying on the last planned path (it blocks the way while carrying), -1 if none (X1).
-  virtual int32_t blocking_object() const = 0;
+  // Recorded pickable object (not held) that blocks the way to the goal of `t`: on the last planned path, or with
+  // a small detour on the way to the goal. -1 if none (P9, X1).
+  virtual int32_t blocking_object(const Task & t) const = 0;
   // The held object was put down on the floor in front of the robot: on the floor again, position known.
   virtual void mark_dropped(int32_t object_id) = 0;
   virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
   virtual Task frontier_task() const = 0;                // SearchViewpoint with target_id -1
-  virtual void skip_frontier(const Task & t) = 0;        // unreachable: do not offer it again
+  virtual void skip_frontier(const Task & t) = 0;        // unreachable or visited: do not offer it again
   virtual void remember_home() = 0;                      // start pose, called once at the first start
   virtual bool home_known() const = 0;
   virtual Task home_task() const = 0;

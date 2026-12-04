@@ -31,7 +31,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   const auto obstacles_topic =
     node_.declare_parameter("target_planner.obstacles_topic", std::string("/floor_objects/obstacles"));
   const auto deg = node_.declare_parameter(
-    "target_planner.approach_variants_deg", std::vector<double>{0.0, 30.0, -30.0, 60.0, -60.0});
+    "target_planner.approach_variants_deg",
+    std::vector<double>{0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0});
   for (double d : deg) {
     variants_.push_back(d * M_PI / 180.0);
   }
@@ -81,6 +82,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
   route_pick_detour_ = node_.declare_parameter("target_planner.route_pick_detour", route_pick_detour_);
   block_radius_ = node_.declare_parameter("target_planner.block_radius", block_radius_);
+  block_detour_ = node_.declare_parameter("target_planner.block_detour", block_detour_);
   drop_x_ = node_.declare_parameter("place.floor_x", drop_x_);
   const auto home = node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
   if (home.size() >= 3) {
@@ -608,13 +610,56 @@ Task TargetPlanner::on_route_object_task() const
   return none;
 }
 
-// Recorded object nearest the rest of the last path (from the pose nearest the robot on), within block_radius
-// (half the robot width plus the object).
-int32_t TargetPlanner::blocking_object() const
+// The recorded object that blocks the way to t's goal. Best: the first object (within block_radius, half the
+// robot width plus the object) on the way the SLAM map allows without floor objects (coverage map). Without a
+// map: the smallest straight-line detour on the way to the goal (block_detour), then the rest of the last path.
+// The target object itself and the held object do not count.
+int32_t TargetPlanner::blocking_object(const Task & t) const
 {
-  const auto & poses = last_path_.poses;
   const auto r = robot_.pose();
-  if (poses.empty() || !r) {
+  if (!r) {
+    return -1;
+  }
+  const auto goal = goal_for(t);
+  // Best: the way to the goal on the map without floor objects; the first object on it (from the robot) blocks.
+  if (goal && frontiers_) {
+    const auto way = frontiers_->path_without_objects(*r, *goal);
+    for (const auto & [px, py] : way) {
+      for (const auto & [id, o] : objects_) {
+        if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
+          continue;
+        }
+        if (std::hypot(o.pose.pose.position.x - px, o.pose.pose.position.y - py) <= block_radius_) {
+          return id;
+        }
+      }
+    }
+    if (!way.empty()) {
+      return -1;  // the way exists without objects and none lies on it: walls or the footprint, not an object
+    }
+  }
+  if (goal) {
+    const double direct = std::hypot(goal->x - r->x, goal->y - r->y);
+    int32_t best = -1;
+    double best_detour = block_detour_;
+    for (const auto & [id, o] : objects_) {
+      if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
+        continue;
+      }
+      const double ox = o.pose.pose.position.x;
+      const double oy = o.pose.pose.position.y;
+      const double detour = std::hypot(ox - r->x, oy - r->y) + std::hypot(goal->x - ox, goal->y - oy) - direct;
+      if (detour <= best_detour) {
+        best = id;
+        best_detour = detour;
+      }
+    }
+    if (best >= 0) {
+      return best;
+    }
+  }
+  const auto & poses = last_path_.poses;
+  if (poses.empty()) {
     return -1;
   }
   size_t from = 0;
@@ -629,7 +674,7 @@ int32_t TargetPlanner::blocking_object() const
   int32_t best = -1;
   double best_d = block_radius_;
   for (const auto & [id, o] : objects_) {
-    if (!pickable(o) || id == held_) {
+    if (!pickable(o) || id == held_ || (t.kind == TaskKind::Object && id == t.target_id)) {
       continue;
     }
     for (size_t i = from; i < poses.size(); ++i) {

@@ -104,15 +104,17 @@ constexpr uint16_t kNav2StartOccupied = 205;
 // Retry limits (parameters, docs 9.4). A counter below its limit allows one more try.
 struct MissionLimits
 {
-  uint8_t plan_attempts{3};      // approach direction variants per Object/Bin task (P2, C4)
+  uint8_t plan_attempts{8};      // approach direction variants per Object/Bin task (P2, C4)
   uint8_t track_replans{2};      // replans per task (K6-K8)
   uint8_t reobserve{2};          // closer looks per unclear object (S3, C6)
   uint8_t grasp_retries{3};      // F21 retries per object (C8)
   uint8_t fine_approach{2};      // re-approaches when out of reach (C1)
   uint8_t faults_per_mission{3}; // recoverable mission faults (R1)
   uint8_t frontier_goals{20};    // frontier drives per mission (E1), then home
+  uint8_t frontier_skips{30};    // unreachable frontiers per mission (P4), then home
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
   uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
+  uint8_t bin_view_tries{3};     // drives to the bin view before the tags count as unreadable (S14)
 };
 
 struct Task
@@ -143,10 +145,13 @@ struct MissionContext
   std::map<int32_t, uint8_t> reobserve_count; // per object
   std::map<int32_t, uint8_t> fine_approach;   // per object
   uint8_t fault_count{0};
-  uint8_t frontier_goals{0};                  // E1 drives so far
+  uint8_t frontier_goals{0};                  // E1 drives so far (unreachable ones not counted)
+  uint8_t frontier_skips{0};
   bool dropping{false};                       // PLACE puts the held object on the floor behind (X1)
   int32_t swap_target{-1};                    // object that blocked the way, picked next (X2)
   uint8_t swaps{0};
+  bool bin_view_scanned{false};               // a scan ran at the last route viewpoint (it looks at the bins)
+  uint8_t bin_view_tries{0};
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;
