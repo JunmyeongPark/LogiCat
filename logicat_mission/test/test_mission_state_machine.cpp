@@ -60,6 +60,7 @@ struct FakeQueries : MissionQueries
   // Mission flow. Defaults keep the original table: bins known from the start, no frontier, no home.
   bool bins_ok{true};
   bool all_found{false};
+  bool on_route{true};       // a pickable object lies on the way to the bins
   size_t frontiers{0};
   size_t skipped_frontiers{0};
   bool home{false};
@@ -67,6 +68,10 @@ struct FakeQueries : MissionQueries
   size_t viewpoint_count() const override {return viewpoints;}
   bool bins_confirmed() const override {return bins_ok;}
   bool all_objects_found() const override {return all_found;}
+  Task on_route_object_task() const override
+  {
+    return on_route && pickable ? object_task(next_id) : Task{};
+  }
   bool frontier_left() const override {return frontiers > 0;}
   Task frontier_task() const override
   {
@@ -783,6 +788,16 @@ TEST_F(MissionFlow, S12_third_object_picked_at_once_then_bin_view)
   expect(search(), "S2", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
   EXPECT_EQ(phase(), MS::PHASE_DELIVER);
+}
+
+TEST_F(MissionFlow, S12_off_route_object_is_left_for_later)
+{
+  to_search();
+  q.pickable = true;
+  q.all_found = true;
+  q.on_route = false;  // every class seen, but each would be a long detour: keep driving to the bins
+  expect(search(), "S11", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
 }
 
 TEST_F(MissionFlow, S13_holding_in_route_goes_to_bin_view)

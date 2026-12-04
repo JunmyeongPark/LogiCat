@@ -36,6 +36,8 @@ public:
   virtual size_t viewpoint_count() const = 0;            // route viewpoints; the last one looks at the bins
   virtual bool bins_confirmed() const = 0;               // every bin has its material (AprilTag)
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
+  // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
+  virtual Task on_route_object_task() const = 0;
   virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
   virtual Task frontier_task() const = 0;                // SearchViewpoint with target_id -1
   virtual void skip_frontier(const Task & t) = 0;        // unreachable: do not offer it again

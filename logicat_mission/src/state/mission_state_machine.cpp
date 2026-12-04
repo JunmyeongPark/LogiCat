@@ -153,9 +153,12 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
       return to_bin_view("S13", "holding, bin material unknown");
     }
     if (!ctx_.holding) {
-      if (q_.all_objects_found() && q_.has_pickable_object()) {  // S12: every class seen, pick now
-        set_task(q_.next_object_task());
-        return go(MissionState::PATH_PLANNING, "S12", "all objects found, pick now");
+      if (q_.all_objects_found()) {  // S12: every class seen, take the one on the way to the bins
+        const Task t = q_.on_route_object_task();
+        if (t.target_id >= 0) {
+          set_task(t);
+          return go(MissionState::PATH_PLANNING, "S12", "all objects found, pick the one on the way");
+        }
       }
       // S11: record what was seen and drive on toward the bins. update_phase() guarantees a viewpoint left.
       set_task(q_.viewpoint_task(ctx_.viewpoint_index));

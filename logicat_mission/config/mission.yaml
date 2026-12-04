@@ -119,6 +119,7 @@ planning_master:
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
       one_per_class: true    # one object of each class: a second sighting moves the first one
+      route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
       # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
 

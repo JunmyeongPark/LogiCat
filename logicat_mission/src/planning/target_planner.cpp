@@ -79,6 +79,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   }
   bin_match_radius_ = node_.declare_parameter("target_planner.bin_match_radius", bin_match_radius_);
   one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
+  route_pick_detour_ = node_.declare_parameter("target_planner.route_pick_detour", route_pick_detour_);
   const auto home = node_.declare_parameter("target_planner.home_pose", std::vector<double>{0.0});  // x, y, yaw_deg
   if (home.size() >= 3) {
     home_param_ = Pose2D{home[0], home[1], home[2] * M_PI / 180.0};
@@ -554,6 +555,55 @@ bool TargetPlanner::all_objects_found() const
     }
   }
   return true;
+}
+
+// On the way to the bins: detour = |robot-object| + |object-B| - |robot-B|, B = the last viewpoint (it looks at
+// the bins), else the middle of the configured bins. Straight lines, like next_object_task().
+Task TargetPlanner::on_route_object_task() const
+{
+  Task none;
+  none.kind = TaskKind::Object;
+  const auto r = robot_.pose();
+  std::optional<std::pair<double, double>> b;
+  if (!viewpoints_.empty()) {
+    b = std::make_pair(viewpoints_.back().x, viewpoints_.back().y);
+  } else {
+    double x = 0.0, y = 0.0;
+    size_t n = 0;
+    for (size_t i = 0; i < bins_.size(); ++i) {
+      if (bin_valid_[i]) {
+        x += bins_[i].pose.pose.position.x;
+        y += bins_[i].pose.pose.position.y;
+        ++n;
+      }
+    }
+    if (n > 0) {
+      b = std::make_pair(x / n, y / n);
+    }
+  }
+  if (!r || !b) {
+    return none;
+  }
+  const double direct = std::hypot(b->first - r->x, b->second - r->y);
+  int32_t best = -1;
+  double best_detour = route_pick_detour_;
+  for (const auto & [id, o] : objects_) {
+    if (!pickable(o)) {
+      continue;
+    }
+    const double ox = o.pose.pose.position.x;
+    const double oy = o.pose.pose.position.y;
+    const double detour = std::hypot(ox - r->x, oy - r->y) + std::hypot(b->first - ox, b->second - oy) - direct;
+    if (detour <= best_detour) {
+      best = id;
+      best_detour = detour;
+    }
+  }
+  if (best >= 0) {
+    RCLCPP_INFO(node_.get_logger(), "object %d is on the way to the bins (detour %.2f m)", best, best_detour);
+    return object_task(best);
+  }
+  return none;
 }
 
 bool TargetPlanner::frontier_left() const

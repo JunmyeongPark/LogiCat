@@ -92,6 +92,7 @@ public:
   size_t viewpoint_count() const override {return viewpoints_.size();}
   bool bins_confirmed() const override;
   bool all_objects_found() const override;
+  Task on_route_object_task() const override;
   bool frontier_left() const override;
   Task frontier_task() const override;
   void skip_frontier(const Task & t) override;
@@ -127,6 +128,7 @@ private:
   double obstacle_radius_{0.05};
   double bin_match_radius_{0.5};
   bool one_per_class_{true};
+  double route_pick_detour_{0.5};
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
   std::optional<Pose2D> home_;
   std::optional<Pose2D> home_param_;
