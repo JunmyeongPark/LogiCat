@@ -126,6 +126,9 @@ void Search::on_detect(const Detect::Result & r)
   const auto tf = robot_.lookup(robot_.map_frame(), r.header.frame_id, rclcpp::Time(r.header.stamp));
   if (r.floor_valid && tf) {  // F12 for this angle otherwise: skip it (docs 7)
     ++valid_steps_;
+    if (view_cb_) {
+      view_cb_(*tf);
+    }
     const auto robot = robot_.pose();
     for (const auto & d : r.detections) {
       const auto p = floor_to_map(d.position, d.yaw, r.floor_plane, *tf);

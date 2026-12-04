@@ -29,6 +29,7 @@ add_library(${PROJECT_NAME}_core
   src/planning/planning_master.cpp
   src/planning/robot_state.cpp
   src/planning/target_planner.cpp
+  src/planning/coverage.cpp
   src/planning/path_planner.cpp
   src/planning/path_tracker.cpp
   src/tasks/arm_motion.cpp
@@ -78,6 +79,9 @@ if(BUILD_TESTING)
   # Camera detection -> map with the floor plane (docs 4.4).
   ament_add_gtest(test_floor_geometry test/test_floor_geometry.cpp)
   target_link_libraries(test_floor_geometry ${PROJECT_NAME}_core)
+  # Camera coverage and frontier goals of the explore phase (docs/mission-flow.md).
+  ament_add_gtest(test_coverage test/test_coverage.cpp)
+  target_link_libraries(test_coverage ${PROJECT_NAME}_core)
 endif()
 
 ament_package()

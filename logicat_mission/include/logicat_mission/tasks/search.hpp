@@ -5,6 +5,7 @@
 //   an H code from the perception (H03), or Error (Detect server missing, arm failed).
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,9 @@ public:
   size_t step() const {return step_;}
   size_t total_steps() const {return plan_.size();}
   const std::vector<std::string> & found() const {return found_;}
+  // Called for every scan step with a valid floor plane (coverage map of the explore phase).
+  using ViewCallback = std::function<void(const geometry_msgs::msg::TransformStamped &)>;
+  void set_view_callback(ViewCallback cb) {view_cb_ = std::move(cb);}
 
 private:
   using Detect = logicat_interfaces::action::Detect;
@@ -61,6 +65,7 @@ private:
   size_t bins_seen_{0};
   std::vector<std::string> found_;
   rclcpp::TimerBase::SharedPtr settle_timer_;
+  ViewCallback view_cb_;
 };
 
 }  // namespace logicat_mission

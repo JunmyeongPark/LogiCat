@@ -8,6 +8,7 @@
 #include <string>
 
 #include "logicat_interfaces/msg/mission_event.hpp"
+#include "logicat_mission/planning/coverage.hpp"
 #include "logicat_mission/planning/path_planner.hpp"
 #include "logicat_mission/planning/path_tracker.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
@@ -58,6 +59,7 @@ private:
 
   std::unique_ptr<RobotState> robot_;
   std::unique_ptr<TargetPlanner> targets_;
+  std::unique_ptr<CoverageMap> coverage_;
   std::unique_ptr<MissionStateMachine> sm_;
   std::unique_ptr<ArmMotion> arm_;
   std::unique_ptr<PathPlanner> planner_;
