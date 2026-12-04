@@ -48,8 +48,7 @@ def start(context):
         nodes.append(Node(package='coin_d4_driver', executable='single_coin_d4_node',
                           parameters=[str(Path(share('coin_d4_driver')) / 'params/single_lidar_node.yaml'),
                                       {'port': arg('lidar_port'), 'frame_id': 'base_scan'}]))
-    # D435 off by default: it is detached until the gripper mount (2026-12-01). Without a device the node still
-    # runs all session and polls for one every 6 s.
+    # Start the D435 by default on the real robot. The camera driver can also wait for a device to appear.
     if mode == 'hardware' and arg('camera').lower() == 'true':
         nodes.extend([
             IncludeLaunchDescription(PythonLaunchDescriptionSource(
@@ -78,7 +77,7 @@ def start(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock', 'isaac']),
-        DeclareLaunchArgument('camera', default_value='false', description='Start the RealSense D435 (hardware mode)'),
+        DeclareLaunchArgument('camera', default_value='true', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
