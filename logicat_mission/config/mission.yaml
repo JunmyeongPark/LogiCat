@@ -52,7 +52,7 @@ planning_master:
       frontier_skips: 30     # unreachable frontiers per mission, then home
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
       swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
-      bin_view_tries: 3      # drives to the bin view before the tags count as unreadable (S14)
+      bin_view_tries: 6      # drives to bin fronts to read their tags before F30 (S14)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -119,13 +119,15 @@ planning_master:
       active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
       # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
-      # Route toward the bins (docs/mission-flow.md): the viewpoints above, the LAST one looks at the bins.
+      # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
+      # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
       # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
       # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
       # bin_tag_ids: [0, 1, 2]                       # AprilTag id -> material, decided later
       # bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
+      bin_check_distance: 0.40  # m: read a bin's tag from its front, this far from its centre, facing it
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)

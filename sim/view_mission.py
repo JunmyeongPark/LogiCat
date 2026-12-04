@@ -31,7 +31,7 @@ app = SimulationApp({'headless': False, 'width': 1600, 'height': 900})
 import carb  # noqa: E402
 import omni.ui as ui  # noqa: E402
 import omni.usd  # noqa: E402
-from pxr import Gf, Sdf, UsdGeom, UsdLux, UsdShade  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade  # noqa: E402
 import rclpy  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
 from sensor_msgs.msg import JointState  # noqa: E402
@@ -109,6 +109,7 @@ for prim in stage.Traverse():
 carb.log_warn(f'view_mission: robot links {sorted(links)}')
 
 state = dict(world=None, pose=None, joints={}, built=None)
+dyn_shown = [False]
 props, extras = {}, []
 
 
@@ -155,6 +156,7 @@ def build(world):
     cxf.SetTranslate(Gf.Vec3d(w / 2 - ox - 1.2, h / 2 - oy - 2.1, 2.3))
     cxf.SetRotate(Gf.Vec3f(52, 0, -28))
     state['built'] = world['scenario']
+    dyn_shown[0] = False
 
 
 def on_world(msg):
@@ -197,39 +199,10 @@ with window.frame:
         label = ui.Label('waiting for /world/objects (start mission_flow_world.py)', word_wrap=True)
         label2 = ui.Label('')
 
-dyn_shown = [False]
 print('view_mission: waiting for the fake world on ROS_DOMAIN_ID', flush=True)
 while app.is_running():
     rclpy.spin_once(node, timeout_sec=0.0)
     w = state['world']
-    if w:
-        if state['built'] != w['scenario']:
-            build(w)
-        ox, oy = w['offset']
-        for i, o in enumerate(w['objects']):
-            p = stage.GetPrimAtPath(props.get(i, ''))
-            if not p:
-                continue
-            visible = o['state'] in ('floor', 'held')
-            UsdGeom.Imageable(p).MakeVisible() if visible else UsdGeom.Imageable(p).MakeInvisible()
-            if o['state'] == 'held' and state['pose']:   # in the gripper: in front of the robot, lifted
-                x, y, yaw = state['pose']
-                place(p, x - ox + 0.20 * math.cos(yaw), y - oy + 0.20 * math.sin(yaw), math.degrees(yaw), 0.18)
-            else:
-                place(p, o['x'] - ox, o['y'] - oy)
-        if w['dynamic'] and not dyn_shown[0]:
-            x0, y0, x1, y1 = w['dynamic']
-            block('/World/Dynamic', x0 - ox, y0 - oy, x1 - ox, y1 - oy, 0.205, 'dyn')
-            extras.append('/World/Dynamic')
-            dyn_shown[0] = True
-        if state['pose']:
-            x, y, yaw = state['pose']
-            place(robot.GetPrim(), x - ox, y - oy, math.degrees(yaw))
-        held = sum(o['state'] == 'held' for o in w['objects'])
-        placed = sum(o['state'] == 'placed' for o in w['objects'])
-        label.text = f"[{w['scenario']}] {w['mission']}"
-        label2.text = f'placed {placed}/3, holding {held}' + ('  |  red block: box that appeared while driving'
-                                                             if w['dynamic'] else '')
     for name, (xf, base) in links.items():
         joint, kind, axis = JOINTS[name]
         q = state['joints'].get(joint)
@@ -245,6 +218,35 @@ while app.is_running():
         else:
             xf.ClearXformOpOrder()
             xf.AddTransformOp().Set(m * base)
+    if w:
+        if state['built'] != w['scenario']:
+            build(w)
+        ox, oy = w['offset']
+        if state['pose']:   # robot first: a held object follows its gripper
+            x, y, yaw = state['pose']
+            place(robot.GetPrim(), x - ox, y - oy, math.degrees(yaw))
+        for i, o in enumerate(w['objects']):
+            p = stage.GetPrimAtPath(props.get(i, ''))
+            if not p:
+                continue
+            UsdGeom.Imageable(p).MakeVisible()
+            if o['state'] == 'held' and state['pose'] and 'link5' in links:
+                # between the fingers: the grasp point (link5 frame 0.135, 0, -0.0016) at 0.7 of the object height
+                m5 = links['link5'][0].ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+                g = m5.Transform(Gf.Vec3d(0.135, 0.0, -0.0016))
+                place(p, g[0], g[1], math.degrees(state['pose'][2]), g[2] - 0.7 * o.get('h', 0.12))
+            else:   # on the floor, or in its bin ('placed' carries the bin centre)
+                place(p, o['x'] - ox, o['y'] - oy, 0.0, 0.01 if o['state'] == 'placed' else 0.0)
+        if w['dynamic'] and not dyn_shown[0]:
+            x0, y0, x1, y1 = w['dynamic']
+            block('/World/Dynamic', x0 - ox, y0 - oy, x1 - ox, y1 - oy, 0.205, 'dyn')
+            extras.append('/World/Dynamic')
+            dyn_shown[0] = True
+        held = sum(o['state'] == 'held' for o in w['objects'])
+        placed = sum(o['state'] == 'placed' for o in w['objects'])
+        label.text = f"[{w['scenario']}] {w['mission']}"
+        label2.text = f'placed {placed}/3, holding {held}' + ('  |  red block: box that appeared while driving'
+                                                             if w['dynamic'] else '')
     app.update()
 node.destroy_node()
 rclpy.shutdown()

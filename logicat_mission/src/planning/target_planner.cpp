@@ -82,6 +82,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
     }
   }
   bin_match_radius_ = node_.declare_parameter("target_planner.bin_match_radius", bin_match_radius_);
+  bin_check_distance_ = node_.declare_parameter("target_planner.bin_check_distance", bin_check_distance_);
   one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
   route_pick_detour_ = node_.declare_parameter("target_planner.route_pick_detour", route_pick_detour_);
   block_radius_ = node_.declare_parameter("target_planner.block_radius", block_radius_);
@@ -548,6 +549,33 @@ bool TargetPlanner::bins_confirmed() const
     }
   }
   return true;
+}
+
+// Front of the nearest bin without a material: bins not checked yet first, then (second round) the checked ones.
+Task TargetPlanner::bin_check_task() const
+{
+  Task t;
+  t.kind = TaskKind::SearchViewpoint;
+  const auto r = robot_.pose();
+  for (int round = 0; round < 2 && t.target_id < 0; ++round) {
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < bins_.size(); ++i) {
+      const int32_t id = static_cast<int32_t>(i);
+      if (!bin_valid_[i] || !bins_[i].bin_class.empty() || (round == 0 && checked_bins_.count(id))) {
+        continue;
+      }
+      const double yaw = yaw_of(bins_[i].pose.pose.orientation);
+      const Pose2D g{bins_[i].pose.pose.position.x - bin_check_distance_ * std::cos(yaw),
+        bins_[i].pose.pose.position.y - bin_check_distance_ * std::sin(yaw), yaw};
+      const double d = r ? std::hypot(g.x - r->x, g.y - r->y) : static_cast<double>(i);
+      if (d < best) {
+        best = d;
+        t.target_id = kBinCheck + id;
+        t.goal = g;
+      }
+    }
+  }
+  return t;
 }
 
 bool TargetPlanner::all_objects_found() const

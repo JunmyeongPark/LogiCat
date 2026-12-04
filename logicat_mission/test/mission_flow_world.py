@@ -63,7 +63,7 @@ FOOT = (-0.21, 0.10, 0.158)        # nav2.yaml footprint: x back, x front, half 
 OBJ_R = 0.05
 SPEED, TURN = 0.20, 1.0            # m/s, rad/s (follow_path: 0.20 m/s, Approach 0.06 m/s)
 HFOV, VFOV = math.radians(34.5), math.radians(21.0)
-TAG_Z, TAG_RANGE = 0.083, 1.6
+TAG_Z, TAG_RANGE = 0.083, 0.6     # AprilTag: front face centre height; read only from the front, this close
 
 # ---- worlds (2.0 x 2.3 m maze, start bottom left, bins along the top wall) ---------------------------------------
 # (material, tag id, x, y, yaw the robot faces to place [deg]); bins are 0.2 x 0.2 m unless the world says bin_size
@@ -109,20 +109,77 @@ WORLDS['arena'] = _arena()
 P3_DIR = REPO / '.claude/worktrees/map-239457/sim/assets/arena_p3'
 
 
-def _p3():
+def place_boxes(walls, size, keep_clear, reach, start, n, seed):
+    """n standing 20.5 x 7 cm boxes at random (fixed seed): off walls, keep_clear points and each other, and only
+    where the robot (inscribed radius + 2 cm) can still get from the start to every point of `reach`."""
+    import random
+    rng = random.Random(seed)
+    nx, ny = int(math.ceil(size[0] / RES)), int(math.ceil(size[1] / RES))
+
+    def connected(rects):
+        r = INSCRIBED + 0.02
+        n_ = int(math.ceil(r / RES))
+        blocked = bytearray(nx * ny)
+        for cy in range(ny):
+            for cx in range(nx):
+                x, y = (cx + 0.5) * RES, (cy + 0.5) * RES
+                if cx in (0, nx - 1) or cy in (0, ny - 1) or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in rects):
+                    for ddy in range(-n_, n_ + 1):
+                        for ddx in range(-n_, n_ + 1):
+                            ax, ay = cx + ddx, cy + ddy
+                            if 0 <= ax < nx and 0 <= ay < ny and math.hypot(ddx, ddy) * RES <= r:
+                                blocked[ay * nx + ax] = 1
+        s0 = (int(start[0] // RES), int(start[1] // RES))
+        seen, todo = {s0}, [s0]
+        while todo:
+            cx, cy = todo.pop()
+            for ddx, ddy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                c = (cx + ddx, cy + ddy)
+                if 0 <= c[0] < nx and 0 <= c[1] < ny and c not in seen and not blocked[c[1] * nx + c[0]]:
+                    seen.add(c)
+                    todo.append(c)
+        return all(any((int((px + ddx * RES) // RES), int((py + ddy * RES) // RES)) in seen
+                       for ddx in range(-8, 9) for ddy in range(-8, 9)) for px, py in reach)
+    boxes = []
+    for _ in range(2000):
+        if len(boxes) == n:
+            break
+        cx, cy = rng.uniform(0.25, size[0] - 0.35), rng.uniform(0.25, size[1] - 0.25)
+        hx, hy = (0.1025, 0.035) if rng.random() < 0.5 else (0.035, 0.1025)
+        b = (cx - hx, cy - hy, cx + hx, cy + hy)
+
+        def gap(r, x, y):   # distance from a point to a rectangle
+            return math.hypot(max(r[0] - x, 0, x - r[2]), max(r[1] - y, 0, y - r[3]))
+        if any(gap(b, px, py) < d for px, py, d in keep_clear):
+            continue
+        if any(not (b[2] + 0.05 < w[0] or w[2] + 0.05 < b[0] or b[3] + 0.05 < w[1] or w[3] + 0.05 < b[1])
+               for w in walls + boxes):
+            continue
+        if connected(walls + boxes + [b]):
+            boxes.append(b)
+    return boxes
+
+
+def _p3(seed):
     seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
            ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
     walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
              for a, b in seg]
-    boxes = [(0.45 - 0.1025, 1.35 - 0.035, 0.45 + 0.1025, 1.35 + 0.035), (1.55 - 0.035, 1.60 - 0.1025, 1.55 + 0.035, 1.60 + 0.1025)]
+    bins = [('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)]
+    objects = [('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)]
+    route = [(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)]
+    start = (0.55, 0.55, 0.0)
+    fronts = [(b[2] - 0.40, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
+    keep = ([(o[1], o[2], 0.30) for o in objects] + [(x, y, 0.30) for x, y in fronts] +
+            [(b[2], b[3], 0.35) for b in bins] + [(start[0], start[1], 0.40)] + [(r[0], r[1], 0.30) for r in route])
+    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, 5, seed)
     return dict(walls=walls + boxes, boxes=boxes, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
-                draw_bins=False, bin_size=(0.196, 0.246),
-                bins=[('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)],
-                objects=[('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)],
-                route=[(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)], start=(0.55, 0.55, 0.0))
+                draw_bins=False, bin_size=(0.196, 0.246), bins=bins, objects=objects, route=route, start=start)
 
 
-WORLDS['p3'] = _p3()
+WORLDS['p3'] = _p3('p3')
+WORLDS['p3_dynamic'] = dict(_p3('p3_dynamic'), dynamic='ahead')   # a box appears across the path while driving (K14)
+WORLDS['p3_miss'] = dict(_p3('p3_miss'), miss=True)              # the first grasp of each object misses (C8)
 WORLDS['dynamic'] = dict(WORLDS['normal'], dynamic=(1.30, 0.72, 1.505, 0.79, 1.2))  # box appears on the 2nd drive, 0.3 s in
 WORLDS['miss'] = dict(WORLDS['normal'], miss=True)
 
@@ -307,7 +364,8 @@ class World(Node):
         with self.lock:
             msg = dict(scenario=self.name, arena=bool(self.spec.get('arena') or self.spec.get('arena_usd')),
                        offset=list(ARENA_OFFSET) if self.spec.get('arena') else [0.0, 0.0],
-                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], state=o['state']) for o in self.objects.values()],
+                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], h=o['h'], state=o['state'])
+                                for o in self.objects.values()],
                        bins=[dict(cls=b[0], tag=b[1], x=b[2], y=b[3], yaw=b[4], tag_xy=list(self.tag_point(b)))
                              for b in self.bins],
                        bin_size=list(self.spec.get('bin_size', (0.2, 0.2))), draw_bins=self.spec.get('draw_bins', True),
@@ -390,8 +448,25 @@ class World(Node):
                 self.check_bumps()
             time.sleep(0.05)
 
-    def maybe_spawn_dynamic(self):
+    def maybe_spawn_dynamic(self, poses=None, approach=False):
         d = self.spec.get('dynamic')
+        if d == 'ahead':   # on the first long drive from the 2nd on: a box across the path 0.45 m ahead
+            if self.dynamic is not None or self.drives < 2 or approach or not poses:
+                return
+            along = [0.0]
+            for a, b in zip(poses, poses[1:]):
+                along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+            if along[-1] < 0.9:
+                return
+            k = next(i for i, s_ in enumerate(along) if s_ >= 0.45)
+            cx, cy = poses[k][0], poses[k][1]
+            nxt = poses[min(k + 1, len(poses) - 1)]
+            hx, hy = (0.035, 0.1025) if abs(nxt[0] - cx) >= abs(nxt[1] - cy) else (0.1025, 0.035)
+            with self.lock:
+                self.dynamic = (cx - hx, cy - hy, cx + hx, cy + hy)
+            self.spec = dict(self.spec, dynamic=None)
+            print(f'  !! a box appeared across the path at ({cx:.2f}, {cy:.2f}), 0.45 m ahead', flush=True)
+            return
         if d and self.dynamic is None and self.drives >= 2:
             def appear():
                 time.sleep(d[4] * 0.25)
@@ -433,6 +508,11 @@ class World(Node):
         return dist
 
     def astar(self, start, goal):
+        """Footprint-aware first (centre 0.21 m off obstacles, the footprint's rear reach), the inscribed radius
+        only if that finds nothing, like a lattice planner that checks the footprint."""
+        return self.astar_with(start, goal, 0.21) or self.astar_with(start, goal, INSCRIBED)
+
+    def astar_with(self, start, goal, need):
         """NavFn-like: the centre keeps the inscribed radius from walls, boxes and recorded objects (the object being
         approached too) and pays for cells inside the 0.35 m inflation, so paths stay off the walls. Goals at an
         object or a bin come with mission_node's straight-in segment, so the planned goal is outside the inflation."""
@@ -447,7 +527,9 @@ class World(Node):
             if not (0 <= c[0] < self.nx and 0 <= c[1] < self.ny):
                 return False
             x, y = (c[0] + 0.5) * RES, (c[1] + 0.5) * RES
-            return dist[c[1] * self.nx + c[0]] >= INSCRIBED or math.hypot(c[0] - s[0], c[1] - s[1]) * RES <= 0.12
+            near_end = min(math.hypot(x - start[0], y - start[1]), math.hypot(x - gx, y - gy)) <= 0.15
+            return (dist[c[1] * self.nx + c[0]] >= (INSCRIBED if near_end else need)
+                    or math.hypot(c[0] - s[0], c[1] - s[1]) * RES <= 0.12)
 
         if not ok(t):
             return None
@@ -483,7 +565,7 @@ class World(Node):
             for k in range(n + 1):
                 x, y = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
                 cx, cy = int(x // RES), int(y // RES)
-                if not (0 <= cx < self.nx and 0 <= cy < self.ny) or dist[cy * self.nx + cx] < INSCRIBED:
+                if not (0 <= cx < self.nx and 0 <= cy < self.ny) or dist[cy * self.nx + cx] < need:
                     if math.hypot(x - start[0], y - start[1]) > 0.12:
                         return False
             return True
@@ -560,9 +642,9 @@ class World(Node):
         and holds (collision monitor: /cmd_vel_nav moves, /cmd_vel zero) when the LiDAR-seen box is in the way."""
         me = self.follow_goal
         self.drives += 1
-        self.maybe_spawn_dynamic()
         poses = [(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation)) for p in gh.request.path.poses]
         approach = gh.request.controller_id == 'Approach'
+        self.maybe_spawn_dynamic(poses, approach)
         vmax, look, dt = (0.06 if approach else 0.20), 0.15, 0.05
         superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
         near = 0
@@ -582,6 +664,15 @@ class World(Node):
             fb.tracking_feedback.distance_to_goal = float(remaining)
             gh.publish_feedback(fb)
             gx, gy, gyaw = poses[-1]
+            dgoal = math.hypot(gx - x, gy - y)
+            if dgoal < 0.02:
+                remaining = 0.0
+            behind = math.cos(math.atan2(gy - y, gx - x) - yaw) < 0.0
+            if 0.0 < remaining and dgoal < 0.15 and behind:   # goal just behind: back straight onto it, like the
+                ok = self.drive_to(gx, gy, yaw, superseded, check_lidar=False, speed=0.05)   # precise approach
+                if not ok:
+                    return self.finish(gh, FollowPath.Result())
+                continue
             if remaining < 0.01:   # on the goal: turn to its heading, done
                 if self.drive_to(gx, gy, gyaw, superseded, check_lidar=False):
                     gh.succeed()
@@ -681,7 +772,15 @@ class World(Node):
                 tx, ty = self.tag_point(b)
                 fc, fs = math.cos(math.radians(b[4])), math.sin(math.radians(b[4]))
                 p = self.visible(q, t, tx, ty, TAG_Z)
-                if p is not None and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE and (t.x - tx) * fc + (t.y - ty) * fs < 0:
+                # Read only from the front, facing it: within TAG_RANGE, the tag within 15 deg of the camera heading,
+                # the camera within 25 deg of the bin's facing direction.
+                fwd = rot(q, (0.0, 0.0, 1.0))
+                heading = math.atan2(fwd[1], fwd[0])
+                to_tag = math.atan2(ty - t.y, tx - t.x)
+                off_axis = abs(math.atan2(math.sin(to_tag - heading), math.cos(to_tag - heading)))
+                off_face = abs(math.atan2(math.sin(to_tag - math.radians(b[4])), math.cos(to_tag - math.radians(b[4]))))
+                if (p is not None and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE and (t.x - tx) * fc + (t.y - ty) * fs < 0
+                        and off_axis <= math.radians(15) and off_face <= math.radians(25)):
                     pf = rot(q, (tx - t.x, ty - t.y, -t.z), inverse=True)   # floor point below the tag
                     res.detections.append(Detection(object_class='bin_tag', tag_id=tag,
                                                     position=Point(x=pf[0], y=pf[1], z=pf[2]), confidence=0.9))
@@ -699,50 +798,158 @@ class World(Node):
         with self.lock:
             self.joints['gripper_left_joint'] = v
 
+    # ---- arm motion of the executors (OpenMANIPULATOR-X planar IK on the URDF chain) --------------------------
+    # base_link is 0.01 m above the floor; joint2 (shoulder) is above joint1's axis, 0.080 m behind base_link and
+    # 0.1775 m above the floor. Planar chain after joint2 (x forward, z up; +angle tips it down): (0.024, 0.128),
+    # after joint3 (0.124, 0), after joint4 to the grasp point between the fingers (0.135, -0.0016).
+    SHOULDER_X, SHOULDER_Z = -0.080, 0.1775
+    ARM_LIMITS = {'joint2': (-1.79, 1.57), 'joint3': (-1.08, 1.571), 'joint4': (-0.567, 2.083)}   # robot:=team
+
+    @staticmethod
+    def _rot(theta, v):
+        return (v[0] * math.cos(theta) + v[1] * math.sin(theta), -v[0] * math.sin(theta) + v[1] * math.cos(theta))
+
+    def ik(self, x, y, z):
+        """Joint angles that put the grasp point at (x, y, z) (base_link x, y; z above the floor), the gripper as
+        steep as the limits allow (90 deg down first, then less). None if out of reach."""
+        q1 = math.atan2(y, x - self.SHOULDER_X)
+        r = math.hypot(x - self.SHOULDER_X, y)
+        tz = z - self.SHOULDER_Z
+        a = math.hypot(0.024, 0.128)          # shoulder -> elbow
+        a0 = math.atan2(0.024, 0.128)         # elbow offset from straight up at q2 = 0
+        b = 0.124                             # elbow -> wrist
+        for pitch_deg in range(90, -1, -5):   # gripper angle below horizontal
+            th4 = math.radians(pitch_deg)
+            ex, ez = self._rot(th4, (0.135, -0.0016))
+            wx, wz = r - ex, tz - ez          # wrist (joint4) position
+            d = math.hypot(wx, wz)
+            if d > a + b - 1e-4 or d < abs(a - b) + 1e-4:
+                continue
+            # elbow: angle between the links; try both elbow configurations
+            cos_g = (a * a + b * b - d * d) / (2 * a * b)
+            for sign in (1, -1):
+                g = math.acos(max(-1.0, min(1.0, cos_g)))
+                # direction of the shoulder link in the plane, from the law of cosines
+                alpha = math.atan2(wz, wx)
+                beta = math.acos(max(-1.0, min(1.0, (a * a + d * d - b * b) / (2 * a * d))))
+                phi1 = alpha + sign * beta                 # angle of link a above horizontal
+                # link a at q2 = 0 points up and slightly forward: angle above horizontal = pi/2 - a0; +q2 tips down
+                q2 = (math.pi / 2 - a0) - phi1
+                phi2 = phi1 - sign * (math.pi - g)         # angle of link b above horizontal
+                th3 = -phi2                                # cumulative pitch down of link b
+                q3 = th3 - q2
+                q4 = th4 - th3
+                q = {'joint1': q1, 'joint2': q2, 'joint3': q3, 'joint4': q4}
+                if not all(lo <= q[n] <= hi for n, (lo, hi) in self.ARM_LIMITS.items()):
+                    continue
+                # check by FK
+                px, pz = (0.0, 0.0)
+                for v, th in (((0.024, 0.128), q2), ((0.124, 0.0), q2 + q3), ((0.135, -0.0016), q2 + q3 + q4)):
+                    dx_, dz_ = self._rot(th, v)
+                    px, pz = px + dx_, pz + dz_
+                if math.hypot(px - r, pz - tz) < 0.005:
+                    return q
+        return None
+
+    def move_arm(self, target, seconds, cancelled):
+        with self.lock:
+            start = {n: self.joints[n] for n in target}
+        t0 = time.time()
+        while True:
+            if cancelled():
+                return False
+            k = min(1.0, (time.time() - t0) / seconds)
+            k = k * k * (3 - 2 * k)   # smooth start and stop
+            with self.lock:
+                for n, v in target.items():
+                    self.joints[n] = start[n] + (v - start[n]) * k
+            if k >= 1.0:
+                return True
+            time.sleep(0.02)
+
+    def reach(self, x, y, z, seconds, cancelled):
+        q = self.ik(x, y, z)
+        if q is None:
+            print(f'  .. arm cannot reach ({x:.2f}, {y:.2f}, {z:.2f}) in base_link', flush=True)
+            return False
+        return self.move_arm(q, seconds, cancelled)
+
     def execute_pick(self, gh):
         res = ExecutePick.Result()
-        mx, my = self.to_map(gh.request.object_pose.pose)
+        cancelled = lambda: gh.is_cancel_requested  # noqa: E731
+        pose = gh.request.object_pose.pose
+        mx, my = self.to_map(pose)
         cand = [k for k, o in self.objects.items() if o['state'] == 'floor']
         k = min(cand, key=lambda k: math.hypot(self.objects[k]['x'] - mx, self.objects[k]['y'] - my), default=None)
         if k is None or math.hypot(self.objects[k]['x'] - mx, self.objects[k]['y'] - my) > 0.05:
             res.fault = FaultCode(code='F20', detail='nothing there')
-        elif self.spec.get('miss') and k not in self.missed:
+            gh.succeed()
+            return res
+        o = self.objects[k]
+        gz = float(gh.request.grasp_height) or 0.7 * o['h']
+        bx, by = pose.position.x, pose.position.y
+        ok = (self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled) and
+              self.reach(bx, by, gz + 0.06, 1.6, cancelled) and self.reach(bx, by, gz, 1.0, cancelled))
+        if not ok:
+            res.fault = FaultCode(code='F20', detail='cannot reach the grasp pose')
+            gh.succeed()
+            return res
+        if self.spec.get('miss') and k not in self.missed:
             self.missed.add(k)
-            self.set_gripper(-0.010)
+            self.move_arm({'gripper_left_joint': -0.010}, 0.5, cancelled)   # closes on nothing
+            self.reach(bx, by, gz + 0.06, 0.8, cancelled)
             res.fault = FaultCode(code='F21', detail='missed (scenario)')
         else:
-            self.objects[k]['state'] = 'held'
+            self.move_arm({'gripper_left_joint': 0.0}, 0.5, cancelled)     # the jaws stop on the object
+            o['state'] = 'held'
             self.held = k
-            self.set_gripper(0.0)
+            self.reach(bx, by, gz + 0.08, 1.0, cancelled)                    # lift
             res.success = True
-        time.sleep(0.3)
         gh.succeed()
         return res
 
     def execute_place(self, gh):
         res = ExecutePlace.Result()
+        cancelled = lambda: gh.is_cancel_requested  # noqa: E731
         k = self.held
-        if k and gh.request.bin_class == 'floor':
-            x, y = self.to_map(gh.request.place_pose.pose)
-            self.objects[k].update(x=x, y=y, state='floor')
-            self.held = None
-            self.set_gripper(0.019)
-            res.success = True
-            print(f'  .. put {self.objects[k]["cls"]} down on the floor at ({x:.2f}, {y:.2f})', flush=True)
-        elif k:
-            with self.lock:
-                x, y, _ = self.pose
-            near = min(self.bins, key=lambda b: math.hypot(b[2] - x, b[3] - y))
-            if BIN_OF[self.objects[k]['cls']] == gh.request.bin_class == near[0]:
-                self.objects[k]['state'] = 'placed'
-                self.held = None
-                self.set_gripper(0.019)
-                res.success = True
-            else:
-                res.fault = FaultCode(code='F31', detail=f'{self.objects[k]["cls"]} not into the {near[0]} bin')
-        else:
+        if not k:
             res.fault = FaultCode(code='F22', detail='nothing held')
-        time.sleep(0.3)
+            gh.succeed()
+            return res
+        o = self.objects[k]
+        pose = gh.request.place_pose.pose
+        px, py = pose.position.x, pose.position.y
+        if gh.request.bin_class == 'floor':   # set it down on the floor, open, lift
+            gz = 0.7 * o['h']
+            self.reach(px, py, gz + 0.06, 1.4, cancelled) and self.reach(px, py, gz, 0.8, cancelled)
+            self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+            x, y = self.to_map(pose)
+            o.update(x=x, y=y, state='floor')
+            self.held = None
+            self.reach(px, py, gz + 0.08, 0.8, cancelled)
+            res.success = True
+            print(f'  .. put {o["cls"]} down on the floor at ({x:.2f}, {y:.2f})', flush=True)
+            gh.succeed()
+            return res
+        with self.lock:
+            x, y, _ = self.pose
+        near = min(self.bins, key=lambda b: math.hypot(b[2] - x, b[3] - y))
+        if BIN_OF[o['cls']] != gh.request.bin_class or gh.request.bin_class != near[0]:
+            res.fault = FaultCode(code='F31', detail=f'{o["cls"]} not into the {near[0]} bin')
+            gh.succeed()
+            return res
+        # over the bin opening (bin 0.16 m high): reach toward the bin centre as far as the arm goes, 0.26 m up
+        reach_to = None
+        for frac in (1.0, 0.9, 0.8, 0.7, 0.6):
+            if self.ik(px * frac, py * frac, 0.26) is not None:
+                reach_to = (px * frac, py * frac)
+                break
+        if reach_to:
+            self.reach(reach_to[0], reach_to[1], 0.26, 1.6, cancelled)
+        self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+        o.update(x=near[2], y=near[3], state='placed')   # it drops into the bin
+        self.held = None
+        res.success = True
         gh.succeed()
         return res
 
@@ -846,8 +1053,8 @@ def run(name, timeout, ws_env):
 
 # An object wedged in the only corridor to the bins: the mission ends in F42 (route blocked, no countermeasure yet).
 # Such layouts will not be given; kept to reproduce F42.
-NOT_PROVIDED = ('corridor', 'swap')
-EXPECT = {'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
+NOT_PROVIDED = ('corridor', 'swap', 'dynamic', 'p3_dynamic')   # + no box appears while driving (2026-12-04)
+EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
 
 
 def main():

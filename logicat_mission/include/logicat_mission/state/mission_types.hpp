@@ -97,6 +97,10 @@ struct Pose2D
   double yaw{0.0};
 };
 
+// SearchViewpoint tasks with target_id >= kBinCheck stand in front of bin (target_id - kBinCheck) to read its
+// AprilTag: the tag is read only from the front, facing it.
+constexpr int32_t kBinCheck = 1000;
+
 // Nav2 ComputePathToPose error: the robot stands on an occupied cell (D3). Kept as a number so the pure
 // state machine does not depend on nav2_msgs.
 constexpr uint16_t kNav2StartOccupied = 205;
@@ -114,7 +118,7 @@ struct MissionLimits
   uint8_t frontier_skips{30};    // unreachable frontiers per mission (P4), then home
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
   uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
-  uint8_t bin_view_tries{3};     // drives to the bin view before the tags count as unreadable (S14)
+  uint8_t bin_view_tries{6};     // drives to bin fronts to read their tags before F30 (S14)
 };
 
 struct Task
@@ -150,8 +154,7 @@ struct MissionContext
   bool dropping{false};                       // PLACE puts the held object on the floor behind (X1)
   int32_t swap_target{-1};                    // object that blocked the way, picked next (X2)
   uint8_t swaps{0};
-  bool bin_view_scanned{false};               // a scan ran at the last route viewpoint (it looks at the bins)
-  uint8_t bin_view_tries{0};
+  uint8_t bin_view_tries{0};                  // drives to bin fronts so far
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;

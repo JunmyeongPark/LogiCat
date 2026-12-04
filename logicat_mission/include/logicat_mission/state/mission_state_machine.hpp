@@ -33,8 +33,12 @@ public:
   virtual void mark_placed(int32_t object_id) = 0;
   virtual void forget_bin(int32_t bin_index) = 0;
   // Mission flow (docs/mission-flow.md)
-  virtual size_t viewpoint_count() const = 0;            // route viewpoints; the last one looks at the bins
+  virtual size_t viewpoint_count() const = 0;            // route viewpoints (objects are recorded on the way)
   virtual bool bins_confirmed() const = 0;               // every bin has its material (AprilTag)
+  // Front of the nearest bin whose tag is not read yet (SearchViewpoint, target_id kBinCheck + bin), bins not
+  // checked yet first; target_id -1 when every bin has its material.
+  virtual Task bin_check_task() const = 0;
+  virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
   // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
   virtual Task on_route_object_task() const = 0;

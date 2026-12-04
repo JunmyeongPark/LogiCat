@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <set>
+#include <vector>
 #include <string>
 
 #include "logicat_mission/state/mission_state_machine.hpp"
@@ -69,6 +70,16 @@ struct FakeQueries : MissionQueries
   int remembered{0};
   size_t viewpoint_count() const override {return viewpoints;}
   bool bins_confirmed() const override {return bins_ok;}
+  int bins_unread{3};          // bins whose tag is not read (bin_check_task offers kBinCheck + 0 while any)
+  std::vector<int32_t> checked;
+  Task bin_check_task() const override
+  {
+    Task t;
+    t.kind = TaskKind::SearchViewpoint;
+    t.target_id = bins_unread > 0 ? kBinCheck : -1;
+    return t;
+  }
+  void mark_bin_checked(int32_t i) override {checked.push_back(i);}
   bool all_objects_found() const override {return all_found;}
   int32_t unpickable_blocker{-1};   // an UNREACHABLE object on the way (F42)
   int32_t blocking_object(const Task &, bool include_unpickable = false) const override
@@ -792,12 +803,13 @@ TEST_F(MissionFlow, S12_third_object_picked_at_once_then_bin_view)
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
   expect(pick_exec(true), "C7", MS::PATH_TRACKING);
-  q.bin_known = false;  // bin materials not read yet: the rest of the route is skipped
+  q.bin_known = false;  // bin materials not read yet: the rest of the route is skipped, to a bin front
   expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
-  EXPECT_EQ(sm.context().task.target_id, 2);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   EXPECT_TRUE(sm.context().search_bins);
   drive_and_scan();
+  EXPECT_EQ(q.checked.size(), 1u);  // that bin front was scanned
   q.bins_ok = true;  // tags read
   q.bin_known = true;
   expect(search(), "S2", MS::PATH_PLANNING);
@@ -815,26 +827,36 @@ TEST_F(MissionFlow, S12_off_route_object_is_left_for_later)
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
 }
 
-TEST_F(MissionFlow, S13_holding_in_route_goes_to_bin_view)
+TEST_F(MissionFlow, S13_holding_in_route_goes_from_bin_front_to_bin_front)
 {
   q.gripper = true;  // resumed holding an object (W2) before the tags were read
   q.bin_known = false;
   expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
-  EXPECT_EQ(sm.context().task.target_id, 2);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   drive_and_scan();
-  // still no tag read but the route is used up
-  expect(search(), "S14", MS::FAULT);
-  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+  expect(search(), "S13", MS::PATH_PLANNING);   // that tag did not give the held object's bin: the next bin front
+  drive_and_scan();
+  q.bin_known = true;                           // read
+  expect(search(), "S2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
 }
 
-TEST_F(MissionFlow, S14_route_done_without_tags_is_F30)
+TEST_F(MissionFlow, S14_tags_never_read_is_F30)
 {
   to_search();
   for (int i = 0; i < 3; ++i) {
     expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
     drive_and_scan();
   }
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S6", MS::PATH_PLANNING);  // route used up: bin fronts
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  for (int i = 1; i < sm.limits().bin_view_tries; ++i) {
+    drive_and_scan();
+    expect(search(), "S15", MS::PATH_PLANNING);
+  }
+  drive_and_scan();
   expect(search(), "S14", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
 }
 
 TEST_F(MissionFlow, deliver_recorded_objects_after_tags)
@@ -845,7 +867,9 @@ TEST_F(MissionFlow, deliver_recorded_objects_after_tags)
   drive_and_scan();
   expect(search(), "S11", MS::PATH_PLANNING);
   drive_and_scan();
-  expect(search(), "S11", MS::PATH_PLANNING);  // to the bin view
+  expect(search(), "S11", MS::PATH_PLANNING);
+  drive_and_scan();
+  expect(search(), "S15", MS::PATH_PLANNING);  // to a bin front
   drive_and_scan();
   q.bins_ok = true;
   expect(search(), "S1", MS::PATH_PLANNING);
@@ -900,6 +924,10 @@ TEST_F(MissionFlow, E4_home_unreachable_is_done)
   q.bins_ok = true;
   to_search();
   expect(search(FaultCode::F10_NOTHING_FOUND), "E2", MS::PATH_PLANNING);
+  for (int i = 1; i < sm.limits().plan_attempts; ++i) {  // E5: rotate free and plan home again
+    expect(plan(false), "E5", MS::PATH_PLANNING);
+    EXPECT_TRUE(sm.context().unstick);
+  }
   expect(plan(false), "E4", MS::DONE);
 }
 
@@ -1066,8 +1094,8 @@ TEST_F(MissionFlow, P9_route_viewpoint_blocked_by_an_object_picks_it)
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
   expect(pick_exec(true), "C7", MS::PATH_TRACKING);
   q.bin_known = false;
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to the bin view (S13 rule)
-  EXPECT_EQ(sm.context().task.target_id, 2);
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to a bin front (S13 rule)
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
 }
 
 TEST_F(MissionSM, P9_object_blocked_by_another_object_picks_that_one_first)
@@ -1093,31 +1121,31 @@ TEST_F(MissionFlow, K4_visited_frontier_is_not_offered_again)
   EXPECT_EQ(sm.context().frontier_skips, 0);  // visited, not unreachable
 }
 
-// ---- route phase does not end before the bin view was scanned ----
+// ---- route phase does not end before the bin tags are read ----
 
-TEST_F(MissionFlow, S15_bin_view_skipped_is_tried_again)
+TEST_F(MissionFlow, S15_bin_fronts_unreachable_tried_then_F30)
 {
   to_search();
   for (int i = 0; i < 2; ++i) {
     expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
     drive_and_scan();
   }
-  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);  // to the bin view (index 2)
-  // bin view unreachable, no frontier: tried again bin_view_tries times, then F30 (not home with nothing done)
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);  // last route viewpoint
+  // last viewpoint and then every bin front unreachable, no frontier: bin_view_tries drives, then F30
   for (int i = 0; i < sm.limits().bin_view_tries; ++i) {
     expect(plan(false), "P4", MS::PATH_PLANNING);
-    EXPECT_EQ(sm.context().task.target_id, 2);
+    EXPECT_EQ(sm.context().task.target_id, kBinCheck);
     EXPECT_EQ(phase(), MS::PHASE_ROUTE);
   }
   expect(plan(false), "S14", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
 }
 
-TEST_F(MissionFlow, swap_on_the_way_to_the_bin_view_keeps_the_route_phase)
+TEST_F(MissionFlow, swap_on_the_way_to_a_bin_front_keeps_the_route_phase)
 {
   q.gripper = true;
   q.bin_known = false;
-  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);  // holding: to the bin view
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);  // holding: to a bin front
   q.blocker = 9;
   expect(plan(false), "X1", MS::PLACE);
   expect(place_exec(true), "X2", MS::PATH_TRACKING);
@@ -1125,9 +1153,9 @@ TEST_F(MissionFlow, swap_on_the_way_to_the_bin_view_keeps_the_route_phase)
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
   expect(pick_exec(true), "C7", MS::PATH_TRACKING);
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to the bin view again, no F30
+  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to a bin front again, no F30
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
-  EXPECT_EQ(sm.context().task.target_id, 2);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   EXPECT_EQ(phase(), MS::PHASE_ROUTE);
 }
 
@@ -1143,7 +1171,7 @@ TEST_F(Swap, P10_blocker_cannot_be_picked_is_F42_not_recovered)
   EXPECT_FALSE(sm.context().recoverable);
 }
 
-TEST_F(MissionFlow, S16_bin_view_cut_off_by_an_unpickable_object_is_F42)
+TEST_F(MissionFlow, S16_bin_fronts_cut_off_by_an_unpickable_object_is_F42)
 {
   q.unpickable_blocker = 9;
   to_search();
