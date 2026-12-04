@@ -12,7 +12,7 @@ from rclpy.serialization import deserialize_message
 import rosbag2_py
 from sensor_msgs.msg import CompressedImage, JointState
 
-from to_lerobot import JOINTS
+from teleop_schema import GOAL_TOPIC, JOINTS, STATE_TOPIC, WRIST_TOPIC, state_from_joint_states
 
 DEFAULT_FPS = 10
 NS_PER_SECOND = 1_000_000_000
@@ -22,8 +22,7 @@ MAX_GOAL_AGE_NS = 50_000_000
 def joints(message):
     if len(message.name) != len(message.position) or len(set(message.name)) != len(message.name):
         raise ValueError("Invalid JointState names or positions")
-    positions = dict(zip(message.name, message.position))
-    vector = np.array([positions[name] for name in JOINTS], dtype=np.float32)
+    vector = state_from_joint_states(message.name, message.position)
     if not np.isfinite(vector).all():
         raise ValueError("Non-finite joint position")
     return vector
@@ -121,10 +120,10 @@ def main():
     parser.add_argument("--episode", type=int, required=True)
     parser.add_argument("--fps", type=int, default=DEFAULT_FPS, help="Export rate (default: 10)")
     parser.add_argument("--task")
-    parser.add_argument("--object", choices=("can", "bottle", "carton"))
+    parser.add_argument("--object", help="Object label for this episode")
     parser.add_argument("--result", choices=("success", "failure"))
     parser.add_argument("--state-topic")
-    parser.add_argument("--goal-topic", default="/follower/goal")
+    parser.add_argument("--goal-topic", default=GOAL_TOPIC)
     parser.add_argument("--wrist-topic")
     args = parser.parse_args()
     if not 1 <= args.fps <= NS_PER_SECOND:
@@ -134,11 +133,12 @@ def main():
     args.task = args.task or metadata.get("task")
     args.object = args.object or metadata.get("object")
     args.result = args.result or metadata.get("result")
-    args.state_topic = args.state_topic or metadata.get("state_topic") or "/follower/joint_states"
-    args.wrist_topic = args.wrist_topic or metadata.get("wrist_topic") or "/camera/color/image_raw/compressed"
+    args.state_topic = args.state_topic or metadata.get("state_topic") or STATE_TOPIC
+    args.wrist_topic = args.wrist_topic or metadata.get("wrist_topic") or WRIST_TOPIC
     if not isinstance(args.task, str) or not args.task.strip():
         parser.error("an episode task is required")
-    if args.object not in ("can", "bottle", "carton") or args.result not in ("success", "failure"):
+    if (not isinstance(args.object, str) or not args.object.strip()
+            or args.result not in ("success", "failure")):
         parser.error("an object and result are required in the sidecar or command line")
     if len({args.state_topic, args.goal_topic, args.wrist_topic}) != 3:
         parser.error("state, goal and wrist topics must be distinct")

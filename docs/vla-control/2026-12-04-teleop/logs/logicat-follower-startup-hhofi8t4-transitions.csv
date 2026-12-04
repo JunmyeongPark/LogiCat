@@ -1,0 +1,2 @@
+phase,cycle,since_first_cycle_us,id11_position_tick,id11_target_tick,id11_measured_raw,id11_requested_raw,id12_position_tick,id12_target_tick,id12_measured_raw,id12_requested_raw,id13_position_tick,id13_target_tick,id13_measured_raw,id13_requested_raw,id14_position_tick,id14_target_tick,id14_measured_raw,id14_requested_raw
+startup,1,0,2060,2060,-1,0,1245,1245,0,15,2544,2544,0,-99,2324,2325,0,-21

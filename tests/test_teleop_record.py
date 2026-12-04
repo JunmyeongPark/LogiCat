@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("rosbag2_py")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "learning" / "smolvla"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "teleop_dataset"))
 
 from record_teleop import JOINTS, JointState, check_currents
 

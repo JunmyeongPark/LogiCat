@@ -11,8 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 import serial
 
-from record_teleop import GOAL_TOPIC
-from to_lerobot import JOINTS
+from teleop_schema import GOAL_TOPIC, JOINTS
 
 TICKS = 4096
 RAD_PER_TICK = math.tau / TICKS

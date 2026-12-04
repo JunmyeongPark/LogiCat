@@ -1,0 +1,4 @@
+phase,cycle,since_first_cycle_us,id11_position_tick,id11_target_tick,id11_measured_raw,id11_requested_raw,id12_position_tick,id12_target_tick,id12_measured_raw,id12_requested_raw,id13_position_tick,id13_target_tick,id13_measured_raw,id13_requested_raw,id14_position_tick,id14_target_tick,id14_measured_raw,id14_requested_raw
+startup,1,0,2008,2007,0,0,1430,1430,0,-15,2458,2458,0,-106,2351,2351,0,-24
+first_goal,1015,1013999,2002,2028,0,2,1474,1430,-9,-10,2257,2458,-77,-79,2287,2351,-13,-14
+first_timeout,1417,1415999,2019,2019,0,0,1474,1474,-8,-7,2257,2257,-78,-92,2286,2286,-13,-19

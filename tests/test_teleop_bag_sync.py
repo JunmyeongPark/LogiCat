@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("rosbag2_py")
 pytest.importorskip("cv2")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "learning" / "smolvla"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "teleop_dataset"))
 
 from bag_to_episode import DEFAULT_FPS, NS_PER_SECOND, synchronize
 

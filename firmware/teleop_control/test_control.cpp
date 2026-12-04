@@ -1,6 +1,7 @@
 #include "src/LogiCatTeleopControl.h"
 
 #include <cassert>
+#include <initializer_list>
 
 int main() {
   const float observe[] = {0, -0.446f, -1.072f, 1.985f};
@@ -56,6 +57,29 @@ int main() {
   assert(std::abs(half[3] * 2 - full[3]) <= 1 && full[3] != 0);
   scaled[0].gravityScale = 2;
   assert(!logicat::validConfig(scaled));
+
+  // Saturate both directions at each follower axis's configured cap.
+  const int16_t caps[] = {100, 180, 180, 60};
+  logicat::AxisConfig follower[] = {axis, axis, axis, axis};
+  const int32_t settledTicks[] = {2010, 1391, 2256, 2347};
+  float settledPose[4];
+  for (unsigned i = 0; i < logicat::kAxes; ++i) {
+    follower[i].kp = .2f;
+    follower[i].kd = .01f;
+    follower[i].currentLimitRaw = caps[i];
+    settledPose[i] = logicat::tickToRad(settledTicks[i], 2048, 1);
+  }
+  // Synthetic velocity drives the damping term past all caps without moving hardware.
+  for (int direction : {-1, 1}) {
+    const float velocity = -direction * 200.0f;
+    const float syntheticSpeed[] = {velocity, velocity, velocity, velocity};
+    state = {};
+    assert(logicat::step(follower, state, settledPose, syntheticSpeed, settledPose,
+                         true, true, current));
+    for (unsigned i = 0; i < logicat::kAxes; ++i) {
+      assert(current[i] == direction * caps[i]);
+    }
+  }
 
   // Encoder wrap around the measured zero and direction.
   assert(logicat::tickToRad(2048, 2048, 1) == 0);

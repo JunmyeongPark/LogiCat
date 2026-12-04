@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("rclpy")
 pytest.importorskip("cv2")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "learning" / "smolvla"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "teleop_dataset"))
 
 from teleop_relay import JOINTS, map_goal
 

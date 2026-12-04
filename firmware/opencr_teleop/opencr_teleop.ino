@@ -32,6 +32,7 @@ enum Role : uint8_t { kNone, kLeader, kFollower };
 Dynamixel2Arduino dxl(Serial3, 84);  // OpenCR DYNAMIXEL direction pin.
 HardwareTimer timer(TIMER_CH1);
 volatile uint32_t tickCount = 0;
+uint32_t lastTick = 0;
 
 DYNAMIXEL::InfoSyncReadInst_t readRequest{};
 DYNAMIXEL::XELInfoSyncRead_t readXels[kMotors]{};
@@ -51,6 +52,7 @@ int16_t gripCurrent = 0;
 
 bool enabled = false;
 uint8_t originalMode[kJoints]{};
+bool restoreMode[kJoints]{};
 logicat::ControlState control;
 float goal[kJoints]{};
 int32_t gripGoal = 0, gripWritten = 0;
@@ -61,6 +63,19 @@ const char *fault = "none";
 uint32_t cycles = 0, incomplete = 0, overruns = 0, missed = 0;
 uint32_t maxCycleUs = 0, maxReadUs = 0, maxWriteUs = 0;
 uint8_t incompleteRun = 0;
+uint32_t goalCycles = 0, goalTimeouts = 0;
+uint16_t peakCommandRaw[kJoints]{};
+
+// First successful startup, goal, and timeout cycles of each follower run.
+struct TransitionSample {
+  uint32_t cycle;
+  uint32_t timeUs;
+  int32_t position[kJoints];
+  int32_t target[kJoints];
+  int16_t measured[kJoints];
+  int16_t requested[kJoints];
+};
+TransitionSample transitionSamples[3]{};
 
 void onTick() { ++tickCount; }
 
@@ -111,14 +126,19 @@ void shutdown(const char *reason) {
   const int16_t zero[kJoints]{};
   writeCurrents(zero);
   for (uint8_t id : kIds) writeByte(id, 64, 0);
-  if (enabled) {
-    for (uint8_t i = 0; i < kJoints; ++i) {
-      uint8_t torque = 1;
-      if (readByte(kIds[i], 64, torque) && torque == 0 && originalMode[i] != 0) {
-        writeByte(kIds[i], 11, originalMode[i]);
+  bool rollbackIncomplete = false;
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    if (!restoreMode[i]) continue;
+    uint8_t torque = 1, mode = 0xff;
+    if (readByte(kIds[i], 64, torque) && torque == 0) {
+      writeByte(kIds[i], 11, originalMode[i]);
+      if (readByte(kIds[i], 11, mode) && mode == originalMode[i]) {
+        restoreMode[i] = false;
       }
     }
+    rollbackIncomplete |= restoreMode[i];
   }
+  if (rollbackIncomplete) reason = "mode_restore_failed";
   enabled = false;
   fault = reason;
   if (std::strcmp(reason, "none") != 0) {
@@ -127,8 +147,194 @@ void shutdown(const char *reason) {
   }
 }
 
+bool verifyHomeRegister(uint8_t id, uint16_t address, int32_t expected) {
+  // A motor configured to reply only to reads can accept a write without acknowledging it.
+  const bool acknowledged = writeS32(id, address, expected);
+  const uint8_t statusError = dxl.getLastStatusPacketError();
+  uint8_t data[4]{};
+  bool received = false;
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (dxl.read(id, address, 4, data, sizeof(data), 5) == 4) {
+      received = true;
+      if (s32(data) == expected) return true;
+    }
+  }
+  Serial.print("home_register_mismatch,id=");
+  Serial.print(id);
+  Serial.print(",address=");
+  Serial.print(address);
+  Serial.print(",expected=");
+  Serial.print(expected);
+  Serial.print(",actual=");
+  if (received) Serial.print(s32(data));
+  else Serial.print("no_reply");
+  Serial.print(",write_ack=");
+  Serial.print(acknowledged);
+  Serial.print(",status_error=");
+  Serial.println(statusError);
+  return false;
+}
+
+bool torqueOffJoints() {
+  bool off = true;
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    uint8_t actual = 1;
+    writeByte(kIds[i], 64, 0);
+    off &= readByte(kIds[i], 64, actual) && actual == 0;
+  }
+  return off;
+}
+
+// Leave the motors' position limits in force during startup recovery.
+// The current pose can be deeply folded and resting on the floor. Lift joint 2
+// first (nearly vertical) so link 3 clears the surface, then move to home.
+// holdMs > 0 keeps torque on at home so the operator can take over; 'd' releases.
+const char *recoverHome(bool verifyOnly, uint32_t holdMs = 0) {
+  constexpr float home[kJoints] = {0.0f, -1.0f, 0.7f, 0.3f};
+  constexpr float liftShoulder = -1.6f;  // intermediate joint-2 lift, inside its limits
+  constexpr int32_t profileVelocity = 10;  // half of Waffle's 20; slower recovery
+  constexpr int16_t contactCurrent = 300;  // raw, about 0.8 A; abort on a hard contact
+  int32_t target[kJoints], liftTarget[kJoints];
+  int32_t minRaw[kJoints], maxRaw[kJoints];
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    const uint8_t id = kIds[i];
+    uint8_t torque = 0xff, mode = 0xff, drive = 0xff, minBytes[4]{}, maxBytes[4]{};
+    if (home[i] < axes[i].lower || home[i] > axes[i].upper ||
+        !readByte(id, 64, torque) || torque != 0 ||
+        !readByte(id, 11, mode) || mode != 3 ||
+        !readByte(id, 10, drive) || (drive & 0x0c) != 0 ||
+        dxl.read(id, 52, 4, minBytes, sizeof(minBytes), 2) != 4 ||
+        dxl.read(id, 48, 4, maxBytes, sizeof(maxBytes), 2) != 4) {
+      return "home_preflight_failed";
+    }
+    minRaw[i] = s32(minBytes);
+    maxRaw[i] = s32(maxBytes);
+    target[i] = zeros[i] + signs[i] * static_cast<int32_t>(
+      std::lround(home[i] * 4096.0f / 6.28318530718f));
+    liftTarget[i] = target[i];
+    if (target[i] < 0 || target[i] > 4095 ||
+        target[i] < minRaw[i] || target[i] > maxRaw[i]) {
+      return "home_outside_motor_limits";
+    }
+  }
+  if (liftShoulder < axes[1].lower || liftShoulder > axes[1].upper) {
+    return "home_lift_outside_limits";
+  }
+  liftTarget[1] = zeros[1] + signs[1] * static_cast<int32_t>(
+    std::lround(liftShoulder * 4096.0f / 6.28318530718f));
+  if (liftTarget[1] < 0 || liftTarget[1] > 4095 ||
+      liftTarget[1] < minRaw[1] || liftTarget[1] > maxRaw[1]) {
+    return "home_lift_outside_limits";
+  }
+  // Profile Velocity is a normal RAM register and does hold while torque is off.
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    if (!verifyHomeRegister(kIds[i], 112, profileVelocity)) {
+      return "home_profile_not_verified";
+    }
+  }
+  if (verifyOnly) return nullptr;
+
+  if (!readAll()) return "home_read_failed";
+  float presentRad[kJoints];
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    presentRad[i] = logicat::tickToRad(presentPosition(i), zeros[i], signs[i]);
+  }
+
+  // Goal Position follows Present Position while torque is off. Preload the
+  // present pose, enable torque, then command the lift; this is the Waffle order.
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    writeS32(kIds[i], 116, presentPosition(i));
+  }
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    uint8_t torque = 0;
+    if (!writeByte(kIds[i], 64, 1) || !readByte(kIds[i], 64, torque) || torque != 1) {
+      torqueOffJoints();
+      return "home_torque_on_failed";
+    }
+  }
+
+  auto waitReach = [&](const bool (&check)[kJoints], const float (&goal)[kJoints],
+                       uint32_t timeoutMs) -> const char * {
+    const uint32_t begin = millis();
+    uint8_t contactRun = 0;
+    while (millis() - begin < timeoutMs) {
+      if (Serial.read() == 'd') return "home_aborted";
+      if (!readAll()) return "home_read_failed";
+      bool reached = true;
+      for (uint8_t i = 0; i < kJoints; ++i) {
+        if (!check[i]) continue;
+        const float q = logicat::tickToRad(presentPosition(i), zeros[i], signs[i]);
+        const float dq = signs[i] * presentVelocity(i) * logicat::kRadSPerVelocity;
+        reached &= std::fabs(q - goal[i]) < 0.05f && std::fabs(dq) < 0.1f;
+      }
+      if (reached) return nullptr;
+      bool contact = false;
+      for (uint8_t i = 0; i < kJoints; ++i) {
+        contact |= (std::abs)(static_cast<int>(presentCurrent(i))) > contactCurrent;
+      }
+      contactRun = contact ? contactRun + 1 : 0;
+      if (contactRun >= 3) return "home_contact_abort";
+      delay(10);
+    }
+    return "home_timeout";
+  };
+
+  const char *result = nullptr;
+  // Stage 1: joint 2 only. The elbow moves almost vertically, so link 3 lifts
+  // off the floor instead of being dragged by simultaneous joint 3/4 motion.
+  bool checkLift[kJoints] = {false, true, false, false};
+  float liftRad[kJoints];
+  for (uint8_t i = 0; i < kJoints; ++i) liftRad[i] = presentRad[i];
+  liftRad[1] = liftShoulder;
+  if (!verifyHomeRegister(kIds[1], 116, liftTarget[1])) {
+    result = "home_lift_not_verified";
+  } else {
+    result = waitReach(checkLift, liftRad, 8000);
+  }
+
+  // Stage 2: from the raised elbow, move all four joints to home.
+  if (!result) {
+    for (uint8_t i = 0; i < kJoints; ++i) {
+      if (!verifyHomeRegister(kIds[i], 116, target[i])) {
+        result = "home_goal_not_verified";
+        break;
+      }
+    }
+  }
+  bool checkAll[kJoints] = {true, true, true, true};
+  if (!result) result = waitReach(checkAll, home, 20000);
+
+  if (!result) {
+    Serial.print("home_reached");
+    for (uint8_t i = 0; i < kJoints; ++i) {
+      Serial.print(",pos=");
+      Serial.print(presentPosition(i));
+    }
+    Serial.println();
+    if (holdMs > 0) {
+      Serial.print("home_holding,ms=");
+      Serial.println(holdMs);
+      const uint32_t holdStart = millis();
+      uint8_t contactRun = 0;
+      while (millis() - holdStart < holdMs) {
+        if (Serial.read() == 'd') break;
+        if (!readAll()) { result = "home_read_failed"; break; }
+        bool contact = false;
+        for (uint8_t i = 0; i < kJoints; ++i) {
+          contact |= (std::abs)(static_cast<int>(presentCurrent(i))) > contactCurrent;
+        }
+        contactRun = contact ? contactRun + 1 : 0;
+        if (contactRun >= 3) { result = "home_contact_abort"; break; }
+        delay(50);
+      }
+    }
+  }
+  return torqueOffJoints() ? result : "home_torque_off_not_verified";
+}
+
 const char *enable() {
   if (enabled) return "already_enabled";
+  for (bool pending : restoreMode) if (pending) return "mode_restore_pending";
   if (role == kNone) return "role_not_set";
   for (uint8_t i = 0; i < kJoints; ++i) if (!axisSet[i]) return "axis_not_set";
   if (!logicat::validConfig(axes)) return "invalid_axis_config";
@@ -145,18 +351,37 @@ const char *enable() {
   jointState(q, dq);
   control = {};
   int16_t current[kJoints];
-  // A first step with no fresh goal holds the measured pose and rejects poses outside the limits.
+  // Activation holds the starting pose. The explicit H command owns home motion.
   if (!logicat::step(axes, control, q, dq, goal, role == kFollower, false, current)) {
     return "pose_outside_limits";
   }
 
   for (uint8_t i = 0; i < kJoints; ++i) {
-    if (!readByte(kIds[i], 11, originalMode[i])) return "read_failed";
-    if (originalMode[i] != 0 && !writeByte(kIds[i], 11, 0)) return "mode_write_failed";
+    uint8_t limit[2]{};
+    if (!readByte(kIds[i], 11, originalMode[i]) ||
+        dxl.read(kIds[i], 38, 2, limit, sizeof(limit), 2) != 2) {
+      return "read_failed";
+    }
+    if (axes[i].currentLimitRaw > s16(limit)) return "axis_current_above_limit";
   }
-  enabled = true;  // from here on shutdown() restores the modes.
-  // Changing the mode resets Goal Current to Current Limit: write the first command before torque on.
-  if (!writeCurrents(current)) { shutdown("current_write_failed"); return "current_write_failed"; }
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    if (originalMode[i] == 0) continue;
+    restoreMode[i] = true;
+    uint8_t actualMode = 0xff;
+    if (!writeByte(kIds[i], 11, 0) ||
+        !readByte(kIds[i], 11, actualMode) || actualMode != 0) {
+      shutdown("mode_write_failed");
+      return "mode_write_failed";
+    }
+  }
+  // Mode changes reset Goal Current. Use acknowledged writes before enabling torque.
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    if (!writeS16(kIds[i], 102, signs[i] * current[i]) ||
+        dxl.getLastStatusPacketError() != 0) {
+      shutdown("initial_current_write_failed");
+      return "initial_current_write_failed";
+    }
+  }
 
   if (role == kFollower) {
     uint8_t mode = 0xff;
@@ -178,8 +403,12 @@ const char *enable() {
   haveGoal = false;
   fault = "none";
   cycles = incomplete = overruns = missed = maxCycleUs = maxReadUs = maxWriteUs = 0;
+  goalCycles = goalTimeouts = 0;
+  for (auto &sample : transitionSamples) sample.cycle = 0;
+  for (uint16_t &peak : peakCommandRaw) peak = 0;
   incompleteRun = 0;
-  tickCount = 0;
+  tickCount = lastTick = 0;
+  enabled = true;
   timer.setPeriod(kPeriodUs);
   timer.attachInterrupt(onTick);
   timer.start();
@@ -201,6 +430,7 @@ void cycle() {
   float q[kJoints], dq[kJoints];
   jointState(q, dq);
   const bool fresh = role == kFollower && haveGoal && millis() - goalMs <= goalTimeoutMs;
+  const bool enteringTimeoutHold = role == kFollower && haveGoal && !fresh && !control.holding;
   int16_t current[kJoints];
   if (!logicat::step(axes, control, q, dq, goal, role == kFollower, fresh, current)) {
     shutdown("control_step_rejected");
@@ -209,9 +439,28 @@ void cycle() {
   const uint32_t beginWrite = micros();
   if (!writeCurrents(current)) { shutdown("current_write_failed"); return; }
   const uint32_t writeUs = micros() - beginWrite;
+  if (role == kFollower && (cycles == 0 || (fresh && goalCycles == 0) ||
+                            (enteringTimeoutHold && goalTimeouts == 0))) {
+    auto &sample = transitionSamples[cycles == 0 ? 0 : (fresh ? 1 : 2)];
+    sample.cycle = cycles + 1;
+    sample.timeUs = begin;
+    for (uint8_t i = 0; i < kJoints; ++i) {
+      const float target = control.holding ? control.hold[i] : goal[i];
+      sample.target[i] = zeros[i] + std::lround(signs[i] * target * 4096.0f / 6.28318530718f);
+      sample.position[i] = presentPosition(i);
+      sample.measured[i] = presentCurrent(i);
+      sample.requested[i] = s16(currentBytes[i]);
+    }
+  }
+  goalCycles += fresh;
+  goalTimeouts += enteringTimeoutHold;
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    const uint16_t magnitude = static_cast<uint16_t>((std::abs)(static_cast<int>(current[i])));
+    if (magnitude > peakCommandRaw[i]) peakCommandRaw[i] = magnitude;
+  }
   if (writeUs > maxWriteUs) maxWriteUs = writeUs;
 
-  if (role == kFollower && fresh && std::abs(gripGoal - gripWritten) > 3 &&
+  if (role == kFollower && fresh && (std::abs)(static_cast<int64_t>(gripGoal) - gripWritten) > 3 &&
       millis() - gripWriteMs >= kGripWriteMs) {
     if (!writeS32(kIds[kGripper], 116, gripGoal)) { shutdown("gripper_write_failed"); return; }
     gripWritten = gripGoal;
@@ -222,6 +471,40 @@ void cycle() {
   const uint32_t cycleUs = micros() - begin;
   if (cycleUs > maxCycleUs) maxCycleUs = cycleUs;
   overruns += cycleUs >= kPeriodUs;
+}
+
+void printHoldTargets() {
+  if (!enabled || role != kFollower || !control.holding) {
+    Serial.println("error=hold_targets_require_holding_follower");
+    return;
+  }
+  Serial.print("hold_targets");
+  for (float target : control.hold) {
+    Serial.print(',');
+    Serial.print(target, 7);
+  }
+  Serial.println();
+}
+
+void printTransitions() {
+  if (enabled) { Serial.println("error=trace_requires_disabled"); return; }
+  const char *const phases[] = {"startup", "first_goal", "first_timeout"};
+  for (uint8_t phase = 0; phase < 3; ++phase) {
+    const auto &sample = transitionSamples[phase];
+    if (sample.cycle == 0) continue;
+    Serial.print("transition,");
+    Serial.print(phases[phase]);
+    Serial.print(','); Serial.print(sample.cycle);
+    Serial.print(','); Serial.print(sample.timeUs - transitionSamples[0].timeUs);
+    for (uint8_t i = 0; i < kJoints; ++i) {
+      Serial.print(','); Serial.print(sample.position[i]);
+      Serial.print(','); Serial.print(sample.target[i]);
+      Serial.print(','); Serial.print(sample.measured[i]);
+      Serial.print(','); Serial.print(sample.requested[i]);
+    }
+    Serial.println();
+  }
+  Serial.println("transition_end");
 }
 
 void printState() {
@@ -261,7 +544,19 @@ void printStatus() {
   Serial.print(",max_read_us=");
   Serial.print(maxReadUs);
   Serial.print(",max_write_us=");
-  Serial.println(maxWriteUs);
+  Serial.print(maxWriteUs);
+  Serial.print(",holding=");
+  Serial.print(enabled && control.holding);
+  Serial.print(",goal_cycles=");
+  Serial.print(goalCycles);
+  Serial.print(",goal_timeouts=");
+  Serial.print(goalTimeouts);
+  Serial.print(",peak_cmd_raw=");
+  for (uint8_t i = 0; i < kJoints; ++i) {
+    if (i != 0) Serial.print(':');
+    Serial.print(peakCommandRaw[i]);
+  }
+  Serial.println();
 }
 
 // a<i>,lower,upper,margin,kp,kd,coulomb,viscous,amperePerNm,currentLimitRaw,gravityScale,zeroTick,sign
@@ -365,6 +660,24 @@ void pollSerial() {
       printState();
     } else if (c == 't') {
       printStatus();
+    } else if (c == 'j') {
+      printHoldTargets();
+    } else if (c == 'x') {
+      printTransitions();
+    } else if (c == 'h') {
+      bool configured = !enabled && role == kFollower;
+      for (bool ready : axisSet) configured &= ready;
+      const char *error = configured ? recoverHome(true) : "home_probe_requires_disabled_follower";
+      if (error) { Serial.print("error="); Serial.println(error); }
+      else Serial.println("home_preflight_verified");
+    } else if (c == 'H') {
+      // Standalone home recovery: torque on, move slowly to home, torque off.
+      // No control loop and no 'e'. The arm actually moves, so support it first.
+      bool configured = !enabled && role == kFollower;
+      for (bool ready : axisSet) configured &= ready;
+      const char *error = configured ? recoverHome(false) : "home_requires_disabled_follower";
+      if (error) { Serial.print("error="); Serial.println(error); }
+      else Serial.println("home_recovered");
     } else if (c == 'e') {
       const char *error = enable();
       if (error) { Serial.print("error="); Serial.println(error); }
@@ -402,7 +715,6 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t lastTick = 0;
   pollSerial();
   if (!enabled) return;
   const uint32_t now = tickCount;

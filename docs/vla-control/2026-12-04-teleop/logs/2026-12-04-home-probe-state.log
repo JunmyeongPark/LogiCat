@@ -1,0 +1,6 @@
+status,probe=home1,torque_all_off=1,usb=115200
+axis,id=11,torque=0,mode=3,drive=0
+axis,id=12,torque=0,mode=3,drive=0
+axis,id=13,torque=0,mode=3,drive=0
+axis,id=14,torque=0,mode=3,drive=0
+state,pos=1964,pos=691,pos=3044,pos=2486

@@ -136,7 +136,7 @@ inline bool parseFloats(const char *text, float *out, unsigned n) {
   const char *cursor = text;
   for (unsigned i = 0; i < n; ++i) {
     char *end;
-    out[i] = std::strtof(cursor, &end);
+    out[i] = ::strtof(cursor, &end);
     if (end == cursor || !std::isfinite(out[i])) return false;
     if (*end != (i + 1 == n ? '\0' : ',')) return false;
     cursor = end + 1;

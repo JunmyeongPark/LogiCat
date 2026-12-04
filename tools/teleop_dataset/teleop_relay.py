@@ -11,7 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import JointState
 
-from live_ros import JOINTS, state_from_joint_states, urdf_limits
+from teleop_schema import GOAL_TOPIC, JOINTS, LEADER_TOPIC, state_from_joint_states, urdf_limits
 
 
 def map_goal(names, positions, signs, offsets, gripper_open, gripper_closed, limits):
@@ -38,9 +38,9 @@ class TeleopRelay(Node):
             np.array(args.signs), np.array(args.offsets), args.gripper_open,
             args.gripper_closed, urdf_limits(args.urdf),
         )
-        self.goals = self.create_publisher(JointState, "/follower/goal", 1)
+        self.goals = self.create_publisher(JointState, GOAL_TOPIC, 1)
         self.leader = self.create_subscription(
-            JointState, "/leader/joint_states", self.forward, qos_profile_sensor_data,
+            JointState, LEADER_TOPIC, self.forward, qos_profile_sensor_data,
         )
 
     def forward(self, message):

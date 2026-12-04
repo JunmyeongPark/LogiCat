@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("rclpy")
 pytest.importorskip("serial")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "learning" / "smolvla"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "teleop_dataset"))
 
 from opencr_joint_states import calibrated_positions, parse_snapshot
 
