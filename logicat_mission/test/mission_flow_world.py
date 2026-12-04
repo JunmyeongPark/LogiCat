@@ -160,13 +160,13 @@ def place_boxes(walls, size, keep_clear, reach, start, n, seed):
     return boxes
 
 
-def _p3(seed):
+def _p3(seed, objects=None):
     seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
            ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
     walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
              for a, b in seg]
     bins = [('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)]
-    objects = [('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)]
+    objects = objects or [('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)]
     route = [(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)]
     start = (0.55, 0.55, 0.0)
     fronts = [(b[2] - 0.40, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
@@ -180,6 +180,9 @@ def _p3(seed):
 WORLDS['p3'] = _p3('p3')
 WORLDS['p3_dynamic'] = dict(_p3('p3_dynamic'), dynamic='ahead')   # a box appears across the path while driving (K14)
 WORLDS['p3_miss'] = dict(_p3('p3_miss'), miss=True)              # the first grasp of each object misses (C8)
+# the bottle in the north-west corner behind I2: not seen from the start or the route, found by exploring (E1)
+WORLDS['p3_hidden'] = _p3('p3_hidden', [('can', 0.80, 0.95, 0.13), ('bottle', 0.35, 1.75, 0.18),
+                                         ('carton', 1.35, 0.79, 0.12)])
 WORLDS['dynamic'] = dict(WORLDS['normal'], dynamic=(1.30, 0.72, 1.505, 0.79, 1.2))  # box appears on the 2nd drive, 0.3 s in
 WORLDS['miss'] = dict(WORLDS['normal'], miss=True)
 
@@ -1054,7 +1057,9 @@ def run(name, timeout, ws_env):
 # An object wedged in the only corridor to the bins: the mission ends in F42 (route blocked, no countermeasure yet).
 # Such layouts will not be given; kept to reproduce F42.
 NOT_PROVIDED = ('corridor', 'swap', 'dynamic', 'p3_dynamic')   # + no box appears while driving (2026-12-04)
-EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
+# 'all' runs the team maze only (arena_p3); the rectangle mazes and the scanned arena stay for debugging.
+DEFAULT = ('p3', 'p3_hidden', 'p3_miss')
+EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
 
 
 def main():
@@ -1064,7 +1069,7 @@ def main():
     a = ap.parse_args()
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
-    names = [n for n in WORLDS if n not in NOT_PROVIDED] if a.scenario == 'all' else [a.scenario]
+    names = list(DEFAULT) if a.scenario == 'all' else [a.scenario]
     results = [run(n, a.timeout, env) for n in names]
     print('\n===== summary')
     fails = 0
