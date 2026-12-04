@@ -1,7 +1,7 @@
 LogiCat object masses (empty, measured by the team, 2026-12-03)
 
 object        asset folder                 mass
-can           sim/assets/cola_can, coke    10 g
+can           sim/assets/coke    10 g
 chocoemon     sim/assets/chocoemon         10 g
 matchaemon    sim/assets/matchaemon        10 g
 bottle        sim/assets/pokemon_bottle    33 g
