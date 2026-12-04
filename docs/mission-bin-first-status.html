@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="LogiCat 함 먼저 미션의 설계·인터페이스·구현 진행 현황">
+  <title>함 먼저 미션 · 작업 현황</title>
+  <style>
+    :root{color-scheme:light;--ink:#17242f;--muted:#5e6d79;--line:#d9e1e6;--paper:#f4f7f8;--card:#fff;--blue:#2457a7;--green:#176b50;--amber:#8b5700;--red:#a22b32}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+    main{max-width:1120px;margin:auto;padding:32px 22px 56px}header{padding:28px 30px;border-radius:18px;background:#142b3b;color:#fff}
+    h1{margin:0;font-size:clamp(27px,4vw,40px);line-height:1.2}header p{max-width:780px;margin:12px 0 0;color:#d7e4ed}
+    h2{margin:30px 0 12px;font-size:22px}h3{margin:0 0 8px;font-size:17px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+    .pill{display:inline-flex;align-items:center;padding:4px 10px;border:1px solid #ffffff50;border-radius:999px;font-size:13px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.card{padding:18px;border:1px solid var(--line);border-radius:13px;background:var(--card)}
+    .card p{margin:6px 0 0;color:var(--muted)}.big{font-size:25px;font-weight:750;line-height:1.25}.ok{color:var(--green)}.wait{color:var(--amber)}.issue{color:var(--red)}
+    .bar{height:10px;margin:12px 0 5px;border-radius:99px;background:#e1e8ec;overflow:hidden}.bar span{display:block;width:20%;height:100%;background:var(--green)}
+    .timeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;counter-reset:phase}.step{position:relative;min-height:100px;padding:14px 14px 14px 44px;border:1px solid var(--line);border-radius:12px;background:#fff}
+    .step:before{counter-increment:phase;content:counter(phase);position:absolute;left:13px;top:14px;width:22px;height:22px;border-radius:50%;background:#e7edf1;text-align:center;line-height:22px;font-weight:700}
+    .step.done{border-color:#9cc8b5;background:#f3faf6}.step.done:before{content:"✓";background:#d8eee3;color:var(--green)}.step.active{border-color:#efcf8a;background:#fffbf1}
+    table{width:100%;border-collapse:collapse;background:#fff}th,td{padding:11px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{background:#edf2f5;font-weight:650}td:first-child{font-weight:650}
+    .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}ul{margin:8px 0 0;padding-left:20px}li+li{margin-top:5px}code{padding:2px 5px;border-radius:5px;background:#edf2f5;font-size:.92em}
+    .callout{padding:15px 17px;border-left:4px solid var(--amber);border-radius:8px;background:#fff7e7}.callout.red{border-left-color:var(--red);background:#fff0f0}
+    a{color:var(--blue);text-underline-offset:3px}footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+    @media(max-width:600px){main{padding:18px 12px 36px}header{padding:22px 18px}th,td{padding:9px;font-size:14px}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>함 먼저 미션 · 작업 현황</h1>
+    <p>함 방향으로 먼저 이동해 경로와 물체 정보를 확보하고, 함을 태그로 확인한 뒤 기록된 재활용품을 수거하는 운영 변경안입니다.</p>
+    <div class="meta"><span class="pill">브랜치: main ← planning/bin-first-mission</span><span class="pill">현황 기준: 2026-12-04</span><span class="pill">1단계 설계·인터페이스 완료</span></div>
+  </header>
+
+  <h2>요약</h2>
+  <div class="grid">
+    <article class="card"><div class="big ok">1 / 5 단계</div><div class="bar" aria-label="진척도 1단계 완료"><span></span></div><p>규칙과 인터페이스가 정리됐습니다. 실행 상태 기계는 아직 기존 흐름입니다.</p></article>
+    <article class="card"><div class="big ok">빌드 통과</div><p><code>logicat_interfaces</code>와 <code>logicat_mission</code>을 현재 워크스페이스에서 다시 빌드했습니다.</p></article>
+    <article class="card"><div class="big ok">62개 통과</div><p>최신 재실행: 상태 기계 58개 + 바닥 기하 4개. 문서와 시험 집계가 일치합니다.</p></article>
+    <article class="card"><div class="big wait">D16 확인 필요</div><p>주행 중 팔 자세와 footprint를 정하면 2단계 구현을 시작할 수 있습니다. D20 태그 값은 3단계 연결 전 결정하면 됩니다.</p></article>
+  </div>
+
+  <h2>단계별 진행</h2>
+  <div class="timeline">
+    <div class="step done"><b>1. 규칙·인터페이스</b><br>운영안, 상태·phase·task 값, 메시지·action 초안</div>
+    <div class="step active"><b>2. 주행 중 관측</b><br>D16 확정 후 D435 observer와 탐색 지도</div>
+    <div class="step"><b>3. 함 확인·경로 정리</b><br>BIN_VIEW, AprilTag, CLEAR_PATH 실행 연결</div>
+    <div class="step"><b>4. 수거·탐색·복귀</b><br>COLLECT, 조건부 Frontier, HOME 동작</div>
+    <div class="step"><b>5. 통합 검증</b><br>N1–N19 단위 시험과 mock·시뮬레이션</div>
+  </div>
+
+  <h2>1단계에서 정한 규칙</h2>
+  <div class="table-wrap"><table><thead><tr><th>주제</th><th>확정 내용</th></tr></thead><tbody>
+    <tr><td>운영 순서</td><td>함 방향 경로 확보 → 함 AprilTag 확인 → 기록 물체 수거 → 필요 시 Frontier 탐색 → 출발점 복귀</td></tr>
+    <tr><td>새 상태 / task</td><td><code>CLEAR_PATH=8</code>, <code>BIN_CHECK=9</code>, <code>EXPLORE=10</code>; <code>BIN_VIEW=5</code>, <code>HOME=6</code></td></tr>
+    <tr><td>함 확인 실패</td><td>방향을 바꿔 두 번 더 확인하고 실패하면 F32로 중단. 다른 함을 이용한 소거법은 사용하지 않음</td></tr>
+    <tr><td>물체 누락</td><td>탐색 종료 뒤 찾은 물체는 투입하고 출발점으로 복귀. 못 찾은 종류는 F50으로 기록하는 부분 완료</td></tr>
+    <tr><td>재개·복귀</td><td>함은 가까운 미확인 순서. 출발점은 설정값이 없으면 첫 RUN 때의 위치. 운반 중 막힘은 우회 경로 재계획</td></tr>
+  </tbody></table></div>
+
+  <h2>코드 반영 범위</h2>
+  <div class="grid">
+    <article class="card"><h3>메시지 확장</h3><ul><li><code>MissionState</code>: 새 상태, phase, task, 확인된 함 수</li><li><code>FloorObject</code>: CLEARING, RELOCATED</li><li><code>RecycleBin</code>: 확인 상태와 태그 ID</li><li><code>FaultCode</code>: F32, F42, F50</li></ul></article>
+    <article class="card"><h3>새 action</h3><p><code>RelocateObject.action</code> 초안을 추가했습니다. 물체·경로·적치 힌트를 받아 결과 위치와 fault를 반환하도록 정의했습니다.</p></article>
+    <article class="card"><h3>아직 동작에 미반영</h3><p>상태 기계 전이, AprilTag 입력 연결, 주행 중 D435 observer, 탐색 지도, 설정값 소비 코드는 다음 단계 작업입니다.</p></article>
+  </div>
+
+  <h2>검토 중 발견한 항목</h2>
+  <div class="grid">
+    <article class="card"><h3 class="ok">적치 위치 규약 정리</h3><p><code>keep_clear</code>는 남은 경로만 포함합니다. 물체 중심은 그 경로에서 <code>clear_distance</code> 이상 떨어져야 하며, 지나온 경로는 적치에 사용할 수 있습니다.</p></article>
+    <article class="card"><h3 class="ok">tag_id 유효 조건 정리</h3><p><code>tag_id</code>는 함 상태가 <code>CONFIRMED</code>일 때만 유효합니다. 태그 ID 0과 필드 기본값 0을 값만으로 구별하지 않습니다.</p></article>
+    <article class="card"><h3 class="ok">F50 누락 종류 기록</h3><p>못 찾은 종류를 F50 <code>detail</code>에 쉼표로 연결해 기록합니다(예: <code>bottle,carton</code>).</p></article>
+    <article class="card"><h3 class="ok">시험 개수 일치</h3><p>계획 문서와 HTML을 62개로 맞췄습니다. 최신 재실행은 62개, 실패 0개입니다.</p></article>
+  </div>
+  <div class="callout" style="margin-top:12px"><b>검토 결론</b><br>1~4번 검토 사항은 문서와 인터페이스에 반영됐고, 빌드 및 기존 시험을 통과했습니다. 새 미션 동작 자체는 아직 구현 전입니다.</div>
+
+  <h2>다음 작업 전 확인</h2>
+  <div class="card"><ul>
+    <li>D16 주행 중 팔 자세와 팔·카메라 footprint 확정 — 2단계 착수 조건</li>
+    <li><code>clear_distance</code> 실제값 계산 — 로봇 footprint, 안전 여유, 대상 물체 크기를 반영해 CLEAR_PATH 구현·실측 전에 결정</li>
+    <li>D20 태그 크기·ID·재질표 확정 — 3단계 태그 연결 전</li>
+  </ul></div>
+
+  <h2>관련 문서</h2>
+  <ul><li><a href="mission-bin-first-plan.md">미션 운영 변경 계획 및 TODO</a></li><li><a href="state-machine-changes.html#flow">상태 기계 문서 · Mission Flow 탭</a></li></ul>
+  <footer>확인 기준: planning/bin-first-mission을 로컬 main에 병합한 뒤 빌드·시험을 재실행했습니다. 작업 트리는 정리됐으며, 병합 결과는 아직 원격에 push하지 않았습니다.</footer>
+</main>
+</body>
+</html>

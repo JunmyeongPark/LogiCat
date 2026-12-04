@@ -71,6 +71,7 @@ D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cam
 | 목적 | 실행 명령 |
 |---|---|
 | 키보드 텔레옵 | `ros2 run turtlebot3_manipulation_bringup teleop` |
+| Xbox 컨트롤러 텔레옵 (블루투스, LB 누른 채 왼쪽 스틱) | `ros2 launch turtlebot3_manipulation_bringup xbox_teleop.launch.py` |
 | MoveIt 경로 계획·실행과 RViz | `ros2 launch turtlebot3_manipulation_moveit_config move_group.launch.py` |
 | Cartographer 지도 작성 | `ros2 launch turtlebot3_manipulation_cartographer cartographer.launch.py start_rviz:=true` |
 | 지도 저장 | `ros2 run nav2_map_server map_saver_cli -f "$HOME/waffle_map"` |

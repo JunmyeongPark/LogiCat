@@ -1,0 +1,1961 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="LogiCat 상태 기계: 기존 계획과 현재 코드의 차이, 새 미션 운영안(Mission Flow) 1단계 설계안">
+<title>LogiCat 상태 기계: 변경점 · Mission Flow</title>
+<style>
+:root{color-scheme:light;--ink:#17212b;--muted:#586777;--line:#d9e1e8;--paper:#fff;--canvas:#f3f6f8;--blue:#1458a6;--pale:#eaf2fb;--green:#176b50;--amber:#8a5a00;--red:#a22b32}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.58 system-ui,-apple-system,"Segoe UI",NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif}
+header{background:#142c45;color:#fff;padding:36px max(24px,calc((100% - 1280px)/2)) 28px}header p{color:#d6e2ee;max-width:900px;margin:8px 0 0}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.2;margin:0}h2{font-size:23px;margin:0 0 6px}h3{font-size:17px;margin:18px 0 6px}
+main{max-width:1280px;margin:24px auto;padding:0 20px 64px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 8px #152b3b0a;padding:20px 22px;margin-bottom:18px;scroll-margin-top:12px}
+.panel>p.lead{color:var(--muted);margin:0 0 14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.cards div{background:#f7f9fb;border:1px solid var(--line);border-radius:10px;padding:13px 15px}
+.cards b{display:block;color:var(--muted);font-size:13px}.cards .num{font-size:26px;font-weight:700;color:var(--ink)}.cards .num s{color:#9aa7b4;font-weight:400;font-size:20px}
+.cards span{display:block;font-size:13px;color:var(--muted)}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}nav a{color:var(--blue);text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px}nav a:hover{background:var(--pale)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin:6px 0 12px}.legend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:5px;border:1.5px solid}
+.legend em{display:inline-block;width:26px;border-top:2px solid;vertical-align:4px;margin-right:5px}
+.chart{overflow-x:auto;text-align:center;padding:6px 0}
+.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:760px}
+th,td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid #e7edf1}th{font-size:12px;color:#425365;background:#fbfcfd}
+tbody tr:hover{background:#f8fbff}td:first-child{font-weight:700;white-space:nowrap}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em;background:#edf2f6;border-radius:4px;padding:1px 4px;overflow-wrap:anywhere}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.tag.same{background:#eef1f4;color:#4b5866}.tag.chg{background:#fff4dc;color:var(--amber)}.tag.add{background:#e3f4ec;color:var(--green)}.tag.warn{background:#fdecec;color:var(--red)}
+table.matrix{min-width:900px;table-layout:fixed}table.matrix th{text-align:center;font-size:11.5px}table.matrix tbody th{text-align:left;font-size:12px;white-space:nowrap}
+td.mx{text-align:center;font-weight:600;font-size:12.5px;border:1px solid #fff}td.mx.empty{background:#fafbfc}
+td.mx.go{background:#dfeaf8;color:#0f3f78}td.mx.self{background:#eceff3;color:#3d4954}td.mx.fault{background:#fbe1e1;color:#7d1f25}td.mx.global{background:#f2f4f6;color:#6b7783;font-weight:500}
+.note{border-left:4px solid #d79b20;background:#fff9e9;padding:11px 15px;border-radius:0 8px 8px 0;margin:12px 0 0}
+ul.src{margin:8px 0 0;padding-left:20px;color:#d6e2ee;font-size:14px}ul.src code{background:#ffffff1f;color:#fff}
+table.reasons td:first-child{white-space:normal;width:230px}table.reasons td:last-child{white-space:nowrap;color:var(--muted);font-size:13px;width:170px}b.grp{color:var(--blue)}
+.tabs{display:flex;gap:6px;margin:22px 0 -28px;flex-wrap:wrap}.tabs button{font:inherit;font-size:15px;font-weight:600;border:0;border-radius:10px 10px 0 0;padding:11px 18px;cursor:pointer;background:#ffffff26;color:#d6e2ee}.tabs button:hover{background:#ffffff3a}.tabs button[aria-selected=true]{background:var(--canvas);color:var(--ink)}.tabs button:focus-visible{outline:3px solid #8cc4ff;outline-offset:2px}
+ul.srclist{margin:0 0 14px;padding-left:20px;color:var(--muted);font-size:14px}
+pre{background:#0f1f2e;color:#e6edf3;padding:14px 16px;border-radius:10px;overflow-x:auto;font:13px/1.55 D2Coding,NanumGothicCoding,ui-monospace,SFMono-Regular,Consolas,"Noto Sans Mono CJK KR",monospace;margin:6px 0 0}
+tr.grp td{background:#f4f8fc}table.trans td:nth-child(2){width:170px}table.trans td:last-child{width:160px}
+footer{color:var(--muted);font-size:13px;padding:14px 4px}
+@media print{body{background:#fff}header{background:#fff;color:#000;border-bottom:2px solid #222}header p,ul.src{color:#333}nav,.tabs{display:none}.tabpanel[hidden]{display:block!important}.panel{box-shadow:none;break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+  <h1>LogiCat 상태 기계</h1>
+  <p>탭 1은 처음 계획과 지금 <code style="background:#ffffff1f;color:#fff">logicat_mission</code> 구현의 차이, 탭 2는 새 미션 운영안(함 먼저)의 상태 흐름(1단계 확정안)입니다. 작성일 2026-12-04.</p>
+  <div class="tabs" role="tablist" aria-label="문서 탭">
+    <button type="button" role="tab" id="t-current" aria-controls="tab-current" aria-selected="true">현재 구현 · 변경점</button>
+    <button type="button" role="tab" id="t-flow" aria-controls="tab-flow" aria-selected="false" tabindex="-1">Mission Flow (새 운영안)</button>
+  </div>
+</header>
+<main>
+<div class="tabpanel" id="tab-current" role="tabpanel" aria-labelledby="t-current">
+<section class="panel">
+  <p class="lead">팀 화이트보드에서 정한 상태와 실제로 만든 상태 기계를 비교합니다. 기존 문서는 고치지 않고 차이만 모았습니다.</p>
+  <ul class="srclist">
+    <li>기존 계획: <code>docs/state-machine-and-narration.md</code> 1절 (화이트보드, 12-03)</li>
+    <li>기존 전이표: <code>docs/state-machine-transitions.html</code> (12-03 19:48, 설계 9절 기준)</li>
+    <li>현재 구현: <code>logicat_mission</code> (<code>planning/state-machine</code> efc6c68 = main f1f4392). 전이 코드 <code>src/state/mission_state_machine.cpp</code></li>
+  </ul>
+  <div class="cards">
+    <div><b>하위 SM 상태</b><span class="num"><s>6</s> → 8</span><span>WAIT · DONE 추가</span></div>
+    <div><b>상위 SM 상태</b><span class="num">3</span><span>IDLE · RUN · FAULT 그대로</span></div>
+    <div><b>주행 목적 · 모드</b><span class="num"><s>0</s> → 4 · 3</span><span>task 4종, 주행 모드 3종</span></div>
+    <div><b>FAULT 코드</b><span class="num"><s>13</s> → 18</span><span>H05 · H06 · H07 · F12 · F90</span></div>
+    <div><b>모듈</b><span class="num"><s>5</s> → 10</span><span>target_planner 등 5개 추가</span></div>
+    <div><b>전이 행</b><span class="num">60 + 7</span><span>하위 60행, 상위 H1–H7</span></div>
+  </div>
+  <nav>
+    <a href="#map">상태 대응</a><a href="#order">미션 순서</a><a href="#changes">변경 사항 표</a><a href="#reasons">바꾼 이유</a><a href="#mission">현재 하위 SM</a>
+    <a href="#matrix">전이 행렬</a><a href="#hw">현재 상위 SM</a><a href="#states">상태별 동작</a><a href="#faults">FAULT 코드</a>
+    <a href="#lines">상태 줄</a><a href="#htmldiff">기존 전이표와 다른 행</a><a href="#todo">남은 일</a>
+  </nav>
+</section>
+
+<section class="panel" id="map">
+  <h2>1. 상태 대응: 기존 계획 ↔ 현재</h2>
+  <p class="lead">왼쪽은 화이트보드 상태, 오른쪽은 코드의 상태입니다. 같은 줄끼리 대응합니다.</p>
+  <div class="legend"><span><i style="background:#eaf2fb;border-color:#5b6b7b"></i>그대로</span><span><i style="background:#fff4dc;border-color:#b07400"></i>이름은 같고 내용이 바뀜</span><span><i style="background:#e3f4ec;border-color:#176b50"></i>새로 생김</span></div>
+  <div class="chart"><svg role="img" style="width:100%;max-width:924pt;height:auto"
+ viewBox="0.00 0.00 924.00 544.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 540)">
+<title>G</title>
+<g id="clust1" class="cluster">
+<title>cluster_plan</title>
+<path fill="transparent" stroke="#c9d3dc" d="M12,-8C12,-8 174,-8 174,-8 180,-8 186,-14 186,-20 186,-20 186,-516 186,-516 186,-522 180,-528 174,-528 174,-528 12,-528 12,-528 6,-528 0,-522 0,-516 0,-516 0,-20 0,-20 0,-14 6,-8 12,-8"/>
+<text text-anchor="middle" x="93" y="-513.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">기존 계획 (화이트보드, 12&#45;03)</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_now</title>
+<path fill="transparent" stroke="#c9d3dc" d="M361,-8C361,-8 555,-8 555,-8 561,-8 567,-14 567,-20 567,-20 567,-516 567,-516 567,-522 561,-528 555,-528 555,-528 361,-528 361,-528 355,-528 349,-522 349,-516 349,-516 349,-20 349,-20 349,-14 355,-8 361,-8"/>
+<text text-anchor="middle" x="458" y="-513.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">현재 구현 (logicat_mission, 12&#45;04)</text>
+</g>
+<g id="node1" class="node">
+<title>p_hw</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M156.67,-498C156.67,-498 28.33,-498 28.33,-498 22.67,-498 17,-492.33 17,-486.67 17,-486.67 17,-475.33 17,-475.33 17,-469.67 22.67,-464 28.33,-464 28.33,-464 156.67,-464 156.67,-464 162.33,-464 168,-469.67 168,-475.33 168,-475.33 168,-486.67 168,-486.67 168,-492.33 162.33,-498 156.67,-498"/>
+<text text-anchor="middle" x="92.5" y="-484.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">상위 SM</text>
+<text text-anchor="middle" x="92.5" y="-471.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">IDLE · RUN · FAULT</text>
+</g>
+<g id="node10" class="node">
+<title>n_hw</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M521.67,-498C521.67,-498 393.33,-498 393.33,-498 387.67,-498 382,-492.33 382,-486.67 382,-486.67 382,-475.33 382,-475.33 382,-469.67 387.67,-464 393.33,-464 393.33,-464 521.67,-464 521.67,-464 527.33,-464 533,-469.67 533,-475.33 533,-475.33 533,-486.67 533,-486.67 533,-492.33 527.33,-498 521.67,-498"/>
+<text text-anchor="middle" x="457.5" y="-484.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">상위 SM</text>
+<text text-anchor="middle" x="457.5" y="-471.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">IDLE · RUN · FAULT</text>
+</g>
+<g id="edge17" class="edge">
+<title>p_hw&#45;&gt;n_hw</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" d="M168.27,-481C228.43,-481 312.84,-481 374.77,-481"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="374.82,-483.45 381.82,-481 374.82,-478.55 374.82,-483.45"/>
+<text text-anchor="middle" x="267.5" y="-484" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d">같음</text>
+</g>
+<g id="node2" class="node">
+<title>p_n1</title>
+<path fill="none" stroke="#5b6b7b" stroke-width="1.2" stroke-dasharray="5,2" d="M158,-438C158,-438 27,-438 27,-438 22,-438 17,-433 17,-428 17,-428 17,-418 17,-418 17,-413 22,-408 27,-408 27,-408 158,-408 158,-408 163,-408 168,-413 168,-418 168,-418 168,-428 168,-428 168,-433 163,-438 158,-438"/>
+<text text-anchor="middle" x="92.5" y="-419.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#8a96a3">(없음)</text>
+</g>
+<g id="node11" class="node">
+<title>n_wa</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M523,-438C523,-438 392,-438 392,-438 387,-438 382,-433 382,-428 382,-428 382,-418 382,-418 382,-413 387,-408 392,-408 392,-408 523,-408 523,-408 528,-408 533,-413 533,-418 533,-418 533,-428 533,-428 533,-433 528,-438 523,-438"/>
+<text text-anchor="middle" x="457.5" y="-419.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">WAIT</text>
+</g>
+<g id="edge18" class="edge">
+<title>p_n1&#45;&gt;n_wa</title>
+<path fill="none" stroke="#176b50" stroke-width="1.4" d="M168.27,-423C228.43,-423 312.84,-423 374.77,-423"/>
+<polygon fill="#176b50" stroke="#176b50" stroke-width="1.4" points="374.82,-425.45 381.82,-423 374.82,-420.55 374.82,-425.45"/>
+<text text-anchor="middle" x="267.5" y="-426" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#176b50">추가</text>
+</g>
+<g id="node3" class="node">
+<title>p_se</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-382C158,-382 27,-382 27,-382 22,-382 17,-377 17,-372 17,-372 17,-362 17,-362 17,-357 22,-352 27,-352 27,-352 158,-352 158,-352 163,-352 168,-357 168,-362 168,-362 168,-372 168,-372 168,-377 163,-382 158,-382"/>
+<text text-anchor="middle" x="92.5" y="-363.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Search</text>
+</g>
+<g id="node12" class="node">
+<title>n_se</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-382C523,-382 392,-382 392,-382 387,-382 382,-377 382,-372 382,-372 382,-362 382,-362 382,-357 387,-352 392,-352 392,-352 523,-352 523,-352 528,-352 533,-357 533,-362 533,-362 533,-372 533,-372 533,-377 528,-382 523,-382"/>
+<text text-anchor="middle" x="457.5" y="-363.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">SEARCH</text>
+</g>
+<g id="edge19" class="edge">
+<title>p_se&#45;&gt;n_se</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-367C228.43,-367 312.84,-367 374.77,-367"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-369.45 381.82,-367 374.82,-364.55 374.82,-369.45"/>
+<text text-anchor="middle" x="267.5" y="-370" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">순서 변경</text>
+</g>
+<g id="node4" class="node">
+<title>p_pp</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-326C158,-326 27,-326 27,-326 22,-326 17,-321 17,-316 17,-316 17,-306 17,-306 17,-301 22,-296 27,-296 27,-296 158,-296 158,-296 163,-296 168,-301 168,-306 168,-306 168,-316 168,-316 168,-321 163,-326 158,-326"/>
+<text text-anchor="middle" x="92.5" y="-307.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Path planning</text>
+</g>
+<g id="node13" class="node">
+<title>n_pp</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-326C523,-326 392,-326 392,-326 387,-326 382,-321 382,-316 382,-316 382,-306 382,-306 382,-301 387,-296 392,-296 392,-296 523,-296 523,-296 528,-296 533,-301 533,-306 533,-306 533,-316 533,-316 533,-321 528,-326 523,-326"/>
+<text text-anchor="middle" x="457.5" y="-307.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_PLANNING</text>
+</g>
+<g id="edge20" class="edge">
+<title>p_pp&#45;&gt;n_pp</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-311C228.43,-311 312.84,-311 374.77,-311"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-313.45 381.82,-311 374.82,-308.55 374.82,-313.45"/>
+<text text-anchor="middle" x="267.5" y="-314" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">task 추가</text>
+</g>
+<g id="node5" class="node">
+<title>p_pt</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-270C158,-270 27,-270 27,-270 22,-270 17,-265 17,-260 17,-260 17,-250 17,-250 17,-245 22,-240 27,-240 27,-240 158,-240 158,-240 163,-240 168,-245 168,-250 168,-250 168,-260 168,-260 168,-265 163,-270 158,-270"/>
+<text text-anchor="middle" x="92.5" y="-251.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Path tracking</text>
+</g>
+<g id="node14" class="node">
+<title>n_pt</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-270C523,-270 392,-270 392,-270 387,-270 382,-265 382,-260 382,-260 382,-250 382,-250 382,-245 387,-240 392,-240 392,-240 523,-240 523,-240 528,-240 533,-245 533,-250 533,-250 533,-260 533,-260 533,-265 528,-270 523,-270"/>
+<text text-anchor="middle" x="457.5" y="-251.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_TRACKING</text>
+</g>
+<g id="edge21" class="edge">
+<title>p_pt&#45;&gt;n_pt</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-255C228.43,-255 312.84,-255 374.77,-255"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-257.45 381.82,-255 374.82,-252.55 374.82,-257.45"/>
+<text text-anchor="middle" x="267.5" y="-258" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">모드 · 후진 추가</text>
+</g>
+<g id="node6" class="node">
+<title>p_pk</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-214C158,-214 27,-214 27,-214 22,-214 17,-209 17,-204 17,-204 17,-194 17,-194 17,-189 22,-184 27,-184 27,-184 158,-184 158,-184 163,-184 168,-189 168,-194 168,-194 168,-204 168,-204 168,-209 163,-214 158,-214"/>
+<text text-anchor="middle" x="92.5" y="-195.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Pick</text>
+</g>
+<g id="node15" class="node">
+<title>n_pk</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-214C523,-214 392,-214 392,-214 387,-214 382,-209 382,-204 382,-204 382,-194 382,-194 382,-189 387,-184 392,-184 392,-184 523,-184 523,-184 528,-184 533,-189 533,-194 533,-194 533,-204 533,-204 533,-209 528,-214 523,-214"/>
+<text text-anchor="middle" x="457.5" y="-195.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PICK</text>
+</g>
+<g id="edge22" class="edge">
+<title>p_pk&#45;&gt;n_pk</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-199C228.43,-199 312.84,-199 374.77,-199"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-201.45 381.82,-199 374.82,-196.55 374.82,-201.45"/>
+<text text-anchor="middle" x="267.5" y="-202" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">단계 구체화</text>
+</g>
+<g id="node7" class="node">
+<title>p_pl</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-158C158,-158 27,-158 27,-158 22,-158 17,-153 17,-148 17,-148 17,-138 17,-138 17,-133 22,-128 27,-128 27,-128 158,-128 158,-128 163,-128 168,-133 168,-138 168,-138 168,-148 168,-148 168,-153 163,-158 158,-158"/>
+<text text-anchor="middle" x="92.5" y="-139.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Place</text>
+</g>
+<g id="node16" class="node">
+<title>n_pl</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-158C523,-158 392,-158 392,-158 387,-158 382,-153 382,-148 382,-148 382,-138 382,-138 382,-133 387,-128 392,-128 392,-128 523,-128 523,-128 528,-128 533,-133 533,-138 533,-138 533,-148 533,-148 533,-153 528,-158 523,-158"/>
+<text text-anchor="middle" x="457.5" y="-139.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PLACE</text>
+</g>
+<g id="edge23" class="edge">
+<title>p_pl&#45;&gt;n_pl</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-143C228.43,-143 312.84,-143 374.77,-143"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-145.45 381.82,-143 374.82,-140.55 374.82,-145.45"/>
+<text text-anchor="middle" x="267.5" y="-146" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">단계 구체화</text>
+</g>
+<g id="node8" class="node">
+<title>p_fa</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M158,-102C158,-102 27,-102 27,-102 22,-102 17,-97 17,-92 17,-92 17,-82 17,-82 17,-77 22,-72 27,-72 27,-72 158,-72 158,-72 163,-72 168,-77 168,-82 168,-82 168,-92 168,-92 168,-97 163,-102 158,-102"/>
+<text text-anchor="middle" x="92.5" y="-83.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">FAULT</text>
+</g>
+<g id="node17" class="node">
+<title>n_fa</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M523,-102C523,-102 392,-102 392,-102 387,-102 382,-97 382,-92 382,-92 382,-82 382,-82 382,-77 387,-72 392,-72 392,-72 523,-72 523,-72 528,-72 533,-77 533,-82 533,-82 533,-92 533,-92 533,-97 528,-102 523,-102"/>
+<text text-anchor="middle" x="457.5" y="-83.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">FAULT</text>
+</g>
+<g id="edge24" class="edge">
+<title>p_fa&#45;&gt;n_fa</title>
+<path fill="none" stroke="#b07400" stroke-width="1.4" d="M168.27,-87C228.43,-87 312.84,-87 374.77,-87"/>
+<polygon fill="#b07400" stroke="#b07400" stroke-width="1.4" points="374.82,-89.45 381.82,-87 374.82,-84.55 374.82,-89.45"/>
+<text text-anchor="middle" x="267.5" y="-90" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#b07400">복구 추가</text>
+</g>
+<g id="node9" class="node">
+<title>p_n2</title>
+<path fill="none" stroke="#5b6b7b" stroke-width="1.2" stroke-dasharray="5,2" d="M158,-46C158,-46 27,-46 27,-46 22,-46 17,-41 17,-36 17,-36 17,-26 17,-26 17,-21 22,-16 27,-16 27,-16 158,-16 158,-16 163,-16 168,-21 168,-26 168,-26 168,-36 168,-36 168,-41 163,-46 158,-46"/>
+<text text-anchor="middle" x="92.5" y="-27.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#8a96a3">(없음)</text>
+</g>
+<g id="node18" class="node">
+<title>n_do</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M523,-46C523,-46 392,-46 392,-46 387,-46 382,-41 382,-36 382,-36 382,-26 382,-26 382,-21 387,-16 392,-16 392,-16 523,-16 523,-16 528,-16 533,-21 533,-26 533,-26 533,-36 533,-36 533,-41 528,-46 523,-46"/>
+<text text-anchor="middle" x="457.5" y="-27.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">DONE</text>
+</g>
+<g id="edge25" class="edge">
+<title>p_n2&#45;&gt;n_do</title>
+<path fill="none" stroke="#176b50" stroke-width="1.4" d="M168.27,-31C228.43,-31 312.84,-31 374.77,-31"/>
+<polygon fill="#176b50" stroke="#176b50" stroke-width="1.4" points="374.82,-33.45 381.82,-31 374.82,-28.55 374.82,-33.45"/>
+<text text-anchor="middle" x="267.5" y="-34" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#176b50">추가</text>
+</g>
+<g id="node19" class="node">
+<title>x_hw</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="894.33,-492 686,-492 686,-470 898,-470 898,-488.33 894.33,-492"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="894.33,-492 894.33,-488.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="898,-488.33 894.33,-488.33 "/>
+<text text-anchor="middle" x="792" y="-478.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">감시 7종, 래치, /hw/start · stop · reset 추가</text>
+</g>
+<g id="edge26" class="edge">
+<title>n_hw&#45;&gt;x_hw</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-481C578.11,-481 636.13,-481 685.74,-481"/>
+</g>
+<g id="node20" class="node">
+<title>x_wa</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="898.83,-434 681.5,-434 681.5,-412 902.5,-412 902.5,-430.33 898.83,-434"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="898.83,-434 898.83,-430.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="902.5,-430.33 898.83,-430.33 "/>
+<text text-anchor="middle" x="792" y="-420.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">상위 RUN을 기다림. RUN 이탈 시 여기로 (G1)</text>
+</g>
+<g id="edge27" class="edge">
+<title>n_wa&#45;&gt;x_wa</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-423C576.77,-423 632.69,-423 681.28,-423"/>
+</g>
+<g id="node21" class="node">
+<title>x_se</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="890.33,-378 690,-378 690,-356 894,-356 894,-374.33 890.33,-378"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="890.33,-378 890.33,-374.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="894,-374.33 890.33,-374.33 "/>
+<text text-anchor="middle" x="792" y="-364.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">미션의 첫 상태로 옮김 (계획: 경로 추종 뒤)</text>
+</g>
+<g id="edge28" class="edge">
+<title>n_se&#45;&gt;x_se</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-367C579.36,-367 639.35,-367 689.84,-367"/>
+</g>
+<g id="node22" class="node">
+<title>x_pp</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="890.83,-322 689.5,-322 689.5,-300 894.5,-300 894.5,-318.33 890.83,-322"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="890.83,-322 890.83,-318.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="894.5,-318.33 890.83,-318.33 "/>
+<text text-anchor="middle" x="792" y="-308.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">task 4종: viewpoint · object · bin · retreat</text>
+</g>
+<g id="edge29" class="edge">
+<title>n_pp&#45;&gt;x_pp</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-311C579.17,-311 638.86,-311 689.21,-311"/>
+</g>
+<g id="node23" class="node">
+<title>x_pt</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="880.5,-270 698.5,-270 698.5,-240 885.5,-240 885.5,-265 880.5,-270"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="880.5,-270 880.5,-265 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="885.5,-265 880.5,-265 "/>
+<text text-anchor="middle" x="792" y="-258" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">mode: normal · approach · retreat</text>
+<text text-anchor="middle" x="792" y="-247" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">후진(Nav2 BackUp)도 여기서</text>
+</g>
+<g id="edge30" class="edge">
+<title>n_pt&#45;&gt;x_pt</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-255C581.94,-255 646.1,-255 698.21,-255"/>
+</g>
+<g id="node24" class="node">
+<title>x_pk</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="903.83,-210 676.5,-210 676.5,-188 907.5,-188 907.5,-206.33 903.83,-210"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="903.83,-210 903.83,-206.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="907.5,-206.33 903.83,-206.33 "/>
+<text text-anchor="middle" x="792" y="-196.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">다시 관측 → 검사 → ExecutePick → 그리퍼 확인</text>
+</g>
+<g id="edge31" class="edge">
+<title>n_pk&#45;&gt;x_pk</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-199C575.34,-199 629.02,-199 676.47,-199"/>
+</g>
+<g id="node25" class="node">
+<title>x_pl</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="881.83,-154 698.5,-154 698.5,-132 885.5,-132 885.5,-150.33 881.83,-154"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="881.83,-154 881.83,-150.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="885.5,-150.33 881.83,-150.33 "/>
+<text text-anchor="middle" x="792" y="-140.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">그리퍼 · 종류 확인 → ExecutePlace</text>
+</g>
+<g id="edge32" class="edge">
+<title>n_pl&#45;&gt;x_pl</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-143C581.94,-143 646.1,-143 698.21,-143"/>
+</g>
+<g id="node26" class="node">
+<title>x_fa</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="880.5,-102 698.5,-102 698.5,-72 885.5,-72 885.5,-97 880.5,-102"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="880.5,-102 880.5,-97 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="885.5,-97 880.5,-97 "/>
+<text text-anchor="middle" x="792" y="-90" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">스스로 복구 후 미션 복귀 (R1)</text>
+<text text-anchor="middle" x="792" y="-79" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">못 하면 상위 FAULT (R2–R4 → H5)</text>
+</g>
+<g id="edge33" class="edge">
+<title>n_fa&#45;&gt;x_fa</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-87C581.94,-87 646.1,-87 698.21,-87"/>
+</g>
+<g id="node27" class="node">
+<title>x_do</title>
+<polygon fill="#f7f9fb" stroke="#c9d3dc" stroke-width="1.2" points="912.33,-42 668,-42 668,-20 916,-20 916,-38.33 912.33,-42"/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="912.33,-42 912.33,-38.33 "/>
+<polyline fill="none" stroke="#c9d3dc" stroke-width="1.2" points="916,-38.33 912.33,-38.33 "/>
+<text text-anchor="middle" x="792" y="-28.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00">목표 3개 또는 탐색 지점 소진. /mission/reset만 받음</text>
+</g>
+<g id="edge34" class="edge">
+<title>n_do&#45;&gt;x_do</title>
+<path fill="none" stroke="#9aa7b4" stroke-width="1.4" stroke-dasharray="1,5" d="M533.12,-31C572.75,-31 622.49,-31 667.69,-31"/>
+</g>
+</g>
+</svg>
+</div>
+</section>
+
+<section class="panel" id="order">
+  <h2>2. 미션 순서</h2>
+  <p class="lead">계획은 경로부터 시작합니다. 하지만 물체 위치를 모르면 경로를 정할 수 없습니다. 그래서 지금은 먼저 찾고 나서 갑니다. 집기·놓기 뒤에는 후진이 들어갑니다. 초록 칸이 계획에 없던 단계입니다.</p>
+  <div class="chart"><svg role="img" style="width:100%;max-width:679pt;height:auto"
+ viewBox="0.00 0.00 679.00 811.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 807)">
+<title>G</title>
+<g id="clust1" class="cluster">
+<title>cluster_plan</title>
+<path fill="transparent" stroke="#c9d3dc" d="M20,-355C20,-355 193,-355 193,-355 199,-355 205,-361 205,-367 205,-367 205,-689 205,-689 205,-695 199,-701 193,-701 193,-701 20,-701 20,-701 14,-701 8,-695 8,-689 8,-689 8,-367 8,-367 8,-361 14,-355 20,-355"/>
+<text text-anchor="middle" x="106.5" y="-686.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">기존 계획 (화이트보드 설명 순서)</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_now</title>
+<path fill="transparent" stroke="#c9d3dc" d="M259,-8C259,-8 651,-8 651,-8 657,-8 663,-14 663,-20 663,-20 663,-783 663,-783 663,-789 657,-795 651,-795 651,-795 259,-795 259,-795 253,-795 247,-789 247,-783 247,-783 247,-20 247,-20 247,-14 253,-8 259,-8"/>
+<text text-anchor="middle" x="455" y="-780.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">현재 구현 (물체 1개)</text>
+</g>
+<g id="node1" class="node">
+<title>a1</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M178,-671C178,-671 34,-671 34,-671 28.5,-671 23,-665.5 23,-660 23,-660 23,-649 23,-649 23,-643.5 28.5,-638 34,-638 34,-638 178,-638 178,-638 183.5,-638 189,-643.5 189,-649 189,-649 189,-660 189,-660 189,-665.5 183.5,-671 178,-671"/>
+<text text-anchor="middle" x="106" y="-651.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Path planning</text>
+</g>
+<g id="node2" class="node">
+<title>a2</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M178,-602C178,-602 34,-602 34,-602 28.5,-602 23,-596.5 23,-591 23,-591 23,-580 23,-580 23,-574.5 28.5,-569 34,-569 34,-569 178,-569 178,-569 183.5,-569 189,-574.5 189,-580 189,-580 189,-591 189,-591 189,-596.5 183.5,-602 178,-602"/>
+<text text-anchor="middle" x="106" y="-582.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Path tracking</text>
+</g>
+<g id="edge1" class="edge">
+<title>a1&#45;&gt;a2</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" d="M106,-637.96C106,-629.54 106,-618.97 106,-609.61"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="108.45,-609.42 106,-602.42 103.55,-609.42 108.45,-609.42"/>
+</g>
+<g id="node3" class="node">
+<title>a3</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M178,-533C178,-533 34,-533 34,-533 28.5,-533 23,-527.5 23,-522 23,-522 23,-511 23,-511 23,-505.5 28.5,-500 34,-500 34,-500 178,-500 178,-500 183.5,-500 189,-505.5 189,-511 189,-511 189,-522 189,-522 189,-527.5 183.5,-533 178,-533"/>
+<text text-anchor="middle" x="106" y="-513.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Search</text>
+</g>
+<g id="edge2" class="edge">
+<title>a2&#45;&gt;a3</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" d="M106,-568.96C106,-560.54 106,-549.97 106,-540.61"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="108.45,-540.42 106,-533.42 103.55,-540.42 108.45,-540.42"/>
+</g>
+<g id="node4" class="node">
+<title>a4</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M178,-464.5C178,-464.5 34,-464.5 34,-464.5 28.5,-464.5 23,-459 23,-453.5 23,-453.5 23,-442.5 23,-442.5 23,-437 28.5,-431.5 34,-431.5 34,-431.5 178,-431.5 178,-431.5 183.5,-431.5 189,-437 189,-442.5 189,-442.5 189,-453.5 189,-453.5 189,-459 183.5,-464.5 178,-464.5"/>
+<text text-anchor="middle" x="106" y="-444.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Pick</text>
+</g>
+<g id="edge3" class="edge">
+<title>a3&#45;&gt;a4</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" d="M106,-499.74C106,-491.38 106,-480.95 106,-471.72"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="108.45,-471.65 106,-464.65 103.55,-471.65 108.45,-471.65"/>
+</g>
+<g id="node5" class="node">
+<title>a5</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M178,-396C178,-396 34,-396 34,-396 28.5,-396 23,-390.5 23,-385 23,-385 23,-374 23,-374 23,-368.5 28.5,-363 34,-363 34,-363 178,-363 178,-363 183.5,-363 189,-368.5 189,-374 189,-374 189,-385 189,-385 189,-390.5 183.5,-396 178,-396"/>
+<text text-anchor="middle" x="106" y="-376.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">Place</text>
+</g>
+<g id="edge4" class="edge">
+<title>a4&#45;&gt;a5</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" d="M106,-431.24C106,-422.88 106,-412.45 106,-403.22"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="108.45,-403.15 106,-396.15 103.55,-403.15 108.45,-403.15"/>
+</g>
+<g id="node6" class="node">
+<title>b0</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M410,-765C410,-765 266,-765 266,-765 260.5,-765 255,-759.5 255,-754 255,-754 255,-743 255,-743 255,-737.5 260.5,-732 266,-732 266,-732 410,-732 410,-732 415.5,-732 421,-737.5 421,-743 421,-743 421,-754 421,-754 421,-759.5 415.5,-765 410,-765"/>
+<text text-anchor="middle" x="338" y="-745.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">WAIT</text>
+</g>
+<g id="node7" class="node">
+<title>b1</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M409.67,-671.5C409.67,-671.5 266.33,-671.5 266.33,-671.5 260.67,-671.5 255,-665.83 255,-660.17 255,-660.17 255,-648.83 255,-648.83 255,-643.17 260.67,-637.5 266.33,-637.5 266.33,-637.5 409.67,-637.5 409.67,-637.5 415.33,-637.5 421,-643.17 421,-648.83 421,-648.83 421,-660.17 421,-660.17 421,-665.83 415.33,-671.5 409.67,-671.5"/>
+<text text-anchor="middle" x="338" y="-657.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">SEARCH</text>
+<text text-anchor="middle" x="338" y="-644.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">팔 회전 스캔</text>
+</g>
+<g id="edge5" class="edge">
+<title>b0&#45;&gt;b1</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-731.89C338,-717.4 338,-695.62 338,-679.02"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-678.8 338,-671.8 335.55,-678.8 340.45,-678.8"/>
+<text text-anchor="middle" x="348" y="-712" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> W3</text>
+</g>
+<g id="node8" class="node">
+<title>b2</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M409.67,-602.5C409.67,-602.5 266.33,-602.5 266.33,-602.5 260.67,-602.5 255,-596.83 255,-591.17 255,-591.17 255,-579.83 255,-579.83 255,-574.17 260.67,-568.5 266.33,-568.5 266.33,-568.5 409.67,-568.5 409.67,-568.5 415.33,-568.5 421,-574.17 421,-579.83 421,-579.83 421,-591.17 421,-591.17 421,-596.83 415.33,-602.5 409.67,-602.5"/>
+<text text-anchor="middle" x="338" y="-588.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_PLANNING</text>
+<text text-anchor="middle" x="338" y="-575.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">task OBJECT</text>
+</g>
+<g id="edge6" class="edge">
+<title>b1&#45;&gt;b2</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-637.28C338,-628.97 338,-618.7 338,-609.58"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-609.57 338,-602.57 335.55,-609.57 340.45,-609.57"/>
+<text text-anchor="middle" x="345.5" y="-617.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> S1</text>
+</g>
+<g id="node9" class="node">
+<title>b3</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M409.67,-533.5C409.67,-533.5 266.33,-533.5 266.33,-533.5 260.67,-533.5 255,-527.83 255,-522.17 255,-522.17 255,-510.83 255,-510.83 255,-505.17 260.67,-499.5 266.33,-499.5 266.33,-499.5 409.67,-499.5 409.67,-499.5 415.33,-499.5 421,-505.17 421,-510.83 421,-510.83 421,-522.17 421,-522.17 421,-527.83 415.33,-533.5 409.67,-533.5"/>
+<text text-anchor="middle" x="338" y="-519.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_TRACKING</text>
+<text text-anchor="middle" x="338" y="-506.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">NORMAL → APPROACH</text>
+</g>
+<g id="edge7" class="edge">
+<title>b2&#45;&gt;b3</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-568.28C338,-559.97 338,-549.7 338,-540.58"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-540.57 338,-533.57 335.55,-540.57 340.45,-540.57"/>
+<text text-anchor="middle" x="346" y="-548.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> P1</text>
+</g>
+<g id="node10" class="node">
+<title>b4</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M410,-464.5C410,-464.5 266,-464.5 266,-464.5 260.5,-464.5 255,-459 255,-453.5 255,-453.5 255,-442.5 255,-442.5 255,-437 260.5,-431.5 266,-431.5 266,-431.5 410,-431.5 410,-431.5 415.5,-431.5 421,-437 421,-442.5 421,-442.5 421,-453.5 421,-453.5 421,-459 415.5,-464.5 410,-464.5"/>
+<text text-anchor="middle" x="338" y="-444.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PICK</text>
+</g>
+<g id="edge8" class="edge">
+<title>b3&#45;&gt;b4</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-499.4C338,-491.23 338,-481.16 338,-472.18"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-471.95 338,-464.95 335.55,-471.95 340.45,-471.95"/>
+<text text-anchor="middle" x="346" y="-479.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> K2</text>
+</g>
+<g id="node11" class="node">
+<title>b5</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M410.17,-396.5C410.17,-396.5 265.83,-396.5 265.83,-396.5 260.17,-396.5 254.5,-390.83 254.5,-385.17 254.5,-385.17 254.5,-373.83 254.5,-373.83 254.5,-368.17 260.17,-362.5 265.83,-362.5 265.83,-362.5 410.17,-362.5 410.17,-362.5 415.83,-362.5 421.5,-368.17 421.5,-373.83 421.5,-373.83 421.5,-385.17 421.5,-385.17 421.5,-390.83 415.83,-396.5 410.17,-396.5"/>
+<text text-anchor="middle" x="338" y="-382.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_TRACKING</text>
+<text text-anchor="middle" x="338" y="-369.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">task RETREAT · 후진 0.20 m</text>
+</g>
+<g id="edge9" class="edge">
+<title>b4&#45;&gt;b5</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-431.24C338,-423 338,-412.75 338,-403.62"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-403.61 338,-396.61 335.55,-403.61 340.45,-403.61"/>
+<text text-anchor="middle" x="346" y="-411.5" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> C7</text>
+</g>
+<g id="node12" class="node">
+<title>b6</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M409.67,-324C409.67,-324 266.33,-324 266.33,-324 260.67,-324 255,-318.33 255,-312.67 255,-312.67 255,-301.33 255,-301.33 255,-295.67 260.67,-290 266.33,-290 266.33,-290 409.67,-290 409.67,-290 415.33,-290 421,-295.67 421,-301.33 421,-301.33 421,-312.67 421,-312.67 421,-318.33 415.33,-324 409.67,-324"/>
+<text text-anchor="middle" x="338" y="-310.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_PLANNING</text>
+<text text-anchor="middle" x="338" y="-297.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">task BIN</text>
+</g>
+<g id="edge10" class="edge">
+<title>b5&#45;&gt;b6</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-362.15C338,-352.98 338,-341.4 338,-331.3"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-331.26 338,-324.26 335.55,-331.26 340.45,-331.26"/>
+<text text-anchor="middle" x="346" y="-339" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> K5</text>
+</g>
+<g id="node13" class="node">
+<title>b7</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M409.67,-255C409.67,-255 266.33,-255 266.33,-255 260.67,-255 255,-249.33 255,-243.67 255,-243.67 255,-232.33 255,-232.33 255,-226.67 260.67,-221 266.33,-221 266.33,-221 409.67,-221 409.67,-221 415.33,-221 421,-226.67 421,-232.33 421,-232.33 421,-243.67 421,-243.67 421,-249.33 415.33,-255 409.67,-255"/>
+<text text-anchor="middle" x="338" y="-241.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_TRACKING</text>
+<text text-anchor="middle" x="338" y="-228.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">NORMAL → APPROACH</text>
+</g>
+<g id="edge11" class="edge">
+<title>b6&#45;&gt;b7</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-289.78C338,-281.47 338,-271.2 338,-262.08"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-262.07 338,-255.07 335.55,-262.07 340.45,-262.07"/>
+<text text-anchor="middle" x="346" y="-270" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> P1</text>
+</g>
+<g id="node14" class="node">
+<title>b8</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M410,-186C410,-186 266,-186 266,-186 260.5,-186 255,-180.5 255,-175 255,-175 255,-164 255,-164 255,-158.5 260.5,-153 266,-153 266,-153 410,-153 410,-153 415.5,-153 421,-158.5 421,-164 421,-164 421,-175 421,-175 421,-180.5 415.5,-186 410,-186"/>
+<text text-anchor="middle" x="338" y="-166.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PLACE</text>
+</g>
+<g id="edge12" class="edge">
+<title>b7&#45;&gt;b8</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-220.9C338,-212.73 338,-202.66 338,-193.68"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-193.45 338,-186.45 335.55,-193.45 340.45,-193.45"/>
+<text text-anchor="middle" x="346" y="-201" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> K3</text>
+</g>
+<g id="node15" class="node">
+<title>b9</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M410.17,-118C410.17,-118 265.83,-118 265.83,-118 260.17,-118 254.5,-112.33 254.5,-106.67 254.5,-106.67 254.5,-95.33 254.5,-95.33 254.5,-89.67 260.17,-84 265.83,-84 265.83,-84 410.17,-84 410.17,-84 415.83,-84 421.5,-89.67 421.5,-95.33 421.5,-95.33 421.5,-106.67 421.5,-106.67 421.5,-112.33 415.83,-118 410.17,-118"/>
+<text text-anchor="middle" x="338" y="-104.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PATH_TRACKING</text>
+<text text-anchor="middle" x="338" y="-91.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">task RETREAT · 후진 0.20 m</text>
+</g>
+<g id="edge13" class="edge">
+<title>b8&#45;&gt;b9</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-152.74C338,-144.5 338,-134.25 338,-125.12"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-125.11 338,-118.11 335.55,-125.11 340.45,-125.11"/>
+<text text-anchor="middle" x="355" y="-133" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> L3 · L4</text>
+</g>
+<g id="edge16" class="edge">
+<title>b9&#45;&gt;b1</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" stroke-dasharray="5,2" d="M421.67,-116.07C432.94,-119.7 444.03,-124.26 454,-130 544.06,-181.83 557.97,-244.49 541,-347 521.4,-465.35 535.1,-514.11 454,-602.5 440.95,-616.72 423.23,-627.18 405.56,-634.8"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="404.6,-632.54 399.06,-637.47 406.47,-637.07 404.6,-632.54"/>
+<text text-anchor="middle" x="557" y="-377" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d">K5 없음</text>
+</g>
+<g id="edge15" class="edge">
+<title>b9&#45;&gt;b2</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" stroke-dasharray="5,2" d="M408.63,-118.12C426.4,-125.7 443.42,-136.79 454,-153 474.77,-184.82 472.34,-290.72 454,-324 449.18,-332.75 439.82,-327.25 435,-336 432.64,-340.28 432.3,-342.93 435,-347 440.07,-354.63 448.93,-347.37 454,-355 475.94,-388.05 475.68,-500.28 454,-533.5 446.8,-544.53 420.93,-556.41 395.45,-565.92"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="394.38,-563.71 388.64,-568.41 396.06,-568.31 394.38,-563.71"/>
+<text text-anchor="middle" x="482" y="-339" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d">K5 찾아 둔 물체 있음</text>
+</g>
+<g id="node16" class="node">
+<title>b10</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M410,-49C410,-49 266,-49 266,-49 260.5,-49 255,-43.5 255,-38 255,-38 255,-27 255,-27 255,-21.5 260.5,-16 266,-16 266,-16 410,-16 410,-16 415.5,-16 421,-21.5 421,-27 421,-27 421,-38 421,-38 421,-43.5 415.5,-49 410,-49"/>
+<text text-anchor="middle" x="338" y="-29.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">DONE</text>
+</g>
+<g id="edge14" class="edge">
+<title>b9&#45;&gt;b10</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M338,-83.9C338,-75.73 338,-65.66 338,-56.68"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="340.45,-56.45 338,-49.45 335.55,-56.45 340.45,-56.45"/>
+<text text-anchor="middle" x="373" y="-64" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> K5 3개 다 넣음</text>
+</g>
+</g>
+</svg>
+</div>
+  <div class="note">물체 3개 전체(단위 시험 <code>full_run_three_objects</code>): W3 → [S1 → P1 → K2 → C7 → K5 → P1 → K3 → L3 → K5] × 2 → [S1 → P1 → K2 → C7 → K5 → P1 → K3 → L4 → K5] → DONE</div>
+</section>
+
+<section class="panel" id="changes">
+  <h2>3. 변경 사항</h2>
+  <p class="lead">세 단계를 나란히 놓았습니다. "–"는 그 문서가 다루지 않은 항목입니다.</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>항목</th><th>기존 계획 (화이트보드)</th><th>기존 전이표 HTML (12-03)</th><th>현재 코드</th><th>구분</th></tr></thead><tbody>
+<tr><td>상위 상태</td><td>IDLE · RUN · FAULT</td><td>같음, 전이 H1–H7</td><td>같음. 감시 7종, FAULT 래치</td><td><span class="tag same">유지</span></td></tr>
+<tr><td>하위 상태</td><td>6개: Path planning, Path tracking, Pick, Place, Search, FAULT</td><td>8개: WAIT · DONE 추가</td><td>8개 (HTML과 같음)</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>미션 순서</td><td>경로 계획 → 경로 추종 → Search → Pick → Place</td><td>SEARCH부터 시작</td><td>SEARCH → 경로 → PICK → <b>후진</b> → 경로 → PLACE → <b>후진</b></td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>주행 목적 (task)</td><td>없음</td><td>SEARCH_VIEWPOINT · OBJECT · BIN · RETREAT</td><td>같음. 도착 뒤 다음 상태를 task로 정함</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>후진 경로</td><td>path_planner의 "후진경로"</td><td>RETREAT는 PATH_PLANNING을 거치지 않음</td><td>PATH_TRACKING에서 Nav2 <code>BackUp</code> 0.20 m, 0.05 m/s</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>주행 모드</td><td>"controller에 state 전달"</td><td>NORMAL → APPROACH, 후진은 BackUp</td><td>NORMAL · APPROACH · RETREAT. 상태가 아니라 <code>FollowPath</code>의 controller_id</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>FAULT 역할</td><td>하위 FAULT, H 코드는 상위로</td><td>하위가 복구(R1), 못 하면 상위로(R2–R4 → H5)</td><td>같음. 미션 중 고장 3회까지 복구</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>실패 처리</td><td>F 코드는 재시도하거나 상위로</td><td>대부분 FAULT를 거치지 않고 다른 전이</td><td>같음 (아래 FAULT 코드 표)</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>FAULT 코드</td><td>13개: H01–H04, F10–F41</td><td>H05 · H06 · H07 · F12 · F90 추가</td><td>18개</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>전이 규칙</td><td>화살표 수준</td><td>하위 59행 + 상위 7행</td><td>하위 <b>60행</b>(S10 추가) + 상위 7행. 단위 시험 58개</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>모듈</td><td>5개: path_planner, path_tracker, pick, place, search</td><td>–</td><td>10개: + target_planner, robot_state, action_call, arm_motion, floor_geometry</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>하위 SM 위치</td><td>하위 SM ↔ Planning Master가 state·보고를 주고받음</td><td>–</td><td><code>planning_master</code> 노드 안의 <code>MissionStateMachine</code>(ROS 없는 순수 로직)</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>Search</td><td>arm 회전 × N</td><td>–</td><td>joint1 −60 · −30 · 0 · 30 · 60°, 다시 보기는 −15 · 0 · 15°, 탐색 지점 이동</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>Pick</td><td>잡기 가능 검사 → 잡기</td><td>–</td><td>정지 대기 → 다시 관측 → 검사 → <code>ExecutePick</code> → 그리퍼 확인 → 운반 자세</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>Place</td><td>놓기 가능 검사 → 놓기</td><td>–</td><td>그리퍼 확인 → 재활용함 종류 확인 → <code>ExecutePlace</code> → 주행 자세</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>상태 줄</td><td>SEARCH · PICK · PLACE · FAULT 예</td><td>–</td><td>8개 상태 모두, 끝에 <code>placed</code>. PICK의 target, FAULT의 object 없음</td><td><span class="tag chg">변경</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="reasons">
+  <h2>3-1. 항목별로 바꾼 이유</h2>
+  <p class="lead">3절과 같은 항목 순서입니다. 근거의 "설계 N절"은 <code>state-machine-design.md</code>, "D번호"는 그 문서 9.7절의 정책 결정입니다. 근거를 찾지 못한 곳은 <span class="tag warn">기록 없음</span>, 기록은 없지만 짐작한 곳은 <span class="tag chg">추정</span>로 표시했습니다.</p>
+  <div class="table-wrap"><table class="reasons"><thead><tr><th>항목</th><th>왜 바꿨나</th><th>근거</th></tr></thead><tbody>
+<tr><td>상위 상태</td><td>상태는 그대로 두고 감시를 붙였습니다. 안전 판단은 Wi-Fi가 끊겨도 동작해야 해서 Pi에서 돌립니다. 실제로 방전 때 OpenCR 통신이 끊긴 일, PC–Pi 시계가 0.19 s 틀어져 좌표 변환이 무너진 일이 있었습니다</td><td>설계 1 · 2절</td></tr>
+<tr><td>하위 상태 (WAIT · DONE)</td><td>전이를 단순하게 하려고 넣었습니다. <b>WAIT</b>는 상위 SM이 RUN이 될 때까지 기다리는 곳입니다. 멈췄다 다시 켜도 context를 지우지 않아 하던 일을 이어서 합니다. <b>DONE</b>은 끝나는 곳을 하나로 모읍니다. 상위 SM을 껐다 켜도 DONE에 남아 끝난 미션이 저절로 다시 시작하지 않습니다(D8)</td><td>설계 3절, 9.1, D8</td></tr>
+<tr><td>미션 순서</td><td>물체가 미로 바닥에 무작위로 놓여 있어 처음에는 위치를 모릅니다. 경로 계획에는 목표 자세가 필요하고, 목표 자세는 search가 찾은 물체 위치로 계산합니다. 그래서 찾기가 먼저입니다. 후진은 집기·놓기 자세에서 물체가 몸 앞 3–10 cm에 있어서, 물체·벽 앞에서 빠져나와야 다음 경로를 잡을 수 있기 때문에 넣었습니다</td><td>설계 머리말(미션), 4.1, 4.2</td></tr>
+<tr><td>주행 목적 (task)</td><td>물체·재활용함·탐색 지점 어디로 가든 경로 계획과 추종은 같은 일입니다. 그래서 상태를 목적마다 늘리지 않고 같은 두 상태를 씁니다. 도착한 뒤 할 일만 task로 갈립니다</td><td>설계 3절, 커밋 1444ad9</td></tr>
+<tr><td>후진 경로</td><td>짧은 직선이라 경로 계산이 필요 없고, Nav2 <code>BackUp</code>에 충돌 검사가 들어 있습니다. LiDAR가 뒤쪽 ±19°를 못 봐서 비용 지도에 남은 정보로만 검사하므로 0.20 m, 0.05 m/s로 짧고 느리게 합니다</td><td>설계 4.2, 9.4</td></tr>
+<tr><td>주행 모드</td><td>팔이 닿으려면 물체가 바퀴축 앞 0.13–0.20 m(폭 7 cm)에 와야 합니다. Nav2 기본 도착 허용 0.25 m로는 맞출 수 없어서 마지막 0.30 m만 APPROACH(0.04 m/s, 0.02 m)로 갑니다. 화이트보드의 "controller에 state 전달"은 Nav2에서 <code>FollowPath</code> 목표의 controller · goal checker · progress checker id로 하는 일이라 그 방식으로 구현했습니다</td><td>설계 4.1, 4.3, 9.4</td></tr>
+<tr><td>FAULT 역할</td><td>작은 실패로 미션 전체를 세우지 않으려고 하위 SM이 먼저 복구하고, 못 할 때만 상위로 올립니다. H 코드(하드웨어 원인)와 F30(설정한 재활용함 좌표가 틀림)은 미션 안에서 고칠 수 없어서 바로 올립니다. 고장 3회 한도의 근거는 <span class="tag warn">기록 없음</span></td><td>설계 3절 표, 9.2.2 규칙 5, 10.4</td></tr>
+<tr><td>실패 처리</td><td>한도를 넘어도 그 대상만 건너뛰고(UNREACHABLE로 표시) 이미 찾은 다른 물체나 SEARCH로 가서 미션을 계속합니다. 코드별 이유는 아래 세부 표에 있습니다</td><td>설계 10.3</td></tr>
+<tr><td>FAULT 코드</td><td>팀 코드표(H01–H04, F10–F41)에 없는 감시 항목과 실패를 나타내려고 더했습니다. H05 토픽 · 컨트롤러, H06 위치 추정 · 시계 차, H07 비상 정지, F12 바닥 평면 실패(41° 우회 방식에서 생기는 실패), F90 모듈 오류(D4)</td><td>설계 7절, D4</td></tr>
+<tr><td>전이 규칙</td><td>같은 이벤트라도 조건(가드)에 따라 갈 곳이 다르므로 "이벤트 하나 + 가드"로 행을 나눴습니다. 행 ID를 단위 시험 이름과 <code>/mission/events</code> 로그에 그대로 써서 코드 · 시험 · 실험 기록이 같은 이름을 씁니다. <b>S10</b>은 search 결과의 H 코드가 F90으로 바뀌어 복구 가능한 고장이 되던 것을 막으려고 추가했습니다</td><td>설계 1 · 9절, 커밋 cd4a97a</td></tr>
+<tr><td>모듈</td><td><b>target_planner</b>: 다음 목표 선택과 접근 자세 계산(이 설계의 핵심), 목표가 아닌 물체를 장애물로 알림(LiDAR 높이 0.132 m에서는 안 보임). <b>floor_geometry</b>: 손목 카메라 41° 불일치 우회. <b>arm_motion</b>: 주행 · 관측 · 운반 자세. <b>action_call</b>: 결과 해석 규칙(9.2.2)을 모든 모듈이 똑같이 따르게. <b>robot_state</b>: 모듈이 같이 읽는 로봇 상태</td><td>설계 4.1, 4.4, 커밋 a8681b5</td></tr>
+<tr><td>하위 SM 위치</td><td>ROS를 쓰지 않는 순수 로직이라 전이표를 단위 시험으로 확인할 수 있습니다. 상위 SM과 같이 Pi의 한 실행 파일에서 돕니다. 모듈을 노드가 아니라 클래스로 둔 이유는 <span class="tag warn">기록 없음</span></td><td>설계 1절</td></tr>
+<tr><td>Search</td><td>관측 자세는 팀 손목 카메라 실험의 자세, 각도는 파라미터입니다. 시간 값은 검출 0.28 s + 분류 0.82 s(팀 실험)를 기준으로 정했습니다. 카메라 높이 · 기울기는 바닥 평면에서 구합니다(41° 불일치). 다시 보기는 종류가 불확실한(F11) 물체를 가까이서 보려고 넣었습니다. 탐색 지점을 옮겨 다니는 이유는 <span class="tag warn">기록 없음</span> 한 자리에서 팔만 돌려서는 미로 전체를 볼 수 없어서로 보입니다 <span class="tag chg">추정</span></td><td>설계 4.1, 4.4, 9.4</td></tr>
+<tr><td>Pick</td><td>집기 가능 검사(손 닿는 범위, 차체 정지, 빈 그리퍼, 재질 판정, 뎁스 유효)를 하려고 정지 대기와 다시 관측을 넣었습니다. 실행기가 성공이라고 해도 그리퍼 위치로 한 번 더 확인합니다. 실행기는 SmolVLA와 IK를 같은 action으로 바꿔 끼우기로 정했습니다</td><td>설계 4.5, 6절</td></tr>
+<tr><td>Place</td><td>들고 있는지(그리퍼), 재활용함 재질과 물체 재질이 같은지 확인합니다. 재활용함을 다시 보는 검사는 든 물체가 카메라를 가릴 수 있어서 아직 하지 않습니다</td><td>설계 4.6, 9.6</td></tr>
+<tr><td>상태 줄</td><td>상태가 8개로 늘어 새 상태의 줄이 생겼습니다. 끝에 <code>placed</code>를 붙인 것, PICK의 <code>target</code>과 FAULT의 <code>object</code>를 뺀 것은 <span class="tag warn">기록 없음</span> 설계 9.5에는 target · object가 있어서 구현에서 빠진 것으로 보입니다 <span class="tag chg">추정</span></td><td>설계 9.5, planning_master.cpp</td></tr>
+</tbody></table></div>
+  <h3>세부 결정의 이유</h3>
+  <p class="lead">숫자 · 정책 · 코드별 처리 같은 세부 결정입니다.</p>
+  <div class="table-wrap"><table class="reasons"><thead><tr><th>결정</th><th>이유</th><th>근거</th></tr></thead><tbody>
+<tr><td><b class="grp">주행</b></td><td></td><td></td></tr>
+<tr><td>attempt · replans는 task가 바뀔 때만 0으로</td><td>같은 task 안에서 재계획할 때 되돌리면 막힘과 재계획이 끝없이 반복됩니다</td><td>설계 9.1</td></tr>
+<tr><td>경로 위 footprint 재검사 (<code>/is_path_valid</code>)</td><td>NavFn은 로봇을 점으로 보고 계획합니다</td><td>설계 4.2</td></tr>
+<tr><td>막힘 감지 (<code>/cmd_vel_nav</code> ≠ 0, <code>/cmd_vel</code> ≈ 0이 2 s)</td><td>충돌 감시가 MPPI가 고른 방향을 계속 막는 교착입니다. 12-02 실물 녹화(loop7)에서 확인한 패턴입니다</td><td>설계 4.3, 9.4</td></tr>
+<tr><td>진척 판정에 제자리 회전 포함</td><td>좁은 곳에서 회전이 20 s를 넘겨 실패한 사례가 있습니다</td><td>설계 4.3</td></tr>
+<tr><td>다른 바닥 물체를 장애물 점군으로 발행</td><td>지금 목표가 아닌 물체는 LiDAR(높이 0.132 m)에 안 보여 밟을 수 있습니다</td><td>설계 4.1</td></tr>
+<tr><td>목표 선택은 직선거리 (설계는 경로 길이)</td><td>미로가 작아서 우선 직선거리를 씁니다</td><td>planning/README</td></tr>
+<tr><td>한 번 보면 CONFIRMED</td><td>집기 직전에 다시 관측하므로 잘못 본 것은 C3에서 걸러집니다</td><td>planning/README</td></tr>
+<tr><td>Nav2 이름을 설정 파일에서 읽음</td><td>Nav2 설정(nav2.yaml)은 path-planner 브랜치에서 고칩니다. 이름을 코드에 박지 않고 두 파일을 같이 바꾸려고</td><td>설계 4.7, 커밋 fe6ef94</td></tr>
+<tr><td><b class="grp">작업</b></td><td></td><td></td></tr>
+<tr><td>카메라 자세를 바닥 평면에서 구함 (floor_geometry)</td><td>관측 자세에서 카메라 광축이 URDF 계산으로는 15.2°, 실제는 56.7°(41° 차이)입니다. 그대로 쓰면 물체가 24 cm 앞, 33 cm 위에 찍힙니다. 원인을 고치기 전에도 위치를 맞추려고</td><td>설계 4.4, 손목 카메라 실험 12-02</td></tr>
+<tr><td>재활용함은 설정 좌표 기본 (검출도 지원)</td><td>든 물체가 손목 카메라를 가려 들고 찾기(S2)가 안 될 수 있습니다</td><td>설계 9.6</td></tr>
+<tr><td>운반 자세 = 주행 자세</td><td>아직 정하지 않았습니다 <span class="tag same">미정</span></td><td>설계 9.6</td></tr>
+<tr><td><b class="grp">실패 처리 (코드별)</b></td><td></td><td></td></tr>
+<tr><td>F10 물체 없음 → 다음 탐색 지점</td><td>물체가 없는 것은 그 자리에 없다는 뜻이라 다른 지점을 봅니다. 지점이 없으면 DONE</td><td>설계 7절</td></tr>
+<tr><td>F11 종류 불확실 → 가까이 가서 다시 보기</td><td>unknown은 가까이 가서 다시 관측한 뒤 정합니다</td><td>설계 4.1, 7절</td></tr>
+<tr><td>F20 잡기 불가 → 다른 방향에서 접근</td><td>방향을 바꾸는 이유는 <span class="tag warn">기록 없음</span></td><td>설계 3절 표, 7절</td></tr>
+<tr><td>F21 빈손 → 3회 재시도</td><td>팀 초안을 그대로 따랐습니다</td><td>state-machine-and-narration.md 3절</td></tr>
+<tr><td>F31 밖으로 떨어짐 → SEARCH</td><td>떨어진 물체를 새 물체로 등록해서 다시 집습니다</td><td>설계 7절</td></tr>
+<tr><td>F40 재활용함만 FAULT (물체 · 탐색 지점은 건너뜀)</td><td><span class="tag warn">기록 없음</span> 들고 있는 물체를 넣을 다른 곳이 없어서로 보입니다 <span class="tag chg">추정</span></td><td>설계 9.2.3 P5</td></tr>
+<tr><td>S10 search의 H 코드 → 복구 없는 FAULT</td><td>전에는 F90으로 바뀌어 복구 가능한 고장이 됐습니다. H 코드는 복구하지 않는다는 규칙 5에 맞췄습니다(C10 · L7과 같음)</td><td>커밋 cd4a97a, 설계 9.2.2</td></tr>
+<tr><td>미션 중 고장 3회까지 복구</td><td><span class="tag warn">기록 없음</span></td><td>설계 9.4</td></tr>
+<tr><td><b class="grp">정책 D1–D8</b></td><td></td><td></td></tr>
+<tr><td>D1 경로 계산 시간 초과 = 경로 없음 (P7)</td><td>Pi에서 계산이 길어지는 것도 목표가 어렵다는 뜻입니다</td><td>설계 9.7</td></tr>
+<tr><td>D2 추종 시간 초과 = 막힘 (K8)</td><td>둘 다 "가고 있는데 못 감"입니다</td><td>설계 9.7</td></tr>
+<tr><td>D3 출발점이 장애물 칸 → 빼내기 1회 (P6)</td><td>접근 방향을 바꿔도 출발점 문제는 안 풀립니다</td><td>설계 9.7</td></tr>
+<tr><td>D4 결과 없음 · 거부 · 남이 취소 → F90, 재시도 없음</td><td>실행기 · 서버 버그나 통신 문제라 같은 요청을 다시 해도 같을 가능성이 큽니다</td><td>설계 9.7</td></tr>
+<tr><td>D5 success와 fault가 같이 오면 success</td><td>동작은 됐으니 미션은 진행합니다</td><td>설계 9.7</td></tr>
+<tr><td>D6 집기 · 놓기 시간 초과 = F90</td><td>빈손(F21)인지 모릅니다. 복구 단계에서 그리퍼로 확인합니다</td><td>설계 9.7</td></tr>
+<tr><td>D7 재개할 때 그리퍼 실측을 믿음 (W2)</td><td>멈춘 동안 사람이 물체를 꺼냈을 수 있습니다</td><td>설계 9.7</td></tr>
+<tr><td>D8 DONE에서 껐다 켜도 DONE</td><td>끝난 미션이 저절로 다시 시작하면 안 됩니다</td><td>설계 9.7</td></tr>
+<tr><td><b class="grp">상위 SM</b></td><td></td><td></td></tr>
+<tr><td>배터리 11.0 V (경고 11.2 V)</td><td>방전 곡선을 재기 전의 임시값입니다</td><td>설계 2절</td></tr>
+<tr><td>토픽 0.5 s 무수신 → H05</td><td><code>/scan</code>은 10 Hz, <code>/odom</code> · <code>/joint_states</code>는 약 21 Hz입니다. 끊기면 OpenCR 통신 문제(방전 증상)입니다</td><td>설계 2절</td></tr>
+<tr><td><code>map → odom</code> 0.5 s, 시계 차 0.2 s → H06</td><td>Cartographer가 PC에서 Wi-Fi로 50 Hz로 보내서 늦을 수 있습니다. 시계가 0.19 s 틀어져 좌표 변환이 무너진 사례(12-02)가 있습니다</td><td>설계 2절, mission.yaml</td></tr>
+<tr><td>H07 비상 정지 코드</td><td>팀 코드표에 비상 정지가 없어서 더했습니다</td><td>설계 7절</td></tr>
+<tr><td>카메라 감시는 SEARCH · PICK · PLACE에서만, 지금 꺼짐</td><td>카메라를 쓰는 단계에서만 봅니다. 실물 미션이 카메라를 쓰기 시작하면 켭니다</td><td>설계 2절, mission.yaml</td></tr>
+<tr><td>H01 · H02를 상위 SM이 직접 감지하지 않음</td><td>드라이버가 알려 줘야 하는데 아직 그런 출력이 없습니다</td><td>설계 2절, hardware 패키지 확인</td></tr>
+<tr><td>FAULT 때 바퀴 컨트롤러 끄고 팔 토크 유지</td><td>바퀴는 세웁니다. 팔은 물체를 든 채일 수 있어 접지 않습니다</td><td>설계 2절</td></tr>
+<tr><td>FAULT 중 <code>/odom</code>을 감시에서 뺌</td><td>바퀴 컨트롤러를 끄면 <code>/odom</code>도 끊깁니다. 빼지 않으면 리셋이 영원히 거부됩니다(12-03 mock 시험)</td><td>설계 2절</td></tr>
+<tr><td>받은 적 없는 항목은 "준비 안 됨" (시작만 거부)</td><td>bringup보다 먼저 띄워도 되게 하려고</td><td>state/README</td></tr>
+<tr><td>FAULT 래치 (<code>/hw/reset</code> 전에는 안 나감)</td><td><span class="tag warn">기록 없음</span> 사람이 원인을 확인한 뒤 다시 움직이게 하려는 것으로 보입니다 <span class="tag chg">추정</span></td><td>설계 2절</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="mission">
+  <h2>4. 현재 하위 SM (Mission) 상태도</h2>
+  <p class="lead">같은 두 상태 사이의 전이는 한 화살표에 모았습니다. 글자는 전이 행 ID입니다(자세한 조건은 설계 문서 9절).</p>
+  <div class="legend"><span><em style="border-color:#1458a6"></em>정상 흐름</span><span><em style="border-color:#7b8794;border-top-style:dashed"></em>재시도 · 건너뜀</span><span><em style="border-color:#a22b32;border-top-style:dashed"></em>FAULT로</span><span><em style="border-color:#176b50"></em>복구</span><span><em style="border-color:#586777;border-top-style:dotted"></em>공통 (G1)</span></div>
+  <h3>4-1. 정상 흐름과 재시도 · 건너뜀</h3>
+  <div class="chart"><svg role="img" style="width:100%;max-width:580pt;height:auto"
+ viewBox="0.00 0.00 580.46 416.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 412)">
+<title>G</title>
+<g id="node1" class="node">
+<title>WAIT</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M454.46,-408C454.46,-408 348.46,-408 348.46,-408 342.46,-408 336.46,-402 336.46,-396 336.46,-396 336.46,-384 336.46,-384 336.46,-378 342.46,-372 348.46,-372 348.46,-372 454.46,-372 454.46,-372 460.46,-372 466.46,-378 466.46,-384 466.46,-384 466.46,-396 466.46,-396 466.46,-402 460.46,-408 454.46,-408"/>
+<text text-anchor="middle" x="401.46" y="-386.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">WAIT</text>
+</g>
+<g id="node2" class="node">
+<title>SEARCH</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M212.46,-315C212.46,-315 106.46,-315 106.46,-315 100.46,-315 94.46,-309 94.46,-303 94.46,-303 94.46,-291 94.46,-291 94.46,-285 100.46,-279 106.46,-279 106.46,-279 212.46,-279 212.46,-279 218.46,-279 224.46,-285 224.46,-291 224.46,-291 224.46,-303 224.46,-303 224.46,-309 218.46,-315 212.46,-315"/>
+<text text-anchor="middle" x="159.46" y="-293.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">SEARCH</text>
+</g>
+<g id="edge1" class="edge">
+<title>WAIT&#45;&gt;SEARCH</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M356.22,-371.99C315.19,-356.56 254.7,-333.81 211.64,-317.62"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="212.3,-315.25 204.88,-315.08 210.57,-319.84 212.3,-315.25"/>
+<text text-anchor="middle" x="318.96" y="-340.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> W3 시작</text>
+</g>
+<g id="node3" class="node">
+<title>DONE</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M454.46,-315C454.46,-315 348.46,-315 348.46,-315 342.46,-315 336.46,-309 336.46,-303 336.46,-303 336.46,-291 336.46,-291 336.46,-285 342.46,-279 348.46,-279 348.46,-279 454.46,-279 454.46,-279 460.46,-279 466.46,-285 466.46,-291 466.46,-291 466.46,-303 466.46,-303 466.46,-309 460.46,-315 454.46,-315"/>
+<text text-anchor="middle" x="401.46" y="-293.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">DONE</text>
+</g>
+<g id="edge3" class="edge">
+<title>WAIT&#45;&gt;DONE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M401.46,-371.88C401.46,-357.9 401.46,-337.97 401.46,-322.33"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="403.91,-322.04 401.46,-315.04 399.01,-322.04 403.91,-322.04"/>
+<text text-anchor="middle" x="412.96" y="-340.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> W1</text>
+</g>
+<g id="node4" class="node">
+<title>PATH_PLANNING</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M244.96,-222C244.96,-222 137.96,-222 137.96,-222 131.96,-222 125.96,-216 125.96,-210 125.96,-210 125.96,-198 125.96,-198 125.96,-192 131.96,-186 137.96,-186 137.96,-186 244.96,-186 244.96,-186 250.96,-186 256.96,-192 256.96,-198 256.96,-198 256.96,-210 256.96,-210 256.96,-216 250.96,-222 244.96,-222"/>
+<text text-anchor="middle" x="191.46" y="-200.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PATH_PLANNING</text>
+</g>
+<g id="edge2" class="edge">
+<title>WAIT&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M431.74,-371.9C466.11,-350.31 514.24,-312 488.46,-279 461.11,-243.99 342.79,-223.15 264,-212.9"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="264.23,-210.46 256.97,-212 263.61,-215.32 264.23,-210.46"/>
+<text text-anchor="middle" x="533.96" y="-293.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> W2 든 채 재개</text>
+</g>
+<g id="edge5" class="edge">
+<title>SEARCH&#45;&gt;DONE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M224.63,-297C256.78,-297 295.66,-297 328.77,-297"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="329.17,-299.45 336.17,-297 329.17,-294.55 329.17,-299.45"/>
+<text text-anchor="middle" x="280.46" y="-303.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> S6 지점 소진</text>
+</g>
+<g id="edge4" class="edge">
+<title>SEARCH&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M165.48,-278.88C170.44,-264.78 177.53,-244.6 183.05,-228.9"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="185.46,-229.46 185.47,-222.04 180.83,-227.83 185.46,-229.46"/>
+<text text-anchor="middle" x="221.46" y="-247.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> S1 · S2 · S3 · S5</text>
+</g>
+<g id="edge15" class="edge">
+<title>PATH_PLANNING&#45;&gt;SEARCH</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M163.51,-222.14C156.28,-228.09 149.42,-235.45 145.46,-244 141.39,-252.79 142.9,-262.98 146.15,-272"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="143.96,-273.1 148.91,-278.62 148.48,-271.22 143.96,-273.1"/>
+<text text-anchor="middle" x="154.46" y="-247.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> P3</text>
+</g>
+<g id="edge16" class="edge">
+<title>PATH_PLANNING&#45;&gt;DONE</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M230.78,-222.04C266.07,-237.33 317.9,-259.79 355.18,-275.94"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="354.56,-278.35 361.96,-278.88 356.51,-273.85 354.56,-278.35"/>
+<text text-anchor="middle" x="317.46" y="-247.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> P4</text>
+</g>
+<g id="edge14" class="edge">
+<title>PATH_PLANNING&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M257.14,-212.62C280.73,-212.8 299.96,-209.93 299.96,-204 299.96,-198.67 284.44,-195.81 264.18,-195.42"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="264.15,-192.97 257.14,-195.38 264.13,-197.87 264.15,-192.97"/>
+<text text-anchor="middle" x="332.96" y="-200.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> P2 · P6 · P7</text>
+</g>
+<g id="node5" class="node">
+<title>PATH_TRACKING</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M287.46,-129C287.46,-129 181.46,-129 181.46,-129 175.46,-129 169.46,-123 169.46,-117 169.46,-117 169.46,-105 169.46,-105 169.46,-99 175.46,-93 181.46,-93 181.46,-93 287.46,-93 287.46,-93 293.46,-93 299.46,-99 299.46,-105 299.46,-105 299.46,-117 299.46,-117 299.46,-123 293.46,-129 287.46,-129"/>
+<text text-anchor="middle" x="234.46" y="-107.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PATH_TRACKING</text>
+</g>
+<g id="edge6" class="edge">
+<title>PATH_PLANNING&#45;&gt;PATH_TRACKING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M125.8,-189.07C101.73,-180.81 83.24,-168.47 96.46,-151 105.05,-139.65 133.49,-130.66 162.34,-124.18"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="162.96,-126.56 169.28,-122.67 161.92,-121.77 162.96,-126.56"/>
+<text text-anchor="middle" x="130.96" y="-154.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> P1 경로 있음</text>
+</g>
+<g id="edge12" class="edge">
+<title>PATH_TRACKING&#45;&gt;SEARCH</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M169.23,-122.76C141.58,-128.82 109.56,-137.88 82.46,-151 59.34,-162.19 47.87,-162.98 36.46,-186 17.02,-225.23 64.62,-256.82 106.15,-275.91"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="105.36,-278.25 112.75,-278.87 107.37,-273.77 105.36,-278.25"/>
+<text text-anchor="middle" x="70.46" y="-200.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> K1 · K4 · K5</text>
+</g>
+<g id="edge13" class="edge">
+<title>PATH_TRACKING&#45;&gt;DONE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M299.46,-117.89C323.12,-123.18 348.25,-132.98 365.46,-151 396.8,-183.82 402.12,-239.51 402.34,-271.48"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="399.89,-271.68 402.31,-278.69 404.79,-271.7 399.89,-271.68"/>
+<text text-anchor="middle" x="424.96" y="-200.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> K5 3개 끝</text>
+</g>
+<g id="edge11" class="edge">
+<title>PATH_TRACKING&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M224.7,-129.29C221.03,-136 216.92,-143.79 213.46,-151 209.07,-160.16 204.63,-170.42 200.9,-179.39"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="198.59,-178.55 198.2,-185.96 203.13,-180.42 198.59,-178.55"/>
+<text text-anchor="middle" x="242.46" y="-154.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> K5 후진 끝</text>
+</g>
+<g id="edge17" class="edge">
+<title>PATH_TRACKING&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M262.65,-129.01C275.16,-138.8 285.46,-151.59 277.46,-164 272.74,-171.32 266.28,-177.28 259,-182.13"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="257.42,-180.23 252.71,-185.95 259.96,-184.41 257.42,-180.23"/>
+<text text-anchor="middle" x="317.46" y="-154.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> K6–K8 재계획</text>
+</g>
+<g id="node6" class="node">
+<title>PICK</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M119.46,-36C119.46,-36 13.46,-36 13.46,-36 7.46,-36 1.46,-30 1.46,-24 1.46,-24 1.46,-12 1.46,-12 1.46,-6 7.46,0 13.46,0 13.46,0 119.46,0 119.46,0 125.46,0 131.46,-6 131.46,-12 131.46,-12 131.46,-24 131.46,-24 131.46,-30 125.46,-36 119.46,-36"/>
+<text text-anchor="middle" x="66.46" y="-14.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PICK</text>
+</g>
+<g id="edge7" class="edge">
+<title>PATH_TRACKING&#45;&gt;PICK</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M222.7,-92.85C214.12,-81.51 201.56,-67.12 187.46,-58 172.65,-48.43 155.3,-41.03 138.44,-35.39"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="139.17,-33.05 131.75,-33.23 137.66,-37.71 139.17,-33.05"/>
+<text text-anchor="middle" x="210.96" y="-61.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> K2</text>
+</g>
+<g id="node7" class="node">
+<title>PLACE</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M421.46,-36C421.46,-36 315.46,-36 315.46,-36 309.46,-36 303.46,-30 303.46,-24 303.46,-24 303.46,-12 303.46,-12 303.46,-6 309.46,0 315.46,0 315.46,0 421.46,0 421.46,0 427.46,0 433.46,-6 433.46,-12 433.46,-12 433.46,-24 433.46,-24 433.46,-30 427.46,-36 421.46,-36"/>
+<text text-anchor="middle" x="368.46" y="-14.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PLACE</text>
+</g>
+<g id="edge8" class="edge">
+<title>PATH_TRACKING&#45;&gt;PLACE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M252.94,-92.8C264.88,-82.13 281.01,-68.51 296.46,-58 306.1,-51.45 316.95,-45.09 327.24,-39.48"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="328.56,-41.55 333.57,-36.08 326.24,-37.24 328.56,-41.55"/>
+<text text-anchor="middle" x="305.96" y="-61.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> K3</text>
+</g>
+<g id="edge20" class="edge">
+<title>PICK&#45;&gt;SEARCH</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M50.77,-36.38C28.9,-62.7 -7.17,-114.82 1.46,-164 9.39,-209.23 9.93,-229.17 46.46,-257 58.63,-266.27 73.16,-273.44 87.68,-278.94"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="86.93,-281.27 94.34,-281.35 88.6,-276.67 86.93,-281.27"/>
+<text text-anchor="middle" x="23.96" y="-154.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> C3 · C9</text>
+</g>
+<g id="edge19" class="edge">
+<title>PICK&#45;&gt;PATH_PLANNING</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M62.87,-36.45C57.84,-66.2 52.35,-127.11 82.46,-164 88.1,-170.91 102.92,-177.71 119.88,-183.65"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="119.32,-186.05 126.73,-185.97 120.89,-181.41 119.32,-186.05"/>
+<text text-anchor="middle" x="100.46" y="-107.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> C1 · C4 · C6</text>
+</g>
+<g id="edge9" class="edge">
+<title>PICK&#45;&gt;PATH_TRACKING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M71.08,-36.32C74.98,-47.74 81.7,-62.16 92.46,-71 112.15,-87.17 138.03,-96.66 162.3,-102.22"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="162.07,-104.68 169.43,-103.76 163.1,-99.89 162.07,-104.68"/>
+<text text-anchor="middle" x="134.96" y="-61.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> C7 집음 → 후진</text>
+</g>
+<g id="edge18" class="edge">
+<title>PICK&#45;&gt;PICK</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M131.57,-26.61C155.17,-26.82 174.46,-23.95 174.46,-18 174.46,-12.65 158.89,-9.79 138.61,-9.42"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="138.58,-6.97 131.57,-9.39 138.56,-11.87 138.58,-6.97"/>
+<text text-anchor="middle" x="196.96" y="-14.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> C8 빈손</text>
+</g>
+<g id="edge21" class="edge">
+<title>PLACE&#45;&gt;SEARCH</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M425.72,-36.13C435.73,-41.6 445,-48.73 451.46,-58 512.3,-145.31 484,-193.66 462.46,-222 434.87,-258.3 312.44,-278.87 231.9,-288.69"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="231.38,-286.28 224.72,-289.55 231.97,-291.15 231.38,-286.28"/>
+<text text-anchor="middle" x="507.46" y="-154.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#4b5866"> L1 · L5</text>
+</g>
+<g id="edge10" class="edge">
+<title>PLACE&#45;&gt;PATH_TRACKING</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M355.98,-36.15C347.27,-47.2 334.84,-61.27 321.46,-71 311.5,-78.24 299.98,-84.57 288.65,-89.9"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="287.37,-87.79 282.01,-92.92 289.4,-92.25 287.37,-87.79"/>
+<text text-anchor="middle" x="388.46" y="-61.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> L3 · L4 넣음 → 후진</text>
+</g>
+</g>
+</svg>
+</div>
+  <h3>4-2. FAULT로 가는 길과 복구</h3>
+  <p class="lead">R1: F 코드이고 미션 중 고장 3회 이내. R2: H 코드, F30, 4번째 고장. 상위 SM이 FAULT가 되면 하위 SM은 G1로 WAIT에 가서 기다립니다. 사람이 원인을 없애고 <code>/hw/reset</code> → <code>/hw/start</code>를 보내면 W1–W3로 이어서 합니다. 어느 상태에서든 <code>/mission/reset</code>(G3)은 context를 지우고 WAIT로 갑니다.</p>
+  <div class="chart"><svg role="img" style="width:100%;max-width:1069pt;height:auto"
+ viewBox="0.00 0.00 1069.00 316.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 312)">
+<title>G</title>
+<g id="clust1" class="cluster">
+<title>cluster_src</title>
+<path fill="transparent" stroke="#c9d3dc" d="M20,-8C20,-8 143,-8 143,-8 149,-8 155,-14 155,-20 155,-20 155,-288 155,-288 155,-294 149,-300 143,-300 143,-300 20,-300 20,-300 14,-300 8,-294 8,-288 8,-288 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<text text-anchor="middle" x="81.5" y="-285.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">FAULT로 가는 곳</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_dst</title>
+<path fill="transparent" stroke="#c9d3dc" d="M691,-56C691,-56 829,-56 829,-56 835,-56 841,-62 841,-68 841,-68 841,-236 841,-236 841,-242 835,-248 829,-248 829,-248 691,-248 691,-248 685,-248 679,-242 679,-236 679,-236 679,-68 679,-68 679,-62 685,-56 691,-56"/>
+<text text-anchor="middle" x="760" y="-233.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">복구 뒤</text>
+</g>
+<g id="node1" class="node">
+<title>s_se</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M135.5,-269.5C135.5,-269.5 27.5,-269.5 27.5,-269.5 22,-269.5 16.5,-264 16.5,-258.5 16.5,-258.5 16.5,-247.5 16.5,-247.5 16.5,-242 22,-236.5 27.5,-236.5 27.5,-236.5 135.5,-236.5 135.5,-236.5 141,-236.5 146.5,-242 146.5,-247.5 146.5,-247.5 146.5,-258.5 146.5,-258.5 146.5,-264 141,-269.5 135.5,-269.5"/>
+<text text-anchor="middle" x="81.5" y="-249.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">SEARCH</text>
+</g>
+<g id="node6" class="node">
+<title>FAULT</title>
+<path fill="#fdecec" stroke="#a22b32" stroke-width="1.2" d="M489,-172C489,-172 314,-172 314,-172 308,-172 302,-166 302,-160 302,-160 302,-126 302,-126 302,-120 308,-114 314,-114 314,-114 489,-114 489,-114 495,-114 501,-120 501,-126 501,-126 501,-160 501,-160 501,-166 495,-172 489,-172"/>
+<text text-anchor="middle" x="401.5" y="-146.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">FAULT</text>
+<text text-anchor="middle" x="401.5" y="-131.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">요청 취소 · 정지 · 팔 자세 복구</text>
+</g>
+<g id="edge1" class="edge">
+<title>s_se&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M137.37,-236.48C173.05,-225.52 220.49,-210.52 262,-196 280.83,-189.41 300.95,-181.96 319.85,-174.76"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="321.09,-176.91 326.76,-172.13 319.34,-172.34 321.09,-176.91"/>
+<text text-anchor="middle" x="224.5" y="-223.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">S7–S10</text>
+</g>
+<g id="node2" class="node">
+<title>s_pp</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M136,-214.5C136,-214.5 27,-214.5 27,-214.5 21.5,-214.5 16,-209 16,-203.5 16,-203.5 16,-192.5 16,-192.5 16,-187 21.5,-181.5 27,-181.5 27,-181.5 136,-181.5 136,-181.5 141.5,-181.5 147,-187 147,-192.5 147,-192.5 147,-203.5 147,-203.5 147,-209 141.5,-214.5 136,-214.5"/>
+<text text-anchor="middle" x="81.5" y="-194.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PATH_PLANNING</text>
+</g>
+<g id="edge2" class="edge">
+<title>s_pp&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M147.24,-186.8C189.55,-179.48 245.82,-169.75 294.57,-161.32"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="295.22,-163.7 301.7,-160.09 294.39,-158.87 295.22,-163.7"/>
+<text text-anchor="middle" x="224.5" y="-181.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">P5 · P8 · G2</text>
+</g>
+<g id="node3" class="node">
+<title>s_pt</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M135.5,-159.5C135.5,-159.5 27.5,-159.5 27.5,-159.5 22,-159.5 16.5,-154 16.5,-148.5 16.5,-148.5 16.5,-137.5 16.5,-137.5 16.5,-132 22,-126.5 27.5,-126.5 27.5,-126.5 135.5,-126.5 135.5,-126.5 141,-126.5 146.5,-132 146.5,-137.5 146.5,-137.5 146.5,-148.5 146.5,-148.5 146.5,-154 141,-159.5 135.5,-159.5"/>
+<text text-anchor="middle" x="81.5" y="-139.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PATH_TRACKING</text>
+</g>
+<g id="edge3" class="edge">
+<title>s_pt&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M146.85,-143C189.23,-143 245.72,-143 294.62,-143"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="294.78,-145.45 301.78,-143 294.78,-140.55 294.78,-145.45"/>
+<text text-anchor="middle" x="224.5" y="-146.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">K9 · K11 · G2</text>
+</g>
+<g id="node4" class="node">
+<title>s_pk</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M135.5,-104.5C135.5,-104.5 27.5,-104.5 27.5,-104.5 22,-104.5 16.5,-99 16.5,-93.5 16.5,-93.5 16.5,-82.5 16.5,-82.5 16.5,-77 22,-71.5 27.5,-71.5 27.5,-71.5 135.5,-71.5 135.5,-71.5 141,-71.5 146.5,-77 146.5,-82.5 146.5,-82.5 146.5,-93.5 146.5,-93.5 146.5,-99 141,-104.5 135.5,-104.5"/>
+<text text-anchor="middle" x="81.5" y="-84.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PICK</text>
+</g>
+<g id="edge4" class="edge">
+<title>s_pk&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M146.85,-99.13C189.23,-106.46 245.72,-116.23 294.62,-124.69"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="294.47,-127.15 301.78,-125.93 295.3,-122.32 294.47,-127.15"/>
+<text text-anchor="middle" x="224.5" y="-122.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">C10–C12</text>
+</g>
+<g id="node5" class="node">
+<title>s_pl</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M135.5,-49.5C135.5,-49.5 27.5,-49.5 27.5,-49.5 22,-49.5 16.5,-44 16.5,-38.5 16.5,-38.5 16.5,-27.5 16.5,-27.5 16.5,-22 22,-16.5 27.5,-16.5 27.5,-16.5 135.5,-16.5 135.5,-16.5 141,-16.5 146.5,-22 146.5,-27.5 146.5,-27.5 146.5,-38.5 146.5,-38.5 146.5,-44 141,-49.5 135.5,-49.5"/>
+<text text-anchor="middle" x="81.5" y="-29.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PLACE</text>
+</g>
+<g id="edge5" class="edge">
+<title>s_pl&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M137.37,-49.52C173.05,-60.48 220.49,-75.48 262,-90 280.83,-96.59 300.95,-104.04 319.85,-111.24"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="319.34,-113.66 326.76,-113.87 321.09,-109.09 319.34,-113.66"/>
+<text text-anchor="middle" x="224.5" y="-93.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">L2 · L6–L9</text>
+</g>
+<g id="node7" class="node">
+<title>d_se</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M814,-217.5C814,-217.5 706,-217.5 706,-217.5 700.5,-217.5 695,-212 695,-206.5 695,-206.5 695,-195.5 695,-195.5 695,-190 700.5,-184.5 706,-184.5 706,-184.5 814,-184.5 814,-184.5 819.5,-184.5 825,-190 825,-195.5 825,-195.5 825,-206.5 825,-206.5 825,-212 819.5,-217.5 814,-217.5"/>
+<text text-anchor="middle" x="760" y="-197.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">SEARCH (제자리)</text>
+</g>
+<g id="edge8" class="edge">
+<title>FAULT&#45;&gt;d_se</title>
+<path fill="none" stroke="#176b50" stroke-width="1.4" d="M501.33,-159.08C560.49,-168.7 634.33,-180.72 687.78,-189.41"/>
+<polygon fill="#176b50" stroke="#176b50" stroke-width="1.4" points="687.55,-191.86 694.85,-190.56 688.33,-187.02 687.55,-191.86"/>
+<text text-anchor="middle" x="594" y="-185.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#176b50">R1 빈손</text>
+</g>
+<g id="node8" class="node">
+<title>d_pp</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M813.5,-162C813.5,-162 706.5,-162 706.5,-162 700.5,-162 694.5,-156 694.5,-150 694.5,-150 694.5,-136 694.5,-136 694.5,-130 700.5,-124 706.5,-124 706.5,-124 813.5,-124 813.5,-124 819.5,-124 825.5,-130 825.5,-136 825.5,-136 825.5,-150 825.5,-150 825.5,-156 819.5,-162 813.5,-162"/>
+<text text-anchor="middle" x="760" y="-146.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">PATH_PLANNING</text>
+<text text-anchor="middle" x="760" y="-131.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">재활용함으로</text>
+</g>
+<g id="edge9" class="edge">
+<title>FAULT&#45;&gt;d_pp</title>
+<path fill="none" stroke="#176b50" stroke-width="1.4" d="M501.33,-143C560.3,-143 633.84,-143 687.24,-143"/>
+<polygon fill="#176b50" stroke="#176b50" stroke-width="1.4" points="687.31,-145.45 694.31,-143 687.31,-140.55 687.31,-145.45"/>
+<text text-anchor="middle" x="594" y="-146.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#176b50">R1 든 채</text>
+</g>
+<g id="node9" class="node">
+<title>d_up</title>
+<path fill="#fdecec" stroke="#a22b32" stroke-width="1.2" d="M821,-102C821,-102 699,-102 699,-102 693,-102 687,-96 687,-90 687,-90 687,-76 687,-76 687,-70 693,-64 699,-64 699,-64 821,-64 821,-64 827,-64 833,-70 833,-76 833,-76 833,-90 833,-90 833,-96 827,-102 821,-102"/>
+<text text-anchor="middle" x="760" y="-86.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">상위 SM FAULT (H5)</text>
+<text text-anchor="middle" x="760" y="-71.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">바퀴 컨트롤러 끔</text>
+</g>
+<g id="edge6" class="edge">
+<title>FAULT&#45;&gt;d_up</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M501.02,-119.83C514.42,-117.01 528.02,-114.31 541,-112 586.66,-103.87 638.07,-96.93 679.5,-91.87"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="679.93,-94.29 686.58,-91.01 679.34,-89.42 679.93,-94.29"/>
+<text text-anchor="middle" x="594" y="-128.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">R2–R4 복구 불가</text>
+<text text-anchor="middle" x="594" y="-115.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#a22b32">recoverable = false</text>
+</g>
+<g id="node10" class="node">
+<title>d_wait</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M1049,-102C1049,-102 943,-102 943,-102 937,-102 931,-96 931,-90 931,-90 931,-76 931,-76 931,-70 937,-64 943,-64 943,-64 1049,-64 1049,-64 1055,-64 1061,-70 1061,-76 1061,-76 1061,-90 1061,-90 1061,-96 1055,-102 1049,-102"/>
+<text text-anchor="middle" x="996" y="-86.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">하위 SM WAIT</text>
+<text text-anchor="middle" x="996" y="-71.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">context 유지</text>
+</g>
+<g id="edge7" class="edge">
+<title>d_up&#45;&gt;d_wait</title>
+<path fill="none" stroke="#586777" stroke-width="1.4" stroke-dasharray="1,5" d="M833.12,-83C861.84,-83 894.81,-83 923.47,-83"/>
+<polygon fill="#586777" stroke="#586777" stroke-width="1.4" points="923.66,-85.45 930.66,-83 923.66,-80.55 923.66,-85.45"/>
+<text text-anchor="middle" x="882" y="-86.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#586777">G1</text>
+</g>
+</g>
+</svg>
+</div>
+</section>
+
+<section class="panel" id="matrix">
+  <h2>5. 전이 행렬</h2>
+  <p class="lead">지금 상태(행)에서 다음 상태(열)로 가는 전이 행 ID를 모두 적었습니다. 빈칸은 갈 수 없는 경로입니다. 한 행이 가드에 따라 여러 칸에 나오기도 합니다(예: K5는 후진 뒤 할 일에 따라 PATH_PLANNING, SEARCH, DONE).</p>
+  <div class="table-wrap"><table class="matrix"><thead><tr><th>지금 상태 ↓ / 다음 상태 →</th><th>WAIT</th><th>SEARCH</th><th>PATH_<br>PLANNING</th><th>PATH_<br>TRACKING</th><th>PICK</th><th>PLACE</th><th>FAULT</th><th>DONE</th></tr></thead><tbody>
+<tr><th>WAIT</th><td class="mx global">G3</td><td class="mx go">W2 · W3</td><td class="mx go">W2</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx go">W1</td></tr>
+<tr><th>SEARCH</th><td class="mx global">G1 · G3</td><td class="mx empty"></td><td class="mx go">S1–S5</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">S7–S10</td><td class="mx go">S4 · S6</td></tr>
+<tr><th>PATH_PLANNING</th><td class="mx global">G1 · G3</td><td class="mx go">P3 · P7</td><td class="mx self">P2–P4 · P6 · P7</td><td class="mx go">P1</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">G2 · P5 · P7 · P8</td><td class="mx go">P4 · P7</td></tr>
+<tr><th>PATH_TRACKING</th><td class="mx global">G1 · G3</td><td class="mx go">K1 · K4 · K5 · K10</td><td class="mx go">K5–K8 · K10</td><td class="mx empty"></td><td class="mx go">K2</td><td class="mx go">K3</td><td class="mx fault">G2 · K9 · K11</td><td class="mx go">K5 · K10</td></tr>
+<tr><th>PICK</th><td class="mx global">G1 · G3</td><td class="mx go">C2 · C3 · C5 · C6 · C9</td><td class="mx go">C1 · C2 · C4–C6</td><td class="mx go">C7</td><td class="mx self">C8</td><td class="mx empty"></td><td class="mx fault">C10–C12</td><td class="mx empty"></td></tr>
+<tr><th>PLACE</th><td class="mx global">G1 · G3</td><td class="mx go">L1 · L5</td><td class="mx empty"></td><td class="mx go">L3 · L4</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">L2 · L6–L9</td><td class="mx empty"></td></tr>
+<tr><th>FAULT</th><td class="mx global">G1 · G3</td><td class="mx go">R1</td><td class="mx go">R1</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx fault">R2–R4 (머묾)</td><td class="mx empty"></td></tr>
+<tr><th>DONE</th><td class="mx global">G3</td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td><td class="mx empty"></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="hw">
+  <h2>6. 현재 상위 SM (Hardware) 상태도</h2>
+  <p class="lead">상태는 계획과 같습니다. 감시 항목과 래치, 서비스 세 개가 생겼습니다. FAULT에 들어가면 모든 action을 취소하고 바퀴 컨트롤러를 끕니다. 팔 토크는 유지합니다.</p>
+  <div class="chart"><svg role="img" style="width:100%;max-width:820pt;height:auto"
+ viewBox="0.00 0.00 819.64 250.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 246)">
+<title>G</title>
+<g id="node1" class="node">
+<title>start</title>
+<ellipse fill="#24313d" stroke="#5b6b7b" stroke-width="1.2" cx="4.32" cy="-126" rx="4.32" ry="4.32"/>
+</g>
+<g id="node3" class="node">
+<title>IDLE</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M193.64,-144C193.64,-144 123.64,-144 123.64,-144 117.64,-144 111.64,-138 111.64,-132 111.64,-132 111.64,-120 111.64,-120 111.64,-114 117.64,-108 123.64,-108 123.64,-108 193.64,-108 193.64,-108 199.64,-108 205.64,-114 205.64,-120 205.64,-120 205.64,-132 205.64,-132 205.64,-138 199.64,-144 193.64,-144"/>
+<text text-anchor="middle" x="158.64" y="-122.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">IDLE</text>
+</g>
+<g id="edge1" class="edge">
+<title>start&#45;&gt;IDLE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M8.79,-126C21.49,-126 66.69,-126 103.98,-126"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="104.32,-128.45 111.32,-126 104.32,-123.55 104.32,-128.45"/>
+</g>
+<g id="node2" class="node">
+<title>FAULT</title>
+<path fill="#fdecec" stroke="#a22b32" stroke-width="1.2" d="M799.64,-170C799.64,-170 729.64,-170 729.64,-170 723.64,-170 717.64,-164 717.64,-158 717.64,-158 717.64,-146 717.64,-146 717.64,-140 723.64,-134 729.64,-134 729.64,-134 799.64,-134 799.64,-134 805.64,-134 811.64,-140 811.64,-146 811.64,-146 811.64,-158 811.64,-158 811.64,-164 805.64,-170 799.64,-170"/>
+<text text-anchor="middle" x="764.64" y="-148.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">FAULT</text>
+</g>
+<g id="edge8" class="edge">
+<title>FAULT&#45;&gt;FAULT</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M747.4,-170.32C731.14,-196.14 736.89,-228 764.64,-228 790.23,-228 797.11,-200.92 785.29,-176.46"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="787.42,-175.25 781.88,-170.32 783.13,-177.63 787.42,-175.25"/>
+<text text-anchor="middle" x="764.64" y="-231" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> H7 리셋 거부</text>
+</g>
+<g id="edge7" class="edge">
+<title>FAULT&#45;&gt;IDLE</title>
+<path fill="none" stroke="#176b50" stroke-width="1.4" d="M717.5,-150.01C607.5,-145.28 330.28,-133.35 213.17,-128.3"/>
+<polygon fill="#176b50" stroke="#176b50" stroke-width="1.4" points="213.13,-125.85 206.03,-128 212.92,-130.75 213.13,-125.85"/>
+<text text-anchor="middle" x="474.64" y="-144" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#176b50"> H6 /hw/reset, 감시 정상</text>
+</g>
+<g id="edge5" class="edge">
+<title>IDLE&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M177.33,-144.16C195.41,-161.3 225.22,-185.85 256.64,-196 430.03,-252.03 488.53,-234.51 666.64,-196 687.41,-191.51 709.07,-182.19 726.64,-173.28"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="727.84,-175.42 732.92,-170.02 725.58,-171.07 727.84,-175.42"/>
+<text text-anchor="middle" x="474.64" y="-234" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#a22b32"> H4 감시 위반</text>
+</g>
+<g id="edge4" class="edge">
+<title>IDLE&#45;&gt;IDLE</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M146.57,-144.32C135.19,-170.14 139.21,-202 158.64,-202 176.4,-202 181.28,-175.38 173.3,-151.08"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="175.5,-149.98 170.71,-144.32 170.92,-151.73 175.5,-149.98"/>
+<text text-anchor="middle" x="158.64" y="-205" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> H2 시작 거부</text>
+</g>
+<g id="node4" class="node">
+<title>RUN</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M509.64,-36C509.64,-36 439.64,-36 439.64,-36 433.64,-36 427.64,-30 427.64,-24 427.64,-24 427.64,-12 427.64,-12 427.64,-6 433.64,0 439.64,0 439.64,0 509.64,0 509.64,0 515.64,0 521.64,-6 521.64,-12 521.64,-12 521.64,-24 521.64,-24 521.64,-30 515.64,-36 509.64,-36"/>
+<text text-anchor="middle" x="474.64" y="-14.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">RUN</text>
+</g>
+<g id="edge2" class="edge">
+<title>IDLE&#45;&gt;RUN</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M205.97,-110.06C263.3,-90.35 360.68,-56.85 420.84,-36.16"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="421.81,-38.42 427.63,-33.83 420.21,-33.79 421.81,-38.42"/>
+<text text-anchor="middle" x="312.14" y="-94" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> H1 /hw/start, 감시 정상</text>
+</g>
+<g id="edge6" class="edge">
+<title>RUN&#45;&gt;FAULT</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M521.76,-30.79C561.31,-42.61 619.25,-61.94 666.64,-86 690.79,-98.26 716.02,-115.59 734.7,-129.42"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="733.69,-131.73 740.77,-133.96 736.63,-127.8 733.69,-131.73"/>
+<text text-anchor="middle" x="624.14" y="-100" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#a22b32"> H4 감시 위반</text>
+<text text-anchor="middle" x="624.14" y="-89" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#a22b32"> H5 미션 복구 불가</text>
+</g>
+<g id="edge3" class="edge">
+<title>RUN&#45;&gt;IDLE</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M427.41,-11.71C381.92,-7.55 311.5,-6.67 256.64,-31 222.42,-46.18 193.33,-79.08 176.17,-101.88"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="174.04,-100.64 171.86,-107.73 177.99,-103.55 174.04,-100.64"/>
+<text text-anchor="middle" x="312.14" y="-34" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="10.00" fill="#24313d"> H3 /hw/stop</text>
+</g>
+</g>
+</svg>
+</div>
+  <h3>감시 항목</h3>
+  <div class="table-wrap"><table class=""><thead><tr><th>항목</th><th>FAULT 조건</th><th>코드</th><th>언제 보나</th></tr></thead><tbody>
+<tr><td>토픽</td><td><code>/scan</code> · <code>/odom</code> · <code>/joint_states</code> 0.5 s 무수신</td><td>H05</td><td>항상</td></tr>
+<tr><td>컨트롤러</td><td>필수 컨트롤러 4개 중 하나라도 active 아님</td><td>H05</td><td>항상</td></tr>
+<tr><td>배터리</td><td>10 s 중앙값 &lt; 11.0 V (11.2 V 미만은 경고만)</td><td>H04</td><td>항상</td></tr>
+<tr><td>비상 정지</td><td><code>/estop</code> 수신</td><td>H07</td><td>항상, 리셋까지 유지</td></tr>
+<tr><td>위치 추정</td><td><code>map → odom</code> 0.5 s 넘게 오래됨, 또는 0.2 s 넘게 미래(시계 차)</td><td>H06</td><td>시작할 때와 RUN</td></tr>
+<tr><td>손목 카메라</td><td>미션이 SEARCH · PICK · PLACE일 때 1 s 무수신</td><td>H03</td><td>RUN. <b>지금 꺼짐</b></td></tr>
+<tr><td>미션</td><td><code>/mission/state</code>가 FAULT이고 <code>recoverable = false</code></td><td>미션의 코드</td><td>RUN</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="states">
+  <h2>7. 상태별 동작</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>상태</th><th>기존 계획</th><th>들어갈 때 하는 일 (현재)</th><th>끝나면 (주요 전이)</th></tr></thead><tbody>
+<tr><td><b>WAIT</b></td><td><span class="tag add">추가</span> 없음</td><td>없음. 상위 RUN을 기다림</td><td>SEARCH(W3). 든 채면 PATH_PLANNING(W2). 이미 다 넣었으면 DONE(W1)</td></tr>
+<tr><td><b>SEARCH</b></td><td>Search</td><td>팔 관측 자세 → joint1 5단계마다 <code>Detect</code> → <code>map</code>에 등록 → 주행 자세</td><td>물체 있음 → PATH_PLANNING(S1). 없음 → 다음 탐색 지점(S5) 또는 DONE(S6). 카메라 자세 실패 → FAULT(S7)</td></tr>
+<tr><td><b>PATH_PLANNING</b></td><td>Path planning</td><td>(<code>unstick</code>이면 먼저 Spin) → Nav2 <code>ComputePathToPose</code> → 경로 위 footprint 검사</td><td>PATH_TRACKING(P1). 실패하면 접근 방향을 바꿔 다시(P2). 3방향 다 실패: 물체·탐색 지점은 건너뜀(P3·P4), 재활용함은 FAULT(P5)</td></tr>
+<tr><td><b>PATH_TRACKING</b></td><td>Path tracking</td><td><code>FollowPath</code> NORMAL → 남은 0.30 m부터 APPROACH. RETREAT면 <code>BackUp</code> 0.20 m. 막힘 감시</td><td>task로 갈림: PICK(K2), PLACE(K3), SEARCH(K1·K4), 후진 끝(K5). 막힘은 재계획 2회(K6–K8), 그 뒤 FAULT(K9)</td></tr>
+<tr><td><b>PICK</b></td><td>Pick</td><td>정지 대기 → 다시 관측 → 집기 가능 검사 → <code>ExecutePick</code> → 그리퍼 확인 → 운반 자세</td><td>집음 → 후진(C7). 빈손 → 다시 집기 3회(C8). 닿지 않음 → 재접근(C1). 잡기 불가 → 다른 방향(C4)</td></tr>
+<tr><td><b>PLACE</b></td><td>Place</td><td>그리퍼 확인 → 재활용함 종류 확인 → <code>ExecutePlace</code> → 주행 자세</td><td>넣음 → 후진(L3·L4). 밖으로 떨어짐 → SEARCH(L5)</td></tr>
+<tr><td><b>FAULT</b></td><td>FAULT</td><td>요청 모두 취소, 차체 정지, 팔을 운반 자세(든 채) 또는 주행 자세로</td><td>복구되면 SEARCH 또는 재활용함으로 PATH_PLANNING(R1). 못 하면 머물고 상위 FAULT로(R2–R4 → H5)</td></tr>
+<tr><td><b>DONE</b></td><td><span class="tag add">추가</span> 없음</td><td>팔 주행 자세, 결과 보고</td><td><code>/mission/reset</code>(G3)만 받음</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="faults">
+  <h2>8. FAULT 코드: 기존 계획과 현재</h2>
+  <p class="lead">계획에서는 F 코드를 Planning Master가 보고하고, 하위 SM이 재시도할지 상위로 올릴지 정한다고만 했습니다. 지금은 <b>F 코드 대부분이 FAULT 상태를 거치지 않고</b> 다른 전이로 처리됩니다. FAULT 뒤에는 F 코드이고 미션 중 고장이 3회 이내면 복구해서 돌아옵니다(R1). H 코드, F30, 4번째 고장은 상위로 올립니다(R2).</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>코드</th><th>의미</th><th>기존 계획</th><th>현재 처리 (행)</th><th>FAULT 상태로 가나</th></tr></thead><tbody>
+<tr><td>H01</td><td>모터 무응답</td><td>상위 FAULT</td><td>실행기 결과로 오면 하위 FAULT → 복구 안 함 → 상위 FAULT (C10·L7 → R2 → H5). 상위 SM이 직접 감지하지는 않음</td><td>예</td></tr>
+<tr><td>H02</td><td>모터 과부하·과열</td><td>상위 FAULT</td><td>H01과 같음</td><td>예</td></tr>
+<tr><td>H03</td><td>카메라 프레임 끊김</td><td>상위 FAULT</td><td>상위 SM 감시(지금 <code>camera.enabled: false</code>). <code>Detect</code> 결과로 오면 S10</td><td>예</td></tr>
+<tr><td>H04</td><td>배터리 낮음</td><td>상위 FAULT</td><td>상위 SM 감시 (10 s 중앙값 &lt; 11.0 V)</td><td>예</td></tr>
+<tr><td>H05 <span class="tag add">추가</span></td><td>토픽 끊김, 컨트롤러 비활성</td><td>–</td><td>상위 SM 감시</td><td>예</td></tr>
+<tr><td>H06 <span class="tag add">추가</span></td><td><code>map → odom</code> 오래됨, PC–Pi 시계 차</td><td>–</td><td>상위 SM 감시</td><td>예</td></tr>
+<tr><td>H07 <span class="tag add">추가</span></td><td>비상 정지 <code>/estop</code></td><td>–</td><td>상위 SM 감시, 리셋까지 유지</td><td>예</td></tr>
+<tr><td>F10</td><td>물체 없음</td><td>하위 처리</td><td>다음 탐색 지점(S5). 없으면 DONE(S6)</td><td><b>아니오</b></td></tr>
+<tr><td>F11</td><td>종류 불확실</td><td>하위 처리</td><td>가까이 가서 다시 보기 2회(S3 → K1), 그 뒤 건너뜀(S4)</td><td><b>아니오</b></td></tr>
+<tr><td>F12 <span class="tag add">추가</span></td><td>카메라 자세를 못 구함</td><td>–</td><td>FAULT (S7, 시간 초과 S8)</td><td>예</td></tr>
+<tr><td>F20</td><td>잡기 불가</td><td>하위 처리</td><td>다른 방향에서 접근(C4). 3방향 뒤 건너뜀(C5)</td><td><b>아니오</b></td></tr>
+<tr><td>F21</td><td>잡기 실패 (빈손)</td><td>3회까지 재시도</td><td>다시 집기 3회(C8), 그 뒤 건너뛰고 SEARCH(C9)</td><td><b>아니오</b></td></tr>
+<tr><td>F22</td><td>운반 중 떨어뜨림</td><td>하위 처리</td><td>FAULT (G2, L6)</td><td>예</td></tr>
+<tr><td>F30</td><td>놓기 불가</td><td>하위 처리</td><td>설정 좌표 재활용함이면 FAULT 후 복구 안 함(L2 → R2). 검출한 재활용함이면 지우고 다시 찾기(L1)</td><td>설정일 때만</td></tr>
+<tr><td>F31</td><td>놓기 실패 (밖으로 떨어짐)</td><td>하위 처리</td><td>떨어진 물체를 새로 등록하고 SEARCH(L5)</td><td><b>아니오</b></td></tr>
+<tr><td>F40</td><td>경로 없음</td><td>하위 처리</td><td>물체·탐색 지점은 건너뜀(P3·P4). 재활용함만 FAULT(P5)</td><td>재활용함만</td></tr>
+<tr><td>F41</td><td>추종 실패·막힘</td><td>하위 처리</td><td>회전 빼내기 + 재계획 2회(K6–K8), 그 뒤 FAULT(K9)</td><td>예</td></tr>
+<tr><td>F90 <span class="tag add">추가</span></td><td>모듈 오류, 집기·놓기 시간 초과</td><td>–</td><td>재시도 없이 FAULT</td><td>예</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="lines">
+  <h2>9. 상태 줄: 기존 계획과 현재</h2>
+  <p class="lead">상태 문장(VLM 또는 템플릿)이 읽는 <code>MissionState.state_line</code>입니다. 상태 문장 실험에서 쓴 APPROACH · ERROR는 지금 상태 이름이 아닙니다(APPROACH → PATH_TRACKING의 mode, ERROR → FAULT).</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>상태</th><th>기존 계획 (팀 초안)</th><th>현재 코드가 내는 줄</th><th>차이</th></tr></thead><tbody>
+<tr><td>WAIT</td><td>–</td><td><code>State: WAIT | hw: IDLE | placed: 0/3</code></td><td><span class="tag add">추가</span></td></tr>
+<tr><td>SEARCH</td><td><code>State: SEARCH | step: 3/8 | found: can, carton</code></td><td><code>State: SEARCH | step: 3/5 | found: can, carton | placed: 0/3</code></td><td>단계 수 5(기본)</td></tr>
+<tr><td>PATH_PLANNING</td><td>–</td><td><code>State: PATH_PLANNING | task: object | object: can | attempt: 1 | placed: 0/3</code></td><td><span class="tag add">추가</span></td></tr>
+<tr><td>PATH_TRACKING</td><td>–</td><td><code>State: PATH_TRACKING | task: bin | bin: plastic | mode: approach | placed: 1/3</code></td><td><span class="tag add">추가</span> 상태 문장 실험의 APPROACH는 여기의 <code>mode</code></td></tr>
+<tr><td>PICK</td><td><code>State: PICK | object: can | target: 0.24 m, left 12 deg | attempt: 1</code></td><td><code>State: PICK | object: can | attempt: 1 | placed: 0/3</code></td><td><span class="tag warn">주의</span> <code>target</code>(거리·각도) 없음</td></tr>
+<tr><td>PLACE</td><td><code>State: PLACE | object: bottle | bin: plastic</code></td><td><code>State: PLACE | object: bottle | bin: plastic | placed: 0/3</code></td><td>같음</td></tr>
+<tr><td>FAULT</td><td><code>State: FAULT | code: F21 | in: PICK | object: can</code></td><td><code>State: FAULT | code: F41 | in: PATH_TRACKING | placed: 1/3</code></td><td><span class="tag warn">주의</span> <code>object</code> 없음. 복구 불가면 <code>| not recoverable</code>. F21은 이제 FAULT로 가지 않아 계획의 예는 안 나옴</td></tr>
+<tr><td>DONE</td><td>–</td><td><code>State: DONE | placed: 3/3</code></td><td><span class="tag add">추가</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="htmldiff">
+  <h2>10. 기존 전이표 HTML과 현재 코드가 다른 행</h2>
+  <p class="lead">기존 전이표(<code>state-machine-transitions.html</code>)는 대부분 코드와 같습니다. 다른 곳만 모았습니다.</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>행</th><th>기존 전이표 HTML (12-03)</th><th>현재 코드</th><th>구분</th></tr></thead><tbody>
+<tr><td>S10</td><td>없음</td><td>search 결과에 H 코드(H03 카메라 끊김)가 오면 F90으로 바꾸지 않고 그 코드로 FAULT. 복구 안 함(R2)</td><td><span class="tag add">추가</span></td></tr>
+<tr><td>S9</td><td><code>search.error</code> → F90</td><td>search가 예상 밖 코드를 내도 F90</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>C4 · C5</td><td>검사 단계의 CANNOT_GRASP만</td><td>실행 단계에서 실행기가 F20을 내도 같은 처리</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>C12</td><td><code>pick.error</code> → F90</td><td>검사 실패인데 이유 없음, 실패인데 쓸 코드 없음(D4)도 F90</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>L9</td><td><code>place.error</code> → F90</td><td>실패인데 쓸 코드 없음도 F90</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>L1 · L2</td><td>BIN_NOT_SEEN 또는 CLASS_MISMATCH</td><td>BIN_NOT_SEEN 검사는 아직 없음. 지금은 CLASS_MISMATCH만 옴</td><td><span class="tag warn">주의</span></td></tr>
+<tr><td>G2</td><td>PATH_PLANNING · PATH_TRACKING에서 <code>grip.lost</code></td><td><code>holding</code>일 때만. 그리퍼가 0.5 s 넘게 닫힌 값이면 발생</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>H4</td><td>감시 위반 (H01–H06)</td><td>상위 SM이 직접 보는 것은 H03(꺼짐) · H04 · H05 · H06 · <b>H07</b>. H01 · H02는 실행기 결과로만 옴</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>H2 · H7</td><td>하나라도 비정상이면 거부</td><td>한 번도 데이터를 못 받은 항목(준비 안 됨)도 거부. 고장으로는 보지 않음</td><td><span class="tag chg">변경</span></td></tr>
+<tr><td>FAULT 중 감시</td><td>–</td><td>바퀴 컨트롤러를 끄므로 <code>/odom</code>은 FAULT·리셋 검사에서 빼고, 리셋 때 타이머를 새로 시작</td><td><span class="tag add">추가</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="todo">
+  <h2>11. 상태와 관련해 남은 일</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>항목</th><th>지금</th><th>영향</th></tr></thead><tbody>
+<tr><td>탐색 지점 (<code>viewpoints</code>)</td><td>설정에 없음</td><td>첫 SEARCH에서 못 찾으면 바로 DONE(S6)</td></tr>
+<tr><td>재활용함 좌표 (<code>bin_poses</code>)</td><td>설정에 없음</td><td>물체를 든 뒤 재활용함부터 찾으러 SEARCH로 감. 든 물체가 카메라를 가릴 수 있음</td></tr>
+<tr><td>운반 자세</td><td>주행 자세와 같음 (미정)</td><td>든 채 주행할 때 footprint가 맞는지 모름</td></tr>
+<tr><td>손목 카메라 감시 (H03)</td><td>꺼짐</td><td>실물에서 카메라를 쓰기 시작하면 켬</td></tr>
+<tr><td>모터 고장 (H01 · H02)</td><td>상위 SM이 감지하지 않음</td><td>실행기나 드라이버가 알려 줘야 함</td></tr>
+<tr><td>상태 줄 키</td><td>위 표</td><td>상태 문장 템플릿·학습 데이터를 만들기 전에 팀에서 확정 (PICK의 target 등)</td></tr>
+<tr><td>실물 시험</td><td>mock 시험만 통과</td><td>상위 SM 실물 시험(H1–H7), 주행 연결부터</td></tr>
+</tbody></table></div>
+</section>
+</div>
+
+<div class="tabpanel" id="tab-flow" role="tabpanel" aria-labelledby="t-flow" hidden>
+<section class="panel" id="f-top">
+  <p class="lead"><b>1단계 확정안 (2026-12-04).</b> 결정은 10절, 메시지 · action은 <code>logicat_interfaces</code>에 반영했습니다. 운영안은 <code>docs/mission-bin-first-plan.md</code> 1–4절입니다. 지금 상태 기계를 최대한 다시 씁니다. 주행 · 집기 · 놓기 상태와 task 방식은 그대로 두고, 미션 단계(phase) 5개 · 상태 3개 · task 2개를 더합니다. N번호는 구현할 때 행 ID와 시험 이름으로 씁니다. [D번호]는 10절의 결정입니다(D1–D8은 기존 설계 문서에 있음).</p>
+  <div class="cards">
+    <div><b>미션 단계 (phase)</b><span class="num">5</span><span>전진 · 함 확인 · 수거 · 탐색 · 복귀</span></div>
+    <div><b>하위 SM 상태</b><span class="num"><s>8</s> → 11</span><span>CLEAR_PATH · BIN_CHECK · EXPLORE</span></div>
+    <div><b>task</b><span class="num"><s>4</s> → 6</span><span>BIN_VIEW · HOME</span></div>
+    <div><b>물체 상태</b><span class="num"><s>5</s> → 8</span><span>MISSING · CLEARING · RELOCATED</span></div>
+    <div><b>새 전이</b><span class="num">19</span><span>N1–N19, 기존 행 6곳 수정</span></div>
+    <div><b>결정</b><span class="num">12 + 2</span><span>미정 2: D16 팔 자세, D20 태그 값</span></div>
+  </div>
+  <nav>
+    <a href="#f-phase">단계 흐름</a><a href="#f-map">운영 단계 대응</a><a href="#f-flow">상태 흐름도</a><a href="#f-states">상태 목록</a><a href="#f-trans">전이표</a>
+    <a href="#f-obj">물체 · 함 상태</a><a href="#f-done">종료 조건</a><a href="#f-cfg">설정 형식</a><a href="#f-iface">인터페이스</a><a href="#f-dec">결정 사항</a><a href="#f-next">다음 순서</a>
+  </nav>
+</section>
+
+<section class="panel" id="f-phase">
+  <h2>1. 미션 단계 흐름</h2>
+  <p class="lead">미션 단계(phase)는 상태가 아니라 상태 기계 context의 값입니다. 같은 주행 · 집기 · 놓기 상태를 단계마다 다시 쓰고, 다음 목표를 고를 때 단계를 봅니다. 초록은 새로 생기는 단계입니다.</p>
+  <div class="chart"><svg role="img" style="width:100%;max-width:1259pt;height:auto"
+ viewBox="0.00 0.00 1259.00 115.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 111)">
+<title>G</title>
+<g id="node1" class="node">
+<title>w</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M96,-63C96,-63 12,-63 12,-63 6,-63 0,-57 0,-51 0,-51 0,-25 0,-25 0,-19 6,-13 12,-13 12,-13 96,-13 96,-13 102,-13 108,-19 108,-25 108,-25 108,-51 108,-51 108,-57 102,-63 96,-63"/>
+<text text-anchor="middle" x="54" y="-41.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">WAIT</text>
+<text text-anchor="middle" x="54" y="-26.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">시작</text>
+</g>
+<g id="node2" class="node">
+<title>a</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M272,-63C272,-63 166,-63 166,-63 160,-63 154,-57 154,-51 154,-51 154,-25 154,-25 154,-19 160,-13 166,-13 166,-13 272,-13 272,-13 278,-13 284,-19 284,-25 284,-25 284,-51 284,-51 284,-57 278,-63 272,-63"/>
+<text text-anchor="middle" x="219" y="-41.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">① 함 방향 전진</text>
+<text text-anchor="middle" x="219" y="-26.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">길 확보 · 물체 기록</text>
+</g>
+<g id="edge1" class="edge">
+<title>w&#45;&gt;a</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M108.37,-38C120.67,-38 133.95,-38 146.87,-38"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="147,-40.45 154,-38 147,-35.55 147,-40.45"/>
+<text text-anchor="middle" x="131" y="-41.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N1</text>
+</g>
+<g id="node3" class="node">
+<title>b</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M454,-63C454,-63 362,-63 362,-63 356,-63 350,-57 350,-51 350,-51 350,-25 350,-25 350,-19 356,-13 362,-13 362,-13 454,-13 454,-13 460,-13 466,-19 466,-25 466,-25 466,-51 466,-51 466,-57 460,-63 454,-63"/>
+<text text-anchor="middle" x="408" y="-41.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">② 함 확인 · 투입</text>
+<text text-anchor="middle" x="408" y="-26.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">AprilTag로 재질</text>
+</g>
+<g id="edge2" class="edge">
+<title>a&#45;&gt;b</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M284.09,-38C303.03,-38 323.76,-38 342.71,-38"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="342.88,-40.45 349.88,-38 342.88,-35.55 342.88,-40.45"/>
+<text text-anchor="middle" x="317" y="-54.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N8</text>
+<text text-anchor="middle" x="317" y="-41.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> 함 도착</text>
+</g>
+<g id="node4" class="node">
+<title>c</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M664,-63C664,-63 566,-63 566,-63 560,-63 554,-57 554,-51 554,-51 554,-25 554,-25 554,-19 560,-13 566,-13 566,-13 664,-13 664,-13 670,-13 676,-19 676,-25 676,-25 676,-51 676,-51 676,-57 670,-63 664,-63"/>
+<text text-anchor="middle" x="615" y="-34.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">③ 기록 물체 수거</text>
+</g>
+<g id="edge3" class="edge">
+<title>b&#45;&gt;c</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M466.1,-38C491.12,-38 520.66,-38 546.73,-38"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="546.98,-40.45 553.98,-38 546.98,-35.55 546.98,-40.45"/>
+<text text-anchor="middle" x="510" y="-54.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N11</text>
+<text text-anchor="middle" x="510" y="-41.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> 함 3개 확정</text>
+</g>
+<g id="node5" class="node">
+<title>e</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M871,-107C871,-107 780,-107 780,-107 774,-107 768,-101 768,-95 768,-95 768,-69 768,-69 768,-63 774,-57 780,-57 780,-57 871,-57 871,-57 877,-57 883,-63 883,-69 883,-69 883,-95 883,-95 883,-101 877,-107 871,-107"/>
+<text text-anchor="middle" x="825.5" y="-85.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">④ Frontier 탐색</text>
+<text text-anchor="middle" x="825.5" y="-70.8" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">못 찾은 종류만</text>
+</g>
+<g id="edge5" class="edge">
+<title>c&#45;&gt;e</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M676.03,-50.67C702.53,-56.26 733.72,-62.84 760.65,-68.53"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="760.4,-70.98 767.76,-70.03 761.42,-66.18 760.4,-70.98"/>
+<text text-anchor="middle" x="722" y="-82.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N16</text>
+<text text-anchor="middle" x="722" y="-69.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> 못 찾은 종류</text>
+</g>
+<g id="node6" class="node">
+<title>r</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M1077,-50C1077,-50 993,-50 993,-50 987,-50 981,-44 981,-38 981,-38 981,-12 981,-12 981,-6 987,0 993,0 993,0 1077,0 1077,0 1083,0 1089,-6 1089,-12 1089,-12 1089,-38 1089,-38 1089,-44 1083,-50 1077,-50"/>
+<text text-anchor="middle" x="1035" y="-21.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">⑤ 출발점 복귀</text>
+</g>
+<g id="edge4" class="edge">
+<title>c&#45;&gt;r</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M676.01,-25.81C703.85,-20.76 737.48,-15.49 768,-13 838.55,-7.24 919.87,-12.66 973.84,-17.95"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="973.73,-20.4 980.94,-18.66 974.21,-15.53 973.73,-20.4"/>
+<text text-anchor="middle" x="825.5" y="-29.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N15</text>
+<text text-anchor="middle" x="825.5" y="-16.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> 3개 투입</text>
+</g>
+<g id="edge6" class="edge">
+<title>e&#45;&gt;c</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M797.03,-56.71C777.61,-38.82 755,-18 755,-18 732.37,-9.15 706.29,-10.22 682.88,-14.83"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="682.37,-12.44 676.03,-16.3 683.39,-17.23 682.37,-12.44"/>
+<text text-anchor="middle" x="722" y="-34.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N17</text>
+<text text-anchor="middle" x="722" y="-21.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> 새 물체</text>
+</g>
+<g id="edge7" class="edge">
+<title>e&#45;&gt;r</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M883.2,-66.42C911.42,-58.67 945.52,-49.3 974.16,-41.44"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="974.83,-43.79 980.93,-39.58 973.54,-39.07 974.83,-43.79"/>
+<text text-anchor="middle" x="932" y="-77.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N18</text>
+<text text-anchor="middle" x="932" y="-64.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> frontier 없음</text>
+</g>
+<g id="node7" class="node">
+<title>d</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M1239,-50C1239,-50 1155,-50 1155,-50 1149,-50 1143,-44 1143,-38 1143,-38 1143,-12 1143,-12 1143,-6 1149,0 1155,0 1155,0 1239,0 1239,0 1245,0 1251,-6 1251,-12 1251,-12 1251,-38 1251,-38 1251,-44 1245,-50 1239,-50"/>
+<text text-anchor="middle" x="1197" y="-21.3" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.00">DONE</text>
+</g>
+<g id="edge8" class="edge">
+<title>r&#45;&gt;d</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M1089.28,-25C1104.12,-25 1120.35,-25 1135.57,-25"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="1135.96,-27.45 1142.95,-25 1135.95,-22.55 1135.96,-27.45"/>
+<text text-anchor="middle" x="1116" y="-28.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00" fill="#24313d"> N19</text>
+</g>
+</g>
+</svg>
+</div>
+</section>
+
+<section class="panel" id="f-map">
+  <h2>2. 운영 단계 → 상태 기계</h2>
+  <p class="lead">팀 운영안의 9단계가 상태 기계의 어디에 해당하는지입니다.</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>순서</th><th>운영 단계 (팀 운영안)</th><th>미션 단계</th><th>상태 기계에서</th><th>지금 코드와 비교</th></tr></thead><tbody>
+<tr><td>1</td><td>로봇 시작</td><td>–</td><td>WAIT. 첫 RUN에서 출발점 기록</td><td>출발점 기록 <span class="tag add">추가</span></td></tr>
+<tr><td>2</td><td>함 방향으로 길 확보 · 탐색</td><td>① ADVANCE</td><td>PATH_PLANNING · PATH_TRACKING (task <b>BIN_VIEW</b>) + 주행 중 검출</td><td>task <span class="tag add">추가</span> 주행 중 검출 <span class="tag add">추가</span><br>지금은 SEARCH에서 멈춰 서서 팔로 스캔</td></tr>
+<tr><td>3</td><td>경로 방해 물체 처리</td><td>① ADVANCE</td><td><b>CLEAR_PATH</b> (<code>RelocateObject</code> 한 번 호출, 담당 별도)</td><td>상태 <span class="tag add">추가</span></td></tr>
+<tr><td>4</td><td>함까지 계속 이동</td><td>① ADVANCE</td><td>PATH_TRACKING. 3종이 다 보이면 OBJECT → PICK → 후진 뒤 이어서 감</td><td>기존 상태 다시 씀</td></tr>
+<tr><td>5</td><td>함 재질 확인</td><td>② BINS</td><td><b>BIN_CHECK</b> (AprilTag ID → 재질)</td><td>상태 <span class="tag add">추가</span><br>지금은 설정 파일이나 검출로 함 종류를 앎</td></tr>
+<tr><td>6</td><td>운반 중인 물체 투입</td><td>② BINS</td><td>task BIN → PLACE → 후진</td><td>기존 그대로</td></tr>
+<tr><td>7</td><td>기록된 물체 수거 · 분류</td><td>③ COLLECT</td><td>OBJECT → PICK → 후진 → BIN → PLACE → 후진</td><td>기존 흐름 그대로</td></tr>
+<tr><td>8</td><td>Frontier 탐색</td><td>④ EXPLORE</td><td><b>EXPLORE</b> (explore_lite, 입력 = 탐색 지도)</td><td>상태 <span class="tag add">추가</span><br>지금은 탐색 지점(task SEARCH_VIEWPOINT)</td></tr>
+<tr><td>9</td><td>출발점 복귀</td><td>⑤ RETURN</td><td>task <b>HOME</b> → DONE</td><td>task <span class="tag add">추가</span><br>DONE은 복귀한 뒤로</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-flow">
+  <h2>3. 상태 흐름도</h2>
+  <p class="lead">단계별로 묶었습니다. 같은 상태가 task에 따라 여러 번 나옵니다. 경로 실패 · 막힘 · 집기 실패 같은 기존 처리(P · K · C · L 행)는 그림에서 뺐습니다.</p>
+  <div class="legend"><span><i style="background:#eaf2fb;border-color:#5b6b7b"></i>기존 그대로</span><span><i style="background:#fff4dc;border-color:#b07400"></i>기존 상태, 새 task · 역할</span><span><i style="background:#e3f4ec;border-color:#176b50"></i>새 상태</span><span><em style="border-color:#7b8794;border-top-style:dashed"></em>재시도 · 돌아가기</span><span><em style="border-color:#a22b32;border-top-style:dashed"></em>FAULT로</span></div>
+  <div class="chart"><svg role="img" style="width:100%;max-width:814pt;height:auto"
+ viewBox="0.00 0.00 814.00 1029.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 1025)">
+<title>G</title>
+<g id="clust1" class="cluster">
+<title>cluster_a</title>
+<path fill="transparent" stroke="#c9d3dc" d="M20,-692C20,-692 397,-692 397,-692 403,-692 409,-698 409,-704 409,-704 409,-934 409,-934 409,-940 403,-946 397,-946 397,-946 20,-946 20,-946 14,-946 8,-940 8,-934 8,-934 8,-704 8,-704 8,-698 14,-692 20,-692"/>
+<text text-anchor="middle" x="208.5" y="-931.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00" fill="#425365">① 함 방향 전진 (ADVANCE)</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_b</title>
+<path fill="transparent" stroke="#c9d3dc" d="M90,-421C90,-421 482,-421 482,-421 488,-421 494,-427 494,-433 494,-433 494,-663 494,-663 494,-669 488,-675 482,-675 482,-675 90,-675 90,-675 84,-675 78,-669 78,-663 78,-663 78,-433 78,-433 78,-427 84,-421 90,-421"/>
+<text text-anchor="middle" x="286" y="-660.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00" fill="#425365">② 함 확인 · 투입 (BINS)</text>
+</g>
+<g id="clust3" class="cluster">
+<title>cluster_c</title>
+<path fill="transparent" stroke="#c9d3dc" d="M298,-196C298,-196 494,-196 494,-196 500,-196 506,-202 506,-208 506,-208 506,-392 506,-392 506,-398 500,-404 494,-404 494,-404 298,-404 298,-404 292,-404 286,-398 286,-392 286,-392 286,-208 286,-208 286,-202 292,-196 298,-196"/>
+<text text-anchor="middle" x="396" y="-389.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00" fill="#425365">③ 기록 물체 수거 (COLLECT)</text>
+</g>
+<g id="clust4" class="cluster">
+<title>cluster_e</title>
+<path fill="transparent" stroke="#c9d3dc" d="M526,-196C526,-196 702,-196 702,-196 708,-196 714,-202 714,-208 714,-208 714,-262 714,-262 714,-268 708,-274 702,-274 702,-274 526,-274 526,-274 520,-274 514,-268 514,-262 514,-262 514,-208 514,-208 514,-202 520,-196 526,-196"/>
+<text text-anchor="middle" x="614" y="-259.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00" fill="#425365">④ Frontier 탐색 (EXPLORE)</text>
+</g>
+<g id="clust5" class="cluster">
+<title>cluster_r</title>
+<path fill="transparent" stroke="#c9d3dc" d="M515,-8C515,-8 713,-8 713,-8 719,-8 725,-14 725,-20 725,-20 725,-156 725,-156 725,-162 719,-168 713,-168 713,-168 515,-168 515,-168 509,-168 503,-162 503,-156 503,-156 503,-20 503,-20 503,-14 509,-8 515,-8"/>
+<text text-anchor="middle" x="614" y="-153.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00" fill="#425365">⑤ 출발점 복귀 (RETURN)</text>
+</g>
+<g id="node1" class="node">
+<title>wait</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M280.5,-1021C280.5,-1021 131.5,-1021 131.5,-1021 125.5,-1021 119.5,-1015 119.5,-1009 119.5,-1009 119.5,-993 119.5,-993 119.5,-987 125.5,-981 131.5,-981 131.5,-981 280.5,-981 280.5,-981 286.5,-981 292.5,-987 292.5,-993 292.5,-993 292.5,-1009 292.5,-1009 292.5,-1015 286.5,-1021 280.5,-1021"/>
+<text text-anchor="middle" x="206" y="-1004.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">WAIT</text>
+<text text-anchor="middle" x="206" y="-990.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">첫 RUN: 출발점 기록</text>
+</g>
+<g id="node2" class="node">
+<title>a_pp</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M280.5,-916C280.5,-916 131.5,-916 131.5,-916 125.5,-916 119.5,-910 119.5,-904 119.5,-904 119.5,-888 119.5,-888 119.5,-882 125.5,-876 131.5,-876 131.5,-876 280.5,-876 280.5,-876 286.5,-876 292.5,-882 292.5,-888 292.5,-888 292.5,-904 292.5,-904 292.5,-910 286.5,-916 280.5,-916"/>
+<text text-anchor="middle" x="206" y="-899.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">PATH_PLANNING</text>
+<text text-anchor="middle" x="206" y="-885.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">task BIN_VIEW</text>
+</g>
+<g id="edge1" class="edge">
+<title>wait&#45;&gt;a_pp</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M206,-980.63C206,-964.51 206,-941.41 206,-923.57"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="208.45,-923.29 206,-916.29 203.55,-923.29 208.45,-923.29"/>
+<text text-anchor="middle" x="215.5" y="-957.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N1</text>
+</g>
+<g id="node3" class="node">
+<title>a_pt</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M281.5,-822C281.5,-822 130.5,-822 130.5,-822 124.5,-822 118.5,-816 118.5,-810 118.5,-810 118.5,-794 118.5,-794 118.5,-788 124.5,-782 130.5,-782 130.5,-782 281.5,-782 281.5,-782 287.5,-782 293.5,-788 293.5,-794 293.5,-794 293.5,-810 293.5,-810 293.5,-816 287.5,-822 281.5,-822"/>
+<text text-anchor="middle" x="206" y="-805.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">PATH_TRACKING</text>
+<text text-anchor="middle" x="206" y="-791.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">주행 중 검출 · 탐색 지도 누적</text>
+</g>
+<g id="edge2" class="edge">
+<title>a_pp&#45;&gt;a_pt</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M210.68,-875.69C211.64,-870.92 212.51,-865.8 213,-861 214.08,-850.39 214.08,-847.61 213,-837 212.76,-834.6 212.42,-832.12 212.02,-829.65"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="214.35,-828.76 210.68,-822.31 209.53,-829.64 214.35,-828.76"/>
+<text text-anchor="middle" x="222" y="-846.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> P1</text>
+</g>
+<g id="edge25" class="edge">
+<title>a_pt&#45;&gt;a_pp</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M168.62,-822.07C163.55,-826.29 159.04,-831.25 156,-837 151.01,-846.43 151.01,-851.57 156,-861 157.9,-864.6 160.38,-867.88 163.2,-870.87"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="161.83,-872.94 168.62,-875.93 165.18,-869.36 161.83,-872.94"/>
+<text text-anchor="middle" x="180.5" y="-852.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> N4 막힘 ·</text>
+<text text-anchor="middle" x="180.5" y="-840.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> 들고 있음</text>
+</g>
+<g id="node4" class="node">
+<title>a_clear</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M382.5,-740C382.5,-740 233.5,-740 233.5,-740 227.5,-740 221.5,-734 221.5,-728 221.5,-728 221.5,-712 221.5,-712 221.5,-706 227.5,-700 233.5,-700 233.5,-700 382.5,-700 382.5,-700 388.5,-700 394.5,-706 394.5,-712 394.5,-712 394.5,-728 394.5,-728 394.5,-734 388.5,-740 382.5,-740"/>
+<text text-anchor="middle" x="308" y="-723.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">CLEAR_PATH</text>
+<text text-anchor="middle" x="308" y="-709.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">막는 물체를 경로 뒤로</text>
+</g>
+<g id="edge3" class="edge">
+<title>a_pt&#45;&gt;a_clear</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M230.43,-781.84C244.69,-770.66 262.79,-756.46 277.92,-744.6"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="279.77,-746.25 283.77,-740.01 276.75,-742.4 279.77,-746.25"/>
+<text text-anchor="middle" x="300.5" y="-758.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N3 막힘 · 빈손</text>
+</g>
+<g id="node5" class="node">
+<title>a_obj</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M177.5,-740C177.5,-740 28.5,-740 28.5,-740 22.5,-740 16.5,-734 16.5,-728 16.5,-728 16.5,-712 16.5,-712 16.5,-706 22.5,-700 28.5,-700 28.5,-700 177.5,-700 177.5,-700 183.5,-700 189.5,-706 189.5,-712 189.5,-712 189.5,-728 189.5,-728 189.5,-734 183.5,-740 177.5,-740"/>
+<text text-anchor="middle" x="103" y="-723.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">OBJECT → PICK → 후진</text>
+<text text-anchor="middle" x="103" y="-709.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">(세 번째 물체)</text>
+</g>
+<g id="edge5" class="edge">
+<title>a_pt&#45;&gt;a_obj</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M181.33,-781.84C166.93,-770.66 148.66,-756.46 133.38,-744.6"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="134.5,-742.36 127.47,-740.01 131.5,-746.23 134.5,-742.36"/>
+<text text-anchor="middle" x="199" y="-758.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N7 3종 다 발견</text>
+</g>
+<g id="node6" class="node">
+<title>b_check</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M382.5,-645C382.5,-645 233.5,-645 233.5,-645 227.5,-645 221.5,-639 221.5,-633 221.5,-633 221.5,-617 221.5,-617 221.5,-611 227.5,-605 233.5,-605 233.5,-605 382.5,-605 382.5,-605 388.5,-605 394.5,-611 394.5,-617 394.5,-617 394.5,-633 394.5,-633 394.5,-639 388.5,-645 382.5,-645"/>
+<text text-anchor="middle" x="308" y="-628.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">BIN_CHECK</text>
+<text text-anchor="middle" x="308" y="-614.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">AprilTag → 함 재질</text>
+</g>
+<g id="edge7" class="edge">
+<title>a_pt&#45;&gt;b_check</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M292.57,-781.93C310.06,-777.49 328.22,-772.45 345,-767 375.14,-757.21 393.33,-766.31 411,-740 422.89,-722.29 421.24,-710.72 411,-692 400.65,-673.08 382.31,-658.79 363.95,-648.43"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="365.05,-646.24 357.73,-645.06 362.72,-650.55 365.05,-646.24"/>
+<text text-anchor="middle" x="440.5" y="-717.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N8 도착</text>
+</g>
+<g id="edge4" class="edge">
+<title>a_clear&#45;&gt;a_pp</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M334.7,-740.29C338.89,-744.62 342.61,-749.57 345,-755 347.14,-759.88 346.52,-761.89 345,-767 330.84,-814.5 284.97,-850.52 249.76,-872.06"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="248.07,-870.22 243.32,-875.92 250.58,-874.42 248.07,-870.22"/>
+<text text-anchor="middle" x="360.5" y="-805.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N5 · N6</text>
+<text text-anchor="middle" x="360.5" y="-793.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 재계획</text>
+</g>
+<g id="edge6" class="edge">
+<title>a_obj&#45;&gt;a_pp</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M85.59,-740.18C68.71,-761.22 47.84,-795.53 64,-822 78.45,-845.67 103.3,-861.99 128.21,-873.09"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="127.48,-875.45 134.88,-875.94 129.4,-870.94 127.48,-875.45"/>
+<text text-anchor="middle" x="83" y="-799.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 후진 끝</text>
+</g>
+<g id="edge26" class="edge">
+<title>b_check&#45;&gt;b_check</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M394.54,-632.27C413.08,-631.54 426.5,-629.12 426.5,-625 426.5,-621.43 416.41,-619.13 401.64,-618.11"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="401.66,-615.66 394.54,-617.73 401.4,-620.55 401.66,-615.66"/>
+<text text-anchor="middle" x="463" y="-622.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> N12 다시 보기</text>
+</g>
+<g id="node7" class="node">
+<title>b_place</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M473.5,-563C473.5,-563 324.5,-563 324.5,-563 318.5,-563 312.5,-557 312.5,-551 312.5,-551 312.5,-535 312.5,-535 312.5,-529 318.5,-523 324.5,-523 324.5,-523 473.5,-523 473.5,-523 479.5,-523 485.5,-529 485.5,-535 485.5,-535 485.5,-551 485.5,-551 485.5,-557 479.5,-563 473.5,-563"/>
+<text text-anchor="middle" x="399" y="-546.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">BIN → PLACE → 후진</text>
+<text text-anchor="middle" x="399" y="-532.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">(들고 있는 물체)</text>
+</g>
+<g id="edge8" class="edge">
+<title>b_check&#45;&gt;b_place</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M330.03,-604.63C342.55,-593.63 358.33,-579.75 371.64,-568.05"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="373.53,-569.65 377.17,-563.19 370.3,-565.97 373.53,-569.65"/>
+<text text-anchor="middle" x="391.5" y="-581.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N9 재질 같음</text>
+</g>
+<g id="node8" class="node">
+<title>b_next</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M346,-469C346,-469 164,-469 164,-469 158,-469 152,-463 152,-457 152,-457 152,-441 152,-441 152,-435 158,-429 164,-429 164,-429 346,-429 346,-429 352,-429 358,-435 358,-441 358,-441 358,-457 358,-457 358,-463 352,-469 346,-469"/>
+<text text-anchor="middle" x="255" y="-452.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">PATH_PLANNING → TRACKING</text>
+<text text-anchor="middle" x="255" y="-438.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">task BIN_VIEW (다음 함)</text>
+</g>
+<g id="edge9" class="edge">
+<title>b_check&#45;&gt;b_next</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M221.26,-612.72C191.1,-604.16 160.27,-589.19 142,-563 117.36,-527.69 164.12,-493.66 204.77,-472.34"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="206.12,-474.4 211.23,-469.03 203.89,-470.04 206.12,-474.4"/>
+<text text-anchor="middle" x="178.5" y="-540.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N10 미확인 함</text>
+</g>
+<g id="node9" class="node">
+<title>c_sel</title>
+<polygon fill="#f7f9fb" stroke="#5b6b7b" stroke-width="1.2" points="422,-374 346.33,-341.5 422,-309 497.67,-341.5 422,-374"/>
+<text text-anchor="middle" x="422" y="-345.1" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">다음 목표</text>
+<text text-anchor="middle" x="422" y="-331.1" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">(phase 규칙)</text>
+</g>
+<g id="edge12" class="edge">
+<title>b_check&#45;&gt;c_sel</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M394.61,-620.15C434.55,-613.39 478.27,-597.77 502,-563 544.16,-501.23 484.66,-414.61 447.66,-370.58"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="449.46,-368.91 443.05,-365.17 445.73,-372.09 449.46,-368.91"/>
+<text text-anchor="middle" x="545" y="-499.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N11</text>
+<text text-anchor="middle" x="545" y="-487.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 함 3개 확정</text>
+</g>
+<g id="node14" class="node">
+<title>fault</title>
+<path fill="#fdecec" stroke="#a22b32" stroke-width="1.2" d="M745.5,-563C745.5,-563 596.5,-563 596.5,-563 590.5,-563 584.5,-557 584.5,-551 584.5,-551 584.5,-535 584.5,-535 584.5,-529 590.5,-523 596.5,-523 596.5,-523 745.5,-523 745.5,-523 751.5,-523 757.5,-529 757.5,-535 757.5,-535 757.5,-551 757.5,-551 757.5,-557 751.5,-563 745.5,-563"/>
+<text text-anchor="middle" x="671" y="-546.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">FAULT</text>
+<text text-anchor="middle" x="671" y="-532.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">기존 R1–R4</text>
+</g>
+<g id="edge27" class="edge">
+<title>b_check&#45;&gt;fault</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M394.53,-617.9C443.67,-613.05 505.98,-604.57 560,-590 582.17,-584.02 605.79,-574.68 625.52,-565.97"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="626.66,-568.15 632.05,-563.05 624.66,-563.67 626.66,-568.15"/>
+<text text-anchor="middle" x="617.5" y="-581.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#a22b32"> N13 F32</text>
+</g>
+<g id="edge10" class="edge">
+<title>b_place&#45;&gt;b_next</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M351.56,-522.87C342.18,-518.44 332.59,-513.41 324,-508 308.5,-498.23 292.75,-485.27 280.21,-474.08"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="281.53,-471.96 274.69,-469.07 278.24,-475.59 281.53,-471.96"/>
+<text text-anchor="middle" x="360.5" y="-493.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 미확인 함 남음</text>
+</g>
+<g id="edge13" class="edge">
+<title>b_place&#45;&gt;c_sel</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M401.21,-522.87C404.99,-490.05 412.78,-422.45 417.68,-379.97"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="420.13,-380.1 418.5,-372.86 415.26,-379.53 420.13,-380.1"/>
+<text text-anchor="middle" x="441" y="-446.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 함 3개 확정</text>
+</g>
+<g id="edge11" class="edge">
+<title>b_next&#45;&gt;b_check</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M255.39,-469.36C256.37,-492.32 259.74,-531.46 271,-563 275.49,-575.58 282.76,-588.38 289.68,-598.99"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="287.75,-600.52 293.68,-604.97 291.82,-597.79 287.75,-600.52"/>
+<text text-anchor="middle" x="283.5" y="-540.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 도착</text>
+</g>
+<g id="node10" class="node">
+<title>c_cycle</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M477.5,-244C477.5,-244 328.5,-244 328.5,-244 322.5,-244 316.5,-238 316.5,-232 316.5,-232 316.5,-216 316.5,-216 316.5,-210 322.5,-204 328.5,-204 328.5,-204 477.5,-204 477.5,-204 483.5,-204 489.5,-210 489.5,-216 489.5,-216 489.5,-232 489.5,-232 489.5,-238 483.5,-244 477.5,-244"/>
+<text text-anchor="middle" x="403" y="-227.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">OBJECT → PICK → 후진</text>
+<text text-anchor="middle" x="403" y="-213.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">→ BIN → PLACE → 후진</text>
+</g>
+<g id="edge14" class="edge">
+<title>c_sel&#45;&gt;c_cycle</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M373.57,-329.77C354.41,-322.9 334.3,-311.79 323,-294 311.37,-275.68 327.57,-259.56 348.38,-247.51"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="349.69,-249.58 354.65,-244.06 347.33,-245.29 349.69,-249.58"/>
+<text text-anchor="middle" x="371.5" y="-285.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N14 기록 물체 남음</text>
+</g>
+<g id="node11" class="node">
+<title>e_exp</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M694,-244C694,-244 534,-244 534,-244 528,-244 522,-238 522,-232 522,-232 522,-216 522,-216 522,-210 528,-204 534,-204 534,-204 694,-204 694,-204 700,-204 706,-210 706,-216 706,-216 706,-232 706,-232 706,-238 700,-244 694,-244"/>
+<text text-anchor="middle" x="614" y="-227.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">EXPLORE</text>
+<text text-anchor="middle" x="614" y="-213.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">explore_lite, 입력 = 탐색 지도</text>
+</g>
+<g id="edge16" class="edge">
+<title>c_sel&#45;&gt;e_exp</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M452.85,-321.94C486.42,-301.75 540.11,-269.45 576.19,-247.74"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="577.53,-249.8 582.27,-244.09 575.01,-245.6 577.53,-249.8"/>
+<text text-anchor="middle" x="561.5" y="-285.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N16 못 찾은 종류</text>
+</g>
+<g id="node12" class="node">
+<title>r_home</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M705,-138C705,-138 523,-138 523,-138 517,-138 511,-132 511,-126 511,-126 511,-110 511,-110 511,-104 517,-98 523,-98 523,-98 705,-98 705,-98 711,-98 717,-104 717,-110 717,-110 717,-126 717,-126 717,-132 711,-138 705,-138"/>
+<text text-anchor="middle" x="614" y="-121.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">PATH_PLANNING → TRACKING</text>
+<text text-anchor="middle" x="614" y="-107.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">task HOME</text>
+</g>
+<g id="edge18" class="edge">
+<title>c_sel&#45;&gt;r_home</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M487.26,-336.88C568.44,-330.67 699.19,-314.5 722,-274 743.49,-235.85 741.97,-207.92 712,-176 698.92,-162.06 681.66,-150.5 665.28,-141.51"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="666.14,-139.2 658.81,-138.07 663.84,-143.52 666.14,-139.2"/>
+<text text-anchor="middle" x="771" y="-221.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N15 3개 투입</text>
+</g>
+<g id="edge15" class="edge">
+<title>c_cycle&#45;&gt;c_sel</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M411.94,-244.05C416.54,-254.91 421.67,-268.92 424,-282 425.19,-288.69 425.63,-295.87 425.62,-302.83"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="423.16,-303.21 425.45,-310.27 428.06,-303.32 423.16,-303.21"/>
+<text text-anchor="middle" x="444" y="-285.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 후진 끝</text>
+</g>
+<g id="edge17" class="edge">
+<title>e_exp&#45;&gt;c_sel</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M619.52,-244.08C622.66,-259.24 624.06,-280.14 613,-294 597.33,-313.65 536.49,-326.08 487.63,-333.09"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="487.11,-330.69 480.51,-334.09 487.79,-335.54 487.11,-330.69"/>
+<text text-anchor="middle" x="649.5" y="-285.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N17 새 물체</text>
+</g>
+<g id="edge19" class="edge">
+<title>e_exp&#45;&gt;r_home</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M614,-203.92C614,-187.61 614,-163.94 614,-145.74"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="616.45,-145.31 614,-138.31 611.55,-145.31 616.45,-145.31"/>
+<text text-anchor="middle" x="659" y="-179.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N18 frontier 없음</text>
+</g>
+<g id="node13" class="node">
+<title>r_done</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M688.5,-56C688.5,-56 539.5,-56 539.5,-56 533.5,-56 527.5,-50 527.5,-44 527.5,-44 527.5,-28 527.5,-28 527.5,-22 533.5,-16 539.5,-16 539.5,-16 688.5,-16 688.5,-16 694.5,-16 700.5,-22 700.5,-28 700.5,-28 700.5,-44 700.5,-44 700.5,-50 694.5,-56 688.5,-56"/>
+<text text-anchor="middle" x="614" y="-39.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">DONE</text>
+<text text-anchor="middle" x="614" y="-25.6" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.00">결과 보고</text>
+</g>
+<g id="edge20" class="edge">
+<title>r_home&#45;&gt;r_done</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M614,-97.63C614,-87.32 614,-74.48 614,-63.27"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="616.45,-63.19 614,-56.19 611.55,-63.19 616.45,-63.19"/>
+<text text-anchor="middle" x="638.5" y="-74.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N19 도착</text>
+</g>
+</g>
+</svg>
+</div>
+</section>
+
+<section class="panel" id="f-states">
+  <h2>4. 상태 목록</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>상태</th><th>구분</th><th>들어갈 때 하는 일</th><th>끝내는 이벤트</th></tr></thead><tbody>
+<tr><td>WAIT</td><td><span class="tag chg">변경</span></td><td>상위 RUN을 기다림. <b>첫 RUN에서 출발점을 기록</b>(설정에 없을 때)</td><td><code>hw.run</code></td></tr>
+<tr><td>SEARCH</td><td><span class="tag chg">변경</span></td><td>멈춰 서서 팔 스캔. 역할이 줄어듦: 가까이서 다시 보기(F11), 탐색 지도의 빈 곳 메우기</td><td><code>search.result</code></td></tr>
+<tr><td>PATH_PLANNING</td><td><span class="tag chg">변경</span></td><td>기존과 같음. task BIN_VIEW · HOME이 늘어남</td><td><code>plan.result</code></td></tr>
+<tr><td>PATH_TRACKING</td><td><span class="tag chg">변경</span></td><td>기존 주행 + <b>주행 중 검출(observer)</b> + <b>경로 막힘 감시</b></td><td><code>track.result</code>, <code>observe.blocking</code>, <code>observe.new_object</code></td></tr>
+<tr><td><b>CLEAR_PATH</b></td><td><span class="tag add">추가</span></td><td>경로를 막는 물체를 집어 지나온 경로 뒤쪽에 내려놓음. <code>RelocateObject</code> action 한 번(담당 별도)</td><td><code>clear.result</code></td></tr>
+<tr><td><b>BIN_CHECK</b></td><td><span class="tag add">추가</span></td><td>함 가운데 AprilTag 검출을 기다림 → ID를 재질로 바꿈. 태그 위치로 함의 정확한 자세도 얻음</td><td><code>tag.result</code></td></tr>
+<tr><td>PICK</td><td><span class="tag same">유지</span></td><td>기존과 같음</td><td><code>pick.result</code></td></tr>
+<tr><td>PLACE</td><td><span class="tag same">유지</span></td><td>기존과 같음. 넣을 함은 태그로 정한 함</td><td><code>place.result</code></td></tr>
+<tr><td><b>EXPLORE</b></td><td><span class="tag add">추가</span></td><td>explore_lite를 켬(<code>explore/resume</code> true). 주행 중 검출은 계속</td><td><code>explore.status</code>, <code>observe.new_object</code></td></tr>
+<tr><td>FAULT</td><td><span class="tag same">유지</span></td><td>기존과 같음. 복구 뒤 갈 곳만 미션 단계를 봄</td><td><code>recovery.result</code></td></tr>
+<tr><td>DONE</td><td><span class="tag chg">변경</span></td><td><b>출발점에 도착한 뒤</b> 결과 보고(넣은 개수, 못 찾은 종류)</td><td><code>/mission/reset</code>만</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-trans">
+  <h2>5. 전이표</h2>
+  <p class="lead">새 전이 N1–N19와, 기존 행 가운데 바뀌는 것입니다. 모듈 시간 초과 · 오류는 기존 규칙(설계 9.2.2)을 따릅니다.</p>
+  <div class="table-wrap"><table class="trans"><thead><tr><th>ID</th><th>지금 상태</th><th>이벤트 · 조건</th><th>동작</th><th>다음</th></tr></thead><tbody>
+<tr class="grp"><td colspan="5"><b class="grp">시작</b></td></tr>
+<tr><td>N1</td><td>WAIT</td><td><code>hw.run</code>, 처음</td><td>출발점 기록(설정 없으면 지금 위치), 단계 = ADVANCE, task = BIN_VIEW(가장 가까운 미확인 함)</td><td>PATH_PLANNING</td></tr>
+<tr><td>N2</td><td>WAIT</td><td><code>hw.run</code>, 재개</td><td>단계 유지, 그리퍼 실측 우선(D7). 들고 있으면 함 쪽, 아니면 그 단계의 다음 목표</td><td>PATH_PLANNING</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">① 함 방향 전진 (ADVANCE)</b></td></tr>
+<tr><td>N3</td><td>PATH_TRACKING</td><td><code>observe.blocking</code> ∧ 빈손 ∧ 아직 옮긴 적 없는 물체</td><td>추종 취소, 그 물체 CLEARING</td><td>CLEAR_PATH</td></tr>
+<tr><td>N4</td><td>PATH_TRACKING</td><td><code>observe.blocking</code> ∧ (들고 있음 ∨ 이미 옮긴 물체(RELOCATED))</td><td>그 물체를 장애물로 두고 돌아가는 경로로 재계획. 같은 물체를 두 번 옮기지 않음 [D12]</td><td>PATH_PLANNING</td></tr>
+<tr><td>N5</td><td>CLEAR_PATH</td><td><code>clear.result</code> 성공</td><td>물체 RELOCATED, 새 위치 기록, 같은 BIN_VIEW로 재계획</td><td>PATH_PLANNING</td></tr>
+<tr><td>N6</td><td>CLEAR_PATH</td><td><code>clear.result</code> 실패 · 시간 초과</td><td>물체를 그 자리 장애물로 두고 돌아가는 경로로 재계획. 그런 경로도 없으면 기존 P 규칙(F40)</td><td>PATH_PLANNING</td></tr>
+<tr><td>N7</td><td>PATH_TRACKING (BIN_VIEW)</td><td><code>observe.new_object</code> ∧ 3종 모두 찾음 ∧ 빈손</td><td>추종 취소, task = OBJECT(세 번째). 후진 뒤 BIN_VIEW로 돌아옴 [D11]</td><td>PATH_PLANNING</td></tr>
+<tr><td>N8</td><td>PATH_TRACKING (BIN_VIEW)</td><td><code>track.result</code> ARRIVED</td><td>단계 = BINS(처음이면), 함 CHECKING</td><td>BIN_CHECK</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">② 함 확인 · 투입 (BINS)</b></td></tr>
+<tr><td>N9</td><td>BIN_CHECK</td><td>태그 인식 ∧ 들고 있음 ∧ 재질 같음</td><td>함 CONFIRMED(재질, 정확한 위치), task = BIN [D18]</td><td>PATH_PLANNING → PLACE</td></tr>
+<tr><td>N10</td><td>BIN_CHECK</td><td>태그 인식 ∧ (빈손 ∨ 재질 다름) ∧ 미확인 함 남음</td><td>함 CONFIRMED, task = BIN_VIEW(다음 함)</td><td>PATH_PLANNING</td></tr>
+<tr><td>N11</td><td>BIN_CHECK</td><td>태그 인식 ∧ 함 3개 모두 CONFIRMED</td><td>들고 있으면 task = BIN(맞는 함), 빈손이면 단계 = COLLECT</td><td>PATH_PLANNING</td></tr>
+<tr><td>N12</td><td>BIN_CHECK</td><td>인식 실패 ∧ 다시 보기 남음(<code>retries</code> 2)</td><td>보는 방향을 바꿈(attempt++)</td><td>BIN_CHECK</td></tr>
+<tr><td>N13</td><td>BIN_CHECK</td><td>인식 실패 ∧ 다시 보기 소진</td><td>함 FAILED, F32(복구 불가) → 기존 R2–R4로 상위 FAULT, 미션 정지. 소거법은 쓰지 않음 [D10]</td><td>FAULT</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">③ 기록 물체 수거 (COLLECT)</b></td></tr>
+<tr><td>N14</td><td>후진 끝(K5) · N11</td><td>기록된 물체 남음(CONFIRMED · RELOCATED)</td><td>task = OBJECT(가장 가까운 것). 뒤는 기존 K2 → C7 → K5 → K3 → L3</td><td>PATH_PLANNING</td></tr>
+<tr><td>N15</td><td>후진 끝(K5)</td><td>3개 모두 PLACED</td><td>단계 = RETURN, task = HOME</td><td>PATH_PLANNING</td></tr>
+<tr><td>N16</td><td>후진 끝(K5) · N11</td><td>기록된 물체 없음 ∧ 못 찾은 종류 남음</td><td>단계 = EXPLORE</td><td>EXPLORE</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">④ Frontier 탐색 (EXPLORE)</b></td></tr>
+<tr><td>N17</td><td>EXPLORE</td><td><code>observe.new_object</code> (못 찾은 종류)</td><td>탐색 멈춤(<code>explore/resume</code> false), 단계 = COLLECT</td><td>PATH_PLANNING</td></tr>
+<tr><td>N18</td><td>EXPLORE</td><td><code>explore.status</code> complete ∨ 시간 초과</td><td>탐색 멈춤, 못 찾은 종류 기록(F50), 단계 = RETURN [D14]</td><td>PATH_PLANNING</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">⑤ 출발점 복귀 (RETURN)</b></td></tr>
+<tr><td>N19</td><td>PATH_TRACKING (HOME)</td><td><code>track.result</code> ARRIVED</td><td>결과 보고</td><td>DONE</td></tr>
+<tr class="grp"><td colspan="5"><b class="grp">기존 행에서 바뀌는 것</b></td></tr>
+<tr><td>W1–W3</td><td>WAIT</td><td>–</td><td>N1 · N2로 바뀜</td><td>–</td></tr>
+<tr><td>S1–S6</td><td>SEARCH</td><td>–</td><td>결과 뒤 갈 곳은 단계 규칙(N14–N16)을 따름. 탐색 지점(S5 · S6) 역할은 EXPLORE가 맡음</td><td>–</td></tr>
+<tr><td>C7 · K5</td><td>PICK · PATH_TRACKING</td><td>–</td><td>후진 뒤 할 일: 들고 있으면 <b>함 재질을 알면 BIN, 모르면 BIN_VIEW</b>. 빈손이면 그 단계의 다음 목표</td><td>–</td></tr>
+<tr><td>L4</td><td>PLACE</td><td>–</td><td>3개째를 넣으면 DONE이 아니라 RETURN(N15)</td><td>–</td></tr>
+<tr><td>L1 · L2</td><td>PLACE</td><td>–</td><td>함 종류를 태그로 정하므로 다시 정의해야 함(종류가 다르다고 나오면 BIN_CHECK로 다시 확인)</td><td>–</td></tr>
+<tr><td>R1</td><td>FAULT</td><td>–</td><td>복구 뒤 갈 곳은 C7 · K5와 같은 규칙</td><td>–</td></tr>
+<tr><td>그 밖</td><td>–</td><td>–</td><td>G1–G3, P1–P8, K6–K11, C1–C6 · C8–C12, L3 · L5–L9, R2–R4는 그대로</td><td>–</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-obj">
+  <h2>6. 물체 상태와 함 상태</h2>
+  <h3>물체 (종류별 1개)</h3>
+  <div class="chart"><svg role="img" style="width:100%;max-width:1303pt;height:auto"
+ viewBox="0.00 0.00 1303.00 234.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 230)">
+<title>G</title>
+<g id="node1" class="node">
+<title>m</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" stroke-dasharray="5,2" d="M92,-48C92,-48 12,-48 12,-48 6,-48 0,-42 0,-36 0,-36 0,-18 0,-18 0,-12 6,-6 12,-6 12,-6 92,-6 92,-6 98,-6 104,-12 104,-18 104,-18 104,-36 104,-36 104,-42 98,-48 92,-48"/>
+<text text-anchor="middle" x="52" y="-30.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">MISSING</text>
+<text text-anchor="middle" x="52" y="-17.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">못 찾음</text>
+</g>
+<g id="node2" class="node">
+<title>d</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M284,-48C284,-48 204,-48 204,-48 198,-48 192,-42 192,-36 192,-36 192,-18 192,-18 192,-12 198,-6 204,-6 204,-6 284,-6 284,-6 290,-6 296,-12 296,-18 296,-18 296,-36 296,-36 296,-42 290,-48 284,-48"/>
+<text text-anchor="middle" x="244" y="-30.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">DETECTED</text>
+<text text-anchor="middle" x="244" y="-17.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">지도 기록</text>
+</g>
+<g id="edge1" class="edge">
+<title>m&#45;&gt;d</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M104.17,-27C128.98,-27 158.91,-27 184.61,-27"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="184.74,-29.45 191.74,-27 184.74,-24.55 184.74,-29.45"/>
+<text text-anchor="middle" x="148" y="-30.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 첫 검출</text>
+</g>
+<g id="node3" class="node">
+<title>c</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M487,-156C487,-156 407,-156 407,-156 401,-156 395,-150 395,-144 395,-144 395,-126 395,-126 395,-120 401,-114 407,-114 407,-114 487,-114 487,-114 493,-114 499,-120 499,-126 499,-126 499,-144 499,-144 499,-150 493,-156 487,-156"/>
+<text text-anchor="middle" x="447" y="-138.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">CONFIRMED</text>
+<text text-anchor="middle" x="447" y="-125.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">종류 확정</text>
+</g>
+<g id="edge2" class="edge">
+<title>d&#45;&gt;c</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M284.23,-48.08C317.57,-65.99 365.46,-91.73 400.48,-110.54"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="399.54,-112.82 406.87,-113.97 401.86,-108.5 399.54,-112.82"/>
+<text text-anchor="middle" x="345.5" y="-96.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> 종류 확정</text>
+</g>
+<g id="node4" class="node">
+<title>cl</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M722,-226C722,-226 642,-226 642,-226 636,-226 630,-220 630,-214 630,-214 630,-196 630,-196 630,-190 636,-184 642,-184 642,-184 722,-184 722,-184 728,-184 734,-190 734,-196 734,-196 734,-214 734,-214 734,-220 728,-226 722,-226"/>
+<text text-anchor="middle" x="682" y="-208.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">CLEARING</text>
+<text text-anchor="middle" x="682" y="-195.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">경로 정리 중</text>
+</g>
+<g id="edge3" class="edge">
+<title>c&#45;&gt;cl</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M464.78,-156.33C478.71,-172.21 500.06,-192.69 524,-202 555.05,-214.07 592.23,-215.3 622.62,-213.29"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="622.99,-215.72 629.79,-212.75 622.62,-210.83 622.99,-215.72"/>
+<text text-anchor="middle" x="564" y="-217.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N3 경로 막음</text>
+</g>
+<g id="node6" class="node">
+<title>p</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M1092,-156C1092,-156 1012,-156 1012,-156 1006,-156 1000,-150 1000,-144 1000,-144 1000,-126 1000,-126 1000,-120 1006,-114 1012,-114 1012,-114 1092,-114 1092,-114 1098,-114 1104,-120 1104,-126 1104,-126 1104,-144 1104,-144 1104,-150 1098,-156 1092,-156"/>
+<text text-anchor="middle" x="1052" y="-138.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PICKED</text>
+<text text-anchor="middle" x="1052" y="-125.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">운반 중</text>
+</g>
+<g id="edge5" class="edge">
+<title>c&#45;&gt;p</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M499.15,-135C610.57,-135 874.61,-135 992.46,-135"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="992.66,-137.45 999.66,-135 992.66,-132.55 992.66,-137.45"/>
+<text text-anchor="middle" x="781.5" y="-138.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> C7</text>
+</g>
+<g id="node8" class="node">
+<title>u</title>
+<path fill="#f2f4f6" stroke="#5b6b7b" stroke-width="1.2" d="M722,-86C722,-86 642,-86 642,-86 636,-86 630,-80 630,-74 630,-74 630,-56 630,-56 630,-50 636,-44 642,-44 642,-44 722,-44 722,-44 728,-44 734,-50 734,-56 734,-56 734,-74 734,-74 734,-80 728,-86 722,-86"/>
+<text text-anchor="middle" x="682" y="-68.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">UNREACHABLE</text>
+<text text-anchor="middle" x="682" y="-55.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">건너뜀</text>
+</g>
+<g id="edge10" class="edge">
+<title>c&#45;&gt;u</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M486.66,-113.9C498.4,-108.13 511.51,-102.28 524,-98 555.95,-87.05 592.87,-79.07 622.87,-73.7"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="623.48,-76.08 629.95,-72.46 622.63,-71.26 623.48,-76.08"/>
+<text text-anchor="middle" x="564" y="-101.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> P3 · C5 · C9</text>
+</g>
+<g id="edge8" class="edge">
+<title>cl&#45;&gt;c</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M629.99,-189.67C593.44,-178.7 544.16,-163.89 506.1,-152.46"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="506.54,-150.03 499.13,-150.36 505.13,-154.72 506.54,-150.03"/>
+<text text-anchor="middle" x="564" y="-183.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> N6 실패, 제자리</text>
+</g>
+<g id="node5" class="node">
+<title>rl</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M920,-226C920,-226 840,-226 840,-226 834,-226 828,-220 828,-214 828,-214 828,-196 828,-196 828,-190 834,-184 840,-184 840,-184 920,-184 920,-184 926,-184 932,-190 932,-196 932,-196 932,-214 932,-214 932,-220 926,-226 920,-226"/>
+<text text-anchor="middle" x="880" y="-208.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">RELOCATED</text>
+<text text-anchor="middle" x="880" y="-195.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">옮겨 둠</text>
+</g>
+<g id="edge4" class="edge">
+<title>cl&#45;&gt;rl</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M734.24,-205C760.69,-205 793.07,-205 820.49,-205"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="820.72,-207.45 827.72,-205 820.72,-202.55 820.72,-207.45"/>
+<text text-anchor="middle" x="781.5" y="-208.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N5 옮김</text>
+</g>
+<g id="edge6" class="edge">
+<title>rl&#45;&gt;p</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M932.01,-184C951.25,-176.07 973.28,-167 993.1,-158.84"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="994.2,-161.04 999.74,-156.11 992.33,-156.51 994.2,-161.04"/>
+<text text-anchor="middle" x="966" y="-175.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> C7</text>
+</g>
+<g id="edge9" class="edge">
+<title>p&#45;&gt;d</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M1038.01,-113.91C1012.81,-75.94 953.36,0 881,0 446,0 446,0 446,0 397.77,0 343.61,-7.73 303.67,-14.92"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="302.83,-12.58 296.38,-16.25 303.71,-17.4 302.83,-12.58"/>
+<text text-anchor="middle" x="682" y="-3.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> 떨어뜨림 G2 · L5 · L6</text>
+</g>
+<g id="node7" class="node">
+<title>pl</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M1283,-156C1283,-156 1203,-156 1203,-156 1197,-156 1191,-150 1191,-144 1191,-144 1191,-126 1191,-126 1191,-120 1197,-114 1203,-114 1203,-114 1283,-114 1283,-114 1289,-114 1295,-120 1295,-126 1295,-126 1295,-144 1295,-144 1295,-150 1289,-156 1283,-156"/>
+<text text-anchor="middle" x="1243" y="-138.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">PLACED</text>
+<text text-anchor="middle" x="1243" y="-125.4" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">투입 완료</text>
+</g>
+<g id="edge7" class="edge">
+<title>p&#45;&gt;pl</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M1104.15,-135C1128.73,-135 1158.31,-135 1183.75,-135"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="1183.81,-137.45 1190.81,-135 1183.81,-132.55 1183.81,-137.45"/>
+<text text-anchor="middle" x="1147.5" y="-138.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> L3 · L4</text>
+</g>
+</g>
+</svg>
+</div>
+  <div class="table-wrap"><table class=""><thead><tr><th>상태</th><th>뜻</th><th>운영안 이름</th><th>메시지</th></tr></thead><tbody>
+<tr><td>MISSING</td><td>그 종류를 아직 못 봄. 종류별 칸(can · bottle · carton)이 비어 있음</td><td>미발견</td><td><span class="tag add">추가</span> 종류별 칸의 상태(FloorObject에는 없음)</td></tr>
+<tr><td>DETECTED</td><td>한 번 봄, 위치 기록. 떨어뜨린 물체도 여기로 돌아감(위치를 다시 찾음)</td><td>지도 기록</td><td>기존 <code>STATUS_DETECTED=0</code></td></tr>
+<tr><td>CONFIRMED</td><td>종류 확정. 수거 대상</td><td>지도 기록</td><td>기존 <code>STATUS_CONFIRMED=1</code></td></tr>
+<tr><td>CLEARING</td><td>경로를 막아서 옮기는 중(N3)</td><td>경로 정리 중</td><td><span class="tag add">추가</span> <code>STATUS_CLEARING=5</code></td></tr>
+<tr><td>RELOCATED</td><td>경로 뒤쪽에 옮겨 둠. 새 위치로 수거 대상(N5)</td><td>임시 이동</td><td><span class="tag add">추가</span> <code>STATUS_RELOCATED=6</code></td></tr>
+<tr><td>PICKED</td><td>들고 있음</td><td>운반 중</td><td>기존 <code>STATUS_PICKED=2</code></td></tr>
+<tr><td>PLACED</td><td>함에 넣음</td><td>투입 완료</td><td>기존 <code>STATUS_PLACED=3</code></td></tr>
+<tr><td>UNREACHABLE</td><td>경로 없음 · 집기 실패로 건너뜀</td><td>–</td><td>기존 <code>STATUS_UNREACHABLE=4</code></td></tr>
+</tbody></table></div>
+  <h3>함 (3개)</h3>
+  <div class="chart"><svg role="img" style="width:100%;max-width:661pt;height:auto"
+ viewBox="0.00 0.00 661.00 132.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 128)">
+<title>G</title>
+<g id="node1" class="node">
+<title>un</title>
+<path fill="#eaf2fb" stroke="#5b6b7b" stroke-width="1.2" d="M103,-80C103,-80 12,-80 12,-80 6,-80 0,-74 0,-68 0,-68 0,-49 0,-49 0,-43 6,-37 12,-37 12,-37 103,-37 103,-37 109,-37 115,-43 115,-49 115,-49 115,-68 115,-68 115,-74 109,-80 103,-80"/>
+<text text-anchor="middle" x="57.5" y="-61.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">UNKNOWN</text>
+<text text-anchor="middle" x="57.5" y="-48.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">설정의 대략 위치만</text>
+</g>
+<g id="node2" class="node">
+<title>ch</title>
+<path fill="#fff4dc" stroke="#b07400" stroke-width="1.2" d="M363,-80C363,-80 272,-80 272,-80 266,-80 260,-74 260,-68 260,-68 260,-49 260,-49 260,-43 266,-37 272,-37 272,-37 363,-37 363,-37 369,-37 375,-43 375,-49 375,-49 375,-68 375,-68 375,-74 369,-80 363,-80"/>
+<text text-anchor="middle" x="317.5" y="-61.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">CHECKING</text>
+<text text-anchor="middle" x="317.5" y="-48.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">태그 보는 중</text>
+</g>
+<g id="edge1" class="edge">
+<title>un&#45;&gt;ch</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M115.12,-58.5C155.64,-58.5 210.26,-58.5 252.39,-58.5"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="252.57,-60.95 259.57,-58.5 252.57,-56.05 252.57,-60.95"/>
+<text text-anchor="middle" x="187.5" y="-61.7" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> BIN_VIEW 도착</text>
+</g>
+<g id="edge4" class="edge">
+<title>ch&#45;&gt;ch</title>
+<path fill="none" stroke="#7b8794" stroke-width="1.4" stroke-dasharray="5,2" d="M295.88,-80.2C288.58,-96.09 295.79,-112 317.5,-112 336.16,-112 344.1,-100.25 341.34,-86.86"/>
+<polygon fill="#7b8794" stroke="#7b8794" stroke-width="1.4" points="343.66,-86.07 339.12,-80.2 339.01,-87.62 343.66,-86.07"/>
+<text text-anchor="middle" x="317.5" y="-115.2" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#4b5866"> N12 다시 보기</text>
+</g>
+<g id="node3" class="node">
+<title>co</title>
+<path fill="#e3f4ec" stroke="#176b50" stroke-width="1.2" d="M641,-118C641,-118 550,-118 550,-118 544,-118 538,-112 538,-106 538,-106 538,-87 538,-87 538,-81 544,-75 550,-75 550,-75 641,-75 641,-75 647,-75 653,-81 653,-87 653,-87 653,-106 653,-106 653,-112 647,-118 641,-118"/>
+<text text-anchor="middle" x="595.5" y="-99.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">CONFIRMED</text>
+<text text-anchor="middle" x="595.5" y="-86.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">태그로 확정</text>
+</g>
+<g id="edge2" class="edge">
+<title>ch&#45;&gt;co</title>
+<path fill="none" stroke="#1458a6" stroke-width="1.4" d="M375.02,-66.28C420.17,-72.5 483.46,-81.21 530.48,-87.69"/>
+<polygon fill="#1458a6" stroke="#1458a6" stroke-width="1.4" points="530.31,-90.14 537.58,-88.66 530.98,-85.28 530.31,-90.14"/>
+<text text-anchor="middle" x="456.5" y="-85.7" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#24313d"> N9–N11 인식</text>
+</g>
+<g id="node4" class="node">
+<title>fa</title>
+<path fill="#fdecec" stroke="#a22b32" stroke-width="1.2" d="M641,-43C641,-43 550,-43 550,-43 544,-43 538,-37 538,-31 538,-31 538,-12 538,-12 538,-6 544,0 550,0 550,0 641,0 641,0 647,0 653,-6 653,-12 653,-12 653,-31 653,-31 653,-37 647,-43 641,-43"/>
+<text text-anchor="middle" x="595.5" y="-24.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">FAILED</text>
+<text text-anchor="middle" x="595.5" y="-11.9" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.00">→ F32, 미션 정지</text>
+</g>
+<g id="edge3" class="edge">
+<title>ch&#45;&gt;fa</title>
+<path fill="none" stroke="#a22b32" stroke-width="1.4" stroke-dasharray="5,2" d="M375.27,-49.33C386.13,-47.66 397.41,-45.98 408,-44.5 448.74,-38.8 494.59,-33.14 530.64,-28.86"/>
+<polygon fill="#a22b32" stroke="#a22b32" stroke-width="1.4" points="531.05,-31.27 537.71,-28.02 530.47,-26.41 531.05,-31.27"/>
+<text text-anchor="middle" x="456.5" y="-47.7" font-family="NanumGothic, 'Noto Sans CJK KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.00" fill="#a22b32"> N13 다시 보기 소진</text>
+</g>
+</g>
+</svg>
+</div>
+  <div class="table-wrap"><table class=""><thead><tr><th>상태</th><th>뜻</th><th>메시지</th></tr></thead><tbody>
+<tr><td>UNKNOWN</td><td>설정의 대략 위치만 앎. 재질 모름(<code>bin_class</code>는 빈 문자열)</td><td><span class="tag add">추가</span> <code>RecycleBin.status</code> <code>STATUS_UNKNOWN=0</code>, <code>int32 tag_id</code>(CONFIRMED일 때만 유효)</td></tr>
+<tr><td>CHECKING</td><td>BIN_VIEW로 가서 태그를 보는 중</td><td><span class="tag add">추가</span> <code>STATUS_CHECKING=1</code></td></tr>
+<tr><td>CONFIRMED</td><td>태그 ID로 재질 확정. 태그 위치로 함 자세도 정확히 앎</td><td><span class="tag add">추가</span> <code>STATUS_CONFIRMED=2</code></td></tr>
+<tr><td>FAILED</td><td>다시 보기를 다 써도 태그를 못 읽음 → F32로 미션 정지(소거법 안 씀)</td><td><span class="tag add">추가</span> <code>STATUS_FAILED=3</code></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-done">
+  <h2>7. 종료 조건</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>조건</th><th>판정</th><th>쓰는 곳</th></tr></thead><tbody>
+<tr><td>물체 3종 찾음</td><td>종류별 칸 3개 모두 위치를 앎(MISSING 없음)</td><td>N7 세 번째 바로 집기, N16 탐색 여부</td></tr>
+<tr><td>함 3개 확인</td><td>3개 모두 CONFIRMED(<code>MissionState.bins_confirmed</code> = 3)</td><td>N11 수거 시작</td></tr>
+<tr><td>물체 3개 투입</td><td>종류별 칸 3개 모두 PLACED(<code>objects_placed</code> = 3)</td><td>N15 복귀 시작</td></tr>
+<tr><td>미션 완료</td><td>3개 투입 뒤 출발점 도착</td><td>N19 → DONE (3/3)</td></tr>
+<tr><td>부분 완료</td><td>탐색이 끝났는데 MISSING이 남음 → 복귀 뒤 DONE. 못 찾은 종류는 F50의 <code>detail</code>로 보고</td><td>N18 → N19 [D14]</td></tr>
+<tr><td>중단</td><td>FAULT에서 복구 불가(R2–R4 → 상위 FAULT). 함 태그를 못 읽는 경우(F32)도 여기</td><td>N13 · 기존 R2–R4</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-cfg">
+  <h2>8. 설정 형식</h2>
+  <p class="lead"><code>logicat_mission/config/mission.yaml</code>의 <code>planning_master</code>에 넣을 값입니다. ROS 파라미터는 목록 속 사전을 받지 못하고 빈 목록 <code>[]</code>은 타입이 없어 노드가 뜨지 않으므로, 지금 <code>bin_classes</code> · <code>bin_poses</code>처럼 같은 순서의 목록 두 개로 둡니다. "(미정)"은 실험이나 팀 결정으로 채웁니다. 읽는 코드가 생기는 단계(2–4단계)에서 <code>mission.yaml</code>에 넣습니다.</p>
+  <pre>planning_master:
+  ros__parameters:
+    mission:                      # 새 묶음: 미션 단계
+      # home_pose: [x, y, yaw_deg]          # 출발점(map). 빼 두면 첫 /hw/start 때 로봇 위치 (D15)
+      object_classes: [&quot;can&quot;, &quot;bottle&quot;, &quot;carton&quot;]   # 종류별 1개, FloorObject.CLASS_* 이름
+
+    bin_check:                    # 새 모듈: BIN_CHECK
+      detections_topic: /tag_detections   # gpu.launch.py apriltag 프로필 출력 (토픽 이름 확인 필요)
+      tag_family: tag36h11
+      tag_size: 0.06              # 태그 한 변 [m] (실물 확인 필요. sim 소품은 60 mm)
+      tag_ids: [0, 1, 2]          # 나중에 정함
+      tag_materials: [&quot;can&quot;, &quot;plastic&quot;, &quot;paper&quot;]    # tag_ids와 같은 순서. RecycleBin.BIN_* 이름
+      view_distance: 0.6          # 태그를 볼 때 함 앞에 서는 거리 [m] (미정)
+      retries: 2                  # 보는 방향을 바꿔 다시 볼 횟수. 다 쓰면 F32로 정지 (D10)
+      timeout: 5.0                # 한 번 볼 때 기다리는 시간 [s] (미정)
+
+    observer:                     # 새 모듈: 주행 중 검출 + 탐색 지도
+      period: 1.0                 # Detect 주기 [s] (미정)
+      max_range: 1.0              # 이 거리 안에서 본 바닥만 &quot;탐색함&quot; [m] (실험으로 정함)
+      coverage_topic: /mission/coverage
+
+    clear_path:                   # 새 모듈: CLEAR_PATH
+      action: /relocate_object
+      lookahead: 1.0              # 남은 경로 중 이만큼 앞까지 막힘 검사 [m] (D17)
+      corridor_margin: 0.05       # 몸 반폭 0.158 m에 더하는 여유 [m] (D17)
+      clear_distance: 0.25        # 내려놓은 물체 중심 ↔ 남은 경로 최소 거리 [m]: 몸 반폭 0.158 + 여유 0.05 + 물체 반지름 (미정)
+      drop_back: 0.4              # 지나온 경로를 따라 이만큼 이상 뒤에서 clear_distance를 지키는 첫 점을 drop_hint로 [m]
+
+    explore:                      # 새 모듈: EXPLORE
+      resume_topic: /explore/resume
+      status_topic: /explore/status
+      timeout: 300.0              # [s]
+
+    target_planner:               # 기존 묶음
+      # bin_poses: [x, y, yaw_deg, ...]     # 기존 항목을 함의 &quot;대략&quot; 위치로 씀
+      # bin_classes는 빼 둠: 재질은 태그로 정함
+</pre>
+</section>
+
+<section class="panel" id="f-iface">
+  <h2>9. 인터페이스</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>대상</th><th>바꾼 것</th><th>이유</th><th>상태</th></tr></thead><tbody>
+<tr><td><code>MissionState.msg</code></td><td>상태 <code>CLEAR_PATH=8</code>, <code>BIN_CHECK=9</code>, <code>EXPLORE=10</code>(뒤에 붙임). <code>uint8 phase</code>와 <code>PHASE_*</code> 상수 6개. task <code>TASK_BIN_VIEW=5</code>, <code>TASK_HOME=6</code>. <code>uint8 bins_confirmed</code></td><td>기존 번호를 그대로 둬야 상위 SM 카메라 감시(<code>camera.mission_states: [1, 4, 5]</code>)와 기록 도구가 그대로 동작</td><td><span class="tag add">반영</span></td></tr>
+<tr><td><code>FloorObject.msg</code></td><td><code>STATUS_CLEARING=5</code>, <code>STATUS_RELOCATED=6</code></td><td>물체 상태 표</td><td><span class="tag add">반영</span></td></tr>
+<tr><td><code>RecycleBin.msg</code></td><td><code>uint8 status</code>(<code>STATUS_UNKNOWN · CHECKING · CONFIRMED · FAILED</code>), <code>int32 tag_id</code>. <code>tag_id</code>는 <code>status == STATUS_CONFIRMED</code>일 때만 유효: 태그 0번도 쓰고 필드 기본값도 0이라 값만으로는 판단하지 않음</td><td>함 상태 표. 기존 <code>bin_class</code> · <code>pose</code> · <code>source</code>는 그대로</td><td><span class="tag add">반영</span></td></tr>
+<tr><td><code>FaultCode.msg</code></td><td><code>F32_BIN_UNIDENTIFIED</code>, <code>F42_CLEAR_FAILED</code>, <code>F50_OBJECTS_MISSING</code></td><td>새 실패 · 보고</td><td><span class="tag add">반영</span></td></tr>
+<tr><td><code>RelocateObject.action</code></td><td>새 action(아래). 내려놓는 기준은 하나: 물체 중심이 남은 경로(<code>keep_clear</code>)에서 <code>clear_distance</code> 이상. 담당자가 미션 쪽과 맞춰 필드를 바꿀 수 있음 [D22]</td><td>CLEAR_PATH를 한 번의 호출로. 상태 기계는 결과만 봄</td><td><span class="tag add">반영</span></td></tr>
+<tr><td><code>logicat_interfaces</code> 빌드</td><td><code>nav_msgs</code> 의존성 추가(<code>keep_clear</code> 경로)</td><td>빌드, <code>logicat_mission</code> gtest 62개 통과(상태 기계 58 + 바닥 기하 4, 12-04). 집계는 <code>colcon test-result --test-result-base build/logicat_mission/test_results</code></td><td><span class="tag add">반영</span></td></tr>
+<tr><td>상위 SM 카메라 감시</td><td><code>mission_states</code>를 <code>[1, 3, 4, 5, 8, 9, 10]</code>으로</td><td>주행 · 경로 정리 · 태그 확인 · 탐색 중에도 카메라를 씀. 주행 중 검출이 생길 때 바꿈(지금 바꾸면 주행 중 H03 감시만 켜짐)</td><td><span class="tag same">2단계</span></td></tr>
+<tr><td>AprilTag 입력</td><td><code>turtlebot3_manipulation_bringup/launch/gpu.launch.py</code>의 apriltag 프로필(Isaac ROS, tag36h11, <code>tag_size</code> 인자) 출력을 BIN_CHECK가 구독. 새 action 없음</td><td>있는 설정을 다시 씀</td><td><span class="tag same">3단계</span></td></tr>
+<tr><td>탐색 지도</td><td>observer가 <code>/mission/coverage</code>(OccupancyGrid: 본 바닥 0, 벽 · 박스 100, 모름 −1)를 발행</td><td>운영안 형식 그대로</td><td><span class="tag same">2단계</span></td></tr>
+<tr><td>explore_lite</td><td><code>costmap_topic: /mission/coverage</code>, <code>return_to_init: false</code>(복귀는 미션이 함). 노드가 뜨자마자 탐색을 시작하므로 "멈춘 채 시작" 파라미터를 vendor 패치(<code>vendor/patches/</code>)로 더하고 <code>explore/resume</code>으로 켜고 끔</td><td>explore_lite는 값 0만 빈칸으로 봄 → 탐색 지도 형식과 맞음. LiDAR 지도는 미로를 다 그리면 frontier가 안 남음</td><td><span class="tag same">4단계</span></td></tr>
+</tbody></table></div>
+  <h3>CLEAR_PATH가 부를 action (<code>logicat_interfaces/action/RelocateObject.action</code>)</h3>
+  <pre># Move an object that blocks the robot&#x27;s path to a spot behind the robot (CLEAR_PATH state).
+# Separate owner (docs/mission-bin-first-plan.md section 4); this file is the agreed draft (2026-12-04),
+# the owner may change fields with the mission side. planning_master calls it only with an empty gripper.
+#
+# Drop rule (one rule for both sides): the dropped object&#x27;s centre must be at least clear_distance from
+# every pose of keep_clear, the path the robot still has to drive. The path already driven is allowed
+# (team plan: put it down behind the robot on the driven path); the mission collects it later as RELOCATED.
+# Goal
+int32 object_id                          # FloorObject.id
+string object_class                      # FloorObject.CLASS_*
+geometry_msgs/PoseStamped object_pose    # map; position = centre on the floor, yaw = long axis
+nav_msgs/Path keep_clear                 # map; remaining path only (robot -&gt; current goal)
+float32 clear_distance                   # [m] keep the object centre this far from keep_clear (robot half width + margin + object radius)
+geometry_msgs/PoseStamped drop_hint      # map; preferred spot: on the driven path, at least drop_back behind the robot, already clear_distance off keep_clear
+float32 timeout                          # [s], 0 = server default
+---
+# Result
+bool success                             # object put down by the drop rule
+geometry_msgs/PoseStamped dropped_pose   # map; where it was actually put down (drop_hint or another spot that keeps the rule); the mission records it as RELOCATED
+FaultCode fault                          # F20 cannot grasp, F21 missed, F22 dropped, F42 no spot that keeps the rule, H01/H02 motor, or &quot;&quot;
+---
+# Feedback
+string phase                             # &quot;approach&quot;, &quot;pick&quot;, &quot;carry&quot;, &quot;place&quot;
+</pre>
+  <h3>새 이벤트</h3>
+  <div class="table-wrap"><table class=""><thead><tr><th>이벤트</th><th>내는 곳</th><th>언제</th></tr></thead><tbody>
+<tr><td><code>observe.new_object</code></td><td>observer(주행 중 검출, PATH_TRACKING · EXPLORE에서)</td><td>새 물체를 등록하거나, 못 찾은 종류를 처음 봄</td></tr>
+<tr><td><code>observe.blocking</code></td><td>경로 막힘 감시</td><td>기록된 물체가 남은 경로의 통로(몸 반폭 + 여유, 앞으로 <code>lookahead</code>까지) 안에 있음</td></tr>
+<tr><td><code>tag.result</code></td><td>BIN_CHECK 모듈</td><td>태그 인식(ID, 자세) 또는 실패</td></tr>
+<tr><td><code>clear.result</code></td><td>CLEAR_PATH 모듈</td><td><code>RelocateObject</code> 결과(성공, 실제로 내려놓은 위치, fault)</td></tr>
+<tr><td><code>explore.status</code></td><td>EXPLORE 모듈</td><td><code>explore/status</code>가 complete가 됨</td></tr>
+<tr><td><code>tag · clear · explore</code> .timeout / .error</td><td>planning_master</td><td>기존 규칙(설계 9.2.2)과 같음</td></tr>
+</tbody></table></div>
+  <h3>새 FAULT 코드</h3>
+  <div class="table-wrap"><table class=""><thead><tr><th>코드</th><th>뜻</th><th>처리 (제안)</th></tr></thead><tbody>
+<tr><td>F32</td><td>함 태그를 다시 보기를 다 써도 못 읽음</td><td>FAULT, 복구 불가 → 미션 정지 [D10]</td></tr>
+<tr><td>F42</td><td>경로 정리 실패(<code>RelocateObject</code> 실패)</td><td>FAULT로 가지 않음. 돌아가는 경로로 재계획(N6), 그것도 없으면 F40 규칙</td></tr>
+<tr><td>F50</td><td>탐색이 끝났는데 못 찾은 종류가 있음</td><td>FAULT로 가지 않음. 복귀 뒤 DONE(N18 → N19). <code>detail</code> = 못 찾은 <code>FloorObject.CLASS_*</code> 이름을 쉼표로 이음(예: <code>bottle,carton</code>). DONE의 <code>MissionState.fault</code>와 DONE으로 가는 <code>MissionEvent</code>에 실림</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-dec">
+  <h2>10. 결정 사항</h2>
+  <p class="lead">"결정 12-04"는 이번에 정한 것, "운영안"은 팀 운영안(<code>mission-bin-first-plan.md</code>)에 이미 답이 있던 것, "제안 채택"은 제안을 그대로 쓰기로 한 것입니다.</p>
+  <div class="table-wrap"><table class=""><thead><tr><th>번호</th><th>질문</th><th>결정</th><th>근거</th></tr></thead><tbody>
+<tr><td>D21</td><td>새 동작을 새 상태로 둘까, 기존 상태 + task로 둘까?</td><td>새 상태 3개: CLEAR_PATH=8, BIN_CHECK=9, EXPLORE=10(기존 번호 뒤에 붙임)</td><td><span class="tag add">결정 12-04</span></td></tr>
+<tr><td>D10</td><td>함 태그를 못 읽으면? 세 번째 함은?</td><td>보는 방향을 바꿔 2번 더 보고, 그래도 못 읽으면 F32로 미션 정지. 소거법은 쓰지 않고 세 함 모두 태그로 확인</td><td><span class="tag add">결정 12-04</span></td></tr>
+<tr><td>D14</td><td>탐색이 끝났는데 물체가 모자라면?</td><td>찾은 것만 넣고 출발점으로 복귀 → DONE(부분 완료). 못 찾은 종류는 F50으로 기록(FAULT 아님)</td><td><span class="tag add">결정 12-04</span></td></tr>
+<tr><td>D22</td><td>경로 정리 연결 규약(<code>RelocateObject</code>)은?</td><td>초안대로 action 파일을 만들어 둠. 담당자가 미션 쪽과 맞춰 바꿀 수 있음. 내려놓는 기준은 하나: 물체 중심이 남은 경로(<code>keep_clear</code>)에서 <code>clear_distance</code> 이상. 지나온 경로 위는 됨(운영안 2절 3행)</td><td><span class="tag add">결정 12-04</span></td></tr>
+<tr><td>D11</td><td>세 번째 물체를 "바로" 집는 범위는?</td><td>발견하면 바로 집음. 거리 한도 없음</td><td><span class="tag same">운영안</span> 2절&nbsp;4행</td></tr>
+<tr><td>D18</td><td>들고 있는 물체의 함이 확인되면 바로 넣을까?</td><td>예. 나머지 함은 넣은 뒤 확인</td><td><span class="tag same">운영안</span> 2절&nbsp;6행</td></tr>
+<tr><td>D19</td><td>무작위 박스(20.5 × 20.5 × 7 cm)는 LiDAR에 보이나?</td><td>세워서 배치 → 높이 20.5 cm라 LiDAR(높이 0.132 m)에 보임. Nav2 장애물로 충분</td><td><span class="tag same">운영안</span> 4절</td></tr>
+<tr><td>D9</td><td>함을 어떤 순서로 확인할까?</td><td>가장 가까운 미확인 함부터</td><td><span class="tag same">제안 채택</span></td></tr>
+<tr><td>D12</td><td>물체를 들고 있는데 다른 물체가 경로를 막으면?</td><td>그 물체를 장애물로 두고 돌아가는 경로로 재계획</td><td><span class="tag same">제안 채택</span></td></tr>
+<tr><td>D13</td><td>같은 종류가 두 곳에서 보이면?</td><td>5 cm 안이면 합침(<code>merge_distance</code>). 멀면 신뢰도 높은 쪽을 쓰고 다른 쪽은 후보로 두었다가 다시 볼 때 정리</td><td><span class="tag same">제안 채택</span></td></tr>
+<tr><td>D15</td><td>출발점은?</td><td>설정 좌표가 없으면 첫 <code>/hw/start</code> 때 로봇 위치</td><td><span class="tag same">제안 채택</span></td></tr>
+<tr><td>D17</td><td>경로를 "막는다"의 기준은?</td><td>남은 경로 앞 1.0 m 안, 경로에서 몸 반폭(0.158 m) + 0.05 m 안. 값은 시험하며 조정</td><td><span class="tag same">제안 채택</span></td></tr>
+<tr><td>D16</td><td>주행 중 검출할 때 팔 자세는?</td><td>2단계 시작 전에 정함. 그 자세의 footprint도 같이</td><td><span class="tag warn">미정</span></td></tr>
+<tr><td>D20</td><td>AprilTag 크기 · ID · 재질 대응 값은?</td><td>형식은 확정(8절). 값은 나중에 정함</td><td><span class="tag warn">미정</span> 값만</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="panel" id="f-next">
+  <h2>11. 다음 순서</h2>
+  <div class="table-wrap"><table class=""><thead><tr><th>단계</th><th>할 일</th><th>상태</th></tr></thead><tbody>
+<tr><td>1단계</td><td>규칙(전이 N1–N19, 종료 조건, 물체 · 함 상태)과 인터페이스 확정. 메시지 · action 반영, 빌드 · 기존 시험 통과</td><td><span class="tag add">반영</span></td></tr>
+<tr><td>2단계</td><td>D16(주행 중 팔 자세)을 정한 뒤 observer(주행 중 검출 · 탐색 지도)</td><td><span class="tag same">다음</span></td></tr>
+<tr><td>3단계</td><td>BIN_VIEW · BIN_CHECK · CLEAR_PATH 전이, AprilTag 연결</td><td>–</td></tr>
+<tr><td>4단계</td><td>COLLECT · EXPLORE · RETURN 전이, explore_lite 패치</td><td>–</td></tr>
+<tr><td>5단계</td><td>N1–N19 단위 시험(행 ID = 시험 이름), mock 미션 시험</td><td>–</td></tr>
+</tbody></table></div>
+</section>
+</div>
+<footer>탭 1 기준: logicat_mission 코드 (planning/state-machine efc6c68). 탭 2: 1단계 확정안(12-04), 운영안 docs/mission-bin-first-plan.md. 기존 문서 state-machine-and-narration.md, state-machine-design.md, state-machine-transitions.html은 고치지 않았습니다.</footer>
+</main>
+<script>
+(function(){
+  var tabs=[].slice.call(document.querySelectorAll('[role=tab]'));
+  function show(id, target){
+    tabs.forEach(function(t){
+      var on=t.getAttribute('aria-controls')===id;
+      t.setAttribute('aria-selected', on?'true':'false');
+      t.tabIndex=on?0:-1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden=!on;
+    });
+    if(target){var el=document.getElementById(target); if(el) el.scrollIntoView();}
+  }
+  function fromHash(){
+    var h=decodeURIComponent(location.hash.slice(1));
+    if(h==='flow'){show('tab-flow');return;}
+    if(h==='current'||!h){show('tab-current');return;}
+    var el=document.getElementById(h); if(!el) return;
+    var panel=el.closest('.tabpanel'); if(panel) show(panel.id, h);
+  }
+  tabs.forEach(function(t, i){
+    t.addEventListener('click',function(){
+      var id=t.getAttribute('aria-controls'); show(id);
+      history.replaceState(null,'',id==='tab-flow'?'#flow':'#current');
+    });
+    t.addEventListener('keydown',function(e){
+      if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft') return;
+      var n=tabs[(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length]; n.focus(); n.click();
+    });
+  });
+  window.addEventListener('hashchange',fromHash);
+  fromHash();
+})();
+</script>
+</body>
+</html>

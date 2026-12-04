@@ -21,8 +21,13 @@ string F21_GRASP_MISSED="F21"          # gripper closed on nothing
 string F22_DROPPED="F22"               # object lost while carrying
 string F30_CANNOT_PLACE="F30"          # bin not found or full
 string F31_PLACE_MISSED="F31"          # object fell outside the bin
+string F32_BIN_UNIDENTIFIED="F32"      # bin AprilTag not read after the retries (not recoverable: mission stops)
 string F40_NO_PATH="F40"               # planner found no path
 string F41_TRACKING_FAILED="F41"       # blocked, stuck or timed out while following
+string F42_CLEAR_FAILED="F42"          # RelocateObject failed; the object stays an obstacle and the path is replanned
+string F50_OBJECTS_MISSING="F50"       # report only, not a FAULT: exploration ended with classes missing, DONE after return.
+                                       # detail = missing FloorObject.CLASS_* names joined by "," (e.g. "bottle,carton").
+                                       # Carried in MissionState.fault while DONE and in the MissionEvent into DONE.
 string F90_MODULE_ERROR="F90"          # no result, rejected, aborted by someone else, inconsistent result, or pick/place timeout (D4, D6)
 
 string code
