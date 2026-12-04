@@ -74,6 +74,30 @@ def Scope "Looks"
             token outputs:surface
         }
     }
+    def Material "FloorPhoto"
+    {
+        token outputs:surface.connect = </Arena/Looks/FloorPhoto/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Arena/Looks/FloorPhoto/Tex.outputs:rgb>
+            float inputs:roughness = 0.95
+            token outputs:surface
+        }
+        def Shader "St"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            token inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "Tex"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./floor.jpg@
+            float2 inputs:st.connect = </Arena/Looks/FloorPhoto/St.outputs:result>
+            float3 outputs:rgb
+        }
+    }
 }
     def Cube "Floor" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
     {
@@ -83,6 +107,15 @@ def Scope "Looks"
         float3 xformOp:rotateXYZ = (0, 0, 0.00)
         float3 xformOp:scale = (4.2500, 3.9000, 0.0200)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+    }
+    def Mesh "FloorPhoto" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.075, 0.05, 0.001), (2.325, 0.05, 0.001), (2.325, 1.95, 0.001), (0.075, 1.95, 0.001)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Arena/Looks/FloorPhoto>
     }
     def Xform "Walls"
     {
