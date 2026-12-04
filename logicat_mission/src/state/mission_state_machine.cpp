@@ -41,10 +41,12 @@ void MissionStateMachine::set_task(const Task & t)
   if (same) {
     next.attempt = ctx_.task.attempt;
     next.replans = ctx_.task.replans;
+    next.blocked = ctx_.task.blocked;
     next.start_occupied_retried = ctx_.task.start_occupied_retried;
   } else {
     next.attempt = 0;
     next.replans = 0;
+    next.blocked = 0;
     next.start_occupied_retried = false;
   }
   ctx_.task = next;
@@ -412,8 +414,14 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
     }
     return std::nullopt;
   }
+  const bool blocked = e.type == EventType::TrackResult && e.track == TrackOutcome::PathBlocked;
+  if (blocked && ctx_.task.blocked < limits_.blocked_replans) {  // K14: replan now, before reaching it
+    ++ctx_.task.blocked;
+    return go(MissionState::PATH_PLANNING, "K14", "path blocked ahead, replan", true);
+  }
   const bool stuck = e.type == EventType::TrackStuck;
-  const bool nav2_failed = e.type == EventType::TrackResult && e.track == TrackOutcome::Nav2Failed;
+  const bool nav2_failed = e.type == EventType::TrackResult &&
+    (e.track == TrackOutcome::Nav2Failed || e.track == TrackOutcome::PathBlocked);
   const bool timeout = e.type == EventType::Timeout;  // D2: like stuck
   if (!stuck && !nav2_failed && !timeout) {
     return std::nullopt;

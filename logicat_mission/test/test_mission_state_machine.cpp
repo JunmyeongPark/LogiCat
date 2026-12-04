@@ -898,3 +898,39 @@ TEST_F(MissionFlow, K12_last_object_goes_home)
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K13", MS::DONE);
 }
+
+// ---- path re-check while driving (K14) ----
+
+TEST_F(MissionSM, K14_path_blocked_replans_at_once_without_using_track_replans)
+{
+  to_tracking_object();
+  for (int i = 0; i < sm.limits().blocked_replans; ++i) {
+    auto t = sm.handle(track(TrackOutcome::PathBlocked));
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(t->row, "K14");
+    EXPECT_TRUE(t->cancel_requests);
+    EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+  }
+  EXPECT_EQ(sm.context().task.replans, 0);
+  // blocked budget used up: counts like a Nav2 failure (K7, then K9)
+  expect(track(TrackOutcome::PathBlocked), "K7", MS::PATH_PLANNING);
+}
+
+TEST_F(MissionSM, K14_then_no_path_to_a_viewpoint_skips_it)
+{
+  to_search();
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::PathBlocked), "K14", MS::PATH_PLANNING);
+  expect(plan(false), "P4", MS::PATH_PLANNING);  // next viewpoint, no fault
+  EXPECT_EQ(sm.context().task.target_id, 1);
+}
+
+TEST_F(MissionSM, K14_then_no_path_to_an_object_tries_another_direction)
+{
+  to_tracking_object();
+  expect(track(TrackOutcome::PathBlocked), "K14", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.attempt, 1);
+}

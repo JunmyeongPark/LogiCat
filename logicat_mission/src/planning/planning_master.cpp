@@ -75,6 +75,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.fine_approach = limit("limits.fine_approach", limits.fine_approach);
   limits.faults_per_mission = limit("limits.faults_per_mission", limits.faults_per_mission);
   limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
+  limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);

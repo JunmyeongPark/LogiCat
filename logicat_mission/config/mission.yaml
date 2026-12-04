@@ -49,6 +49,7 @@ planning_master:
       fine_approach: 2
       faults_per_mission: 3
       frontier_goals: 20     # frontier drives per mission (E1), then home (docs/mission-flow.md)
+      blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -162,3 +163,7 @@ planning_master:
         output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor
         stamped: true                      # Nav2 enable_stamped_cmd_vel (Lyrical default)
         time: 2.0
+      recheck:                             # path re-check while driving in NORMAL mode (K14)
+        period: 0.5                        # s, 0 = off
+        confirm: 2                         # invalid answers in a row before stopping
+        lookahead: -1.0                    # m of path ahead, -1 = to the goal

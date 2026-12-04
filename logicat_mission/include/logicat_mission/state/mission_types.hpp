@@ -110,6 +110,7 @@ struct MissionLimits
   uint8_t fine_approach{2};      // re-approaches when out of reach (C1)
   uint8_t faults_per_mission{3}; // recoverable mission faults (R1)
   uint8_t frontier_goals{20};    // frontier drives per mission (E1), then home
+  uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
 };
 
 struct Task
@@ -119,6 +120,7 @@ struct Task
   Pose2D goal;             // map frame
   uint8_t attempt{0};      // approach direction variant; reset only when the task changes
   uint8_t replans{0};      // reset only when the task changes
+  uint8_t blocked{0};      // K14 replans (path blocked ahead), reset only when the task changes
   bool reobserve{false};   // Object task to look again from closer (F11)
   bool start_occupied_retried{false};  // D3: one unstick + replan per task
 };
@@ -159,7 +161,8 @@ enum class EventType : uint8_t
 
 enum class Module : uint8_t {None, Search, Plan, Track, Pick, Place, Recovery};
 
-enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed};
+// PathBlocked: the path re-check while driving found the footprint colliding ahead (FollowPath cancelled).
+enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed, PathBlocked};
 enum class CheckStage : uint8_t {Check, Execute};
 enum class CheckReason : uint8_t
 {

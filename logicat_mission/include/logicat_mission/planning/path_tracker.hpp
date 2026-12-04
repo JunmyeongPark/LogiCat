@@ -1,6 +1,9 @@
 // path_tracker: follow the path with a driving mode passed to Nav2 FollowPath (controller_id,
 // goal_checker_id, progress_checker_id), BackUp for RETREAT, stuck detection, unstick rotation. docs 4.3, 4.7.
-// Result: Event TrackResult (Arrived / Nav2Failed / BackupFailed), TrackStuck while following, or Error.
+// Result: Event TrackResult (Arrived / Nav2Failed / BackupFailed / PathBlocked), TrackStuck while following,
+// or Error. PathBlocked: while following in NORMAL mode the rest of the path is re-checked with the footprint
+// (/is_path_valid) every recheck_period; `recheck_confirm` invalid answers in a row cancel FollowPath at once
+// instead of driving up to the obstacle and waiting for the stuck detection or the progress checker.
 #pragma once
 
 #include <functional>
@@ -14,6 +17,7 @@
 #include "nav2_msgs/action/back_up.hpp"
 #include "nav2_msgs/action/follow_path.hpp"
 #include "nav2_msgs/action/spin.hpp"
+#include "nav2_msgs/srv/is_path_valid.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -44,6 +48,10 @@ struct PathTrackerConfig
   std::string output_topic{"/cmd_vel"};       // after velocity_smoother and collision_monitor
   bool stamped{true};               // Nav2 enable_stamped_cmd_vel (Lyrical default true)
   double stuck_time{2.0};
+  std::string is_path_valid_service{"/is_path_valid"};
+  double recheck_period{0.5};       // s, 0 = off
+  int recheck_confirm{2};           // invalid answers in a row
+  double recheck_lookahead{-1.0};   // m of path ahead to check, -1 = all of it
 };
 
 class PathTracker
@@ -72,6 +80,7 @@ private:
   void on_command(double v, double w);
   void on_output(double v, double w);
   void watch_stuck();
+  void recheck_path();
   void report(EventType type, TrackOutcome outcome, uint16_t nav2_error, const std::string & detail);
 
   rclcpp::Node & node_;
@@ -96,6 +105,10 @@ private:
   rclcpp::SubscriptionBase::SharedPtr command_sub_;
   rclcpp::SubscriptionBase::SharedPtr output_sub_;
   rclcpp::TimerBase::SharedPtr stuck_timer_;
+  rclcpp::Client<nav2_msgs::srv::IsPathValid>::SharedPtr valid_client_;
+  rclcpp::TimerBase::SharedPtr recheck_timer_;
+  bool recheck_pending_{false};
+  int invalid_in_row_{0};
 };
 
 }  // namespace logicat_mission

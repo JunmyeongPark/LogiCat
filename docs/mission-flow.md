@@ -36,8 +36,17 @@
 | E4 | PATH_PLANNING | 시작 자세까지 경로 없음 | DONE |
 | K12 | PATH_TRACKING | 마지막 물체를 넣고 후진 끝 | 시작 자세 PATH_PLANNING |
 | K13 | PATH_TRACKING | 시작 자세 도착 | DONE |
+| K14 | PATH_TRACKING | 주행 중 재검사에서 남은 경로가 막힘 | 즉시 PATH_PLANNING(같은 목표) |
 
 frontier까지 경로가 없으면 그 frontier를 다시 고르지 않고(`skip_radius`) 다음 것으로 갑니다(P4 → E1).
+
+## 주행 중 경로 재검사(K14)
+
+- NORMAL 모드로 달리는 동안 남은 경로를 `path_tracker.recheck.period`(0.5 s)마다 로봇 몸체로 다시 검사합니다(`/is_path_valid`). 계획할 때와 같은 기준(치명 칸 254)입니다.
+- 연속 `recheck.confirm`(2)번 막혔다고 나오면 FollowPath를 바로 멈추고 다시 계획합니다(K14). 막힌 곳 앞까지 가서 2초 막힘 감지나 Nav2 진척 판정을 기다리지 않습니다.
+- K14는 기존 재계획 한도(`track_replans`)를 쓰지 않고 따로 셉니다(`limits.blocked_replans`, task마다 5회). 다 쓰면 Nav2 실패(K7 → K9)처럼 처리합니다.
+- 다시 계획했는데 경로가 없으면 FAULT가 아니라 계획 실패 규칙을 따릅니다. 탐색 지점과 frontier는 건너뛰고(P4), 물체는 다른 방향에서 접근합니다(P2 → P3). 함까지 경로가 없으면 F40입니다(P5).
+- APPROACH 모드(마지막 0.30 m)에서는 검사하지 않습니다. 목표가 물체나 함 바로 앞이라 그 칸이 몸체에 걸려 오검출이 나기 쉽고, 속도가 느려 충돌 감시로 충분하기 때문입니다.
 
 ## 함 재질 확정
 
