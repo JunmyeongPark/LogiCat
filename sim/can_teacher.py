@@ -40,6 +40,8 @@ args.output = args.output.resolve()
 
 from isaacsim import SimulationApp
 app = SimulationApp({'headless': not args.show, 'width': 640, 'height': 480})
+import carb
+carb.settings.get_settings().set('/rtx/raytracing/fractionalCutoutOpacity', True)  # 반투명 칸막이를 반사가 아니라 비침으로 그린다
 import omni.replicator.core as rep
 import omni.timeline
 import omni.usd
