@@ -2,14 +2,16 @@
 
   leader   : torque off, reads its joints from OpenCR and streams them over UDP. Nothing else.
   follower : receives the leader joints and follows their *change* from a common start pose:
-                 target = follower_start + (leader_now - leader_start)
-             so assembly offsets between the two arms cancel. While recording it bundles, at --fps,
-             the wrist camera colour image, the follower joints (state) and the target (action), and writes
+                 target = follower_start + (leader_now - leader_start)      (joints 1-4)
+             so assembly offsets between the two arms cancel. The gripper is not synced: the VLA only does the
+             approach, gripper open/close and the grasp check run outside it, so the follower gripper holds where it
+             is at z (open it before). While recording it bundles, at --fps, the wrist camera colour image, the
+             follower joints 1-4 (state) and the target joints 1-4 (action), and writes
              episodes in the format learning/smolvla/to_lerobot.py reads:
                  <out>/episodes/ep_00000/{rgb/00000.jpg..., data.npz, meta.json}
 
-Both arms are the same model with the same joint directions. Start: put both arms in the same pose by hand, then
-press z on the follower (it captures both start values and turns torque on where it stands, so nothing jumps).
+Both arms are the same model with the same joint directions. Start: open the follower gripper, put both arms in the
+same pose by hand, then press z on the follower (it captures both start values and turns torque on where it stands, so nothing jumps).
 
     # leader Pi (pa10)
     python3 learning/teleop/leader_follower.py leader --follower <follower IP>
@@ -42,7 +44,8 @@ from pathlib import Path
 
 import numpy as np
 
-JOINTS = ["joint1", "joint2", "joint3", "joint4", "gripper_left_joint"]
+JOINTS = ["joint1", "joint2", "joint3", "joint4", "gripper_left_joint"]  # leader packet / bus order
+ARM_JOINTS = JOINTS[:4]  # what episodes store (approach only, no gripper)
 # URDF limits (turtlebot3_manipulation_system.ros2_control.xacro arm_limits, open_manipulator_x gripper)
 LOWER = np.array([-math.pi * 0.9, -math.pi * 0.68, -math.pi * 0.3, -math.pi * 0.57, -0.003])
 UPPER = np.array([math.pi * 0.9, math.pi * 0.5, math.pi * 0.5, math.pi * 0.65, 0.0225])
@@ -78,12 +81,12 @@ def q_to_ticks(q, offsets):
 
 
 def follow_target(follower_start, leader_start, leader_now):
-    """Follower goal from the leader's change since the common start pose.
+    """Follower goal from the leader's change since the common start pose, joints 1-4 clamped to the URDF limits.
 
-    Joints 1-4 are clamped to the URDF limits. The gripper is not: its zero differs between the two arms (pa01 reads
-    -0.034 m closed, outside the URDF range), so clamping would freeze it; the low gripper goal current protects it."""
-    target = np.asarray(follower_start, float) + (np.asarray(leader_now) - np.asarray(leader_start))
-    target[:4] = np.clip(target[:4], LOWER[:4], UPPER[:4])
+    The gripper keeps the follower's start value: it is not part of the approach the VLA learns (and its zero differs
+    between the arms, pa01 reads -0.034 m closed)."""
+    target = np.asarray(follower_start, float).copy()
+    target[:4] = np.clip(target[:4] + (np.asarray(leader_now)[:4] - np.asarray(leader_start)[:4]), LOWER[:4], UPPER[:4])
     return target
 
 
@@ -269,7 +272,7 @@ class EpisodeWriter:
                             action=np.stack([f[2] for f in self.frames]),
                             timestamp=np.array([f[3] - t0 for f in self.frames], np.float32))
         meta = dict(episode=self.next, success=bool(success), task=self.task, fps=self.fps,
-                    frames=len(self.frames), joints=JOINTS, can_start=None, label=None,
+                    frames=len(self.frames), joints=ARM_JOINTS, can_start=None, label=None,
                     source="leader_follower", **self.meta_extra)
         (ep / "meta.json").write_text(json.dumps(meta, indent=1))
         self.next += 1
@@ -440,7 +443,7 @@ def run_follower(a):
             if not cam.fresh(0.2) or not rx.fresh(a.stale):
                 print("frame skipped (camera or leader stale)", flush=True)
             else:
-                writer.add(cam.bgr, ticks_to_q(cr.present_ticks(), offsets), target, time.time())
+                writer.add(cam.bgr, ticks_to_q(cr.present_ticks(), offsets)[:4], target[:4], time.time())
         if t - last_status > 2.0:
             state = "REC" if recording else ("follow" if following else "idle")
             print(f"[{state}] leader {'ok' if rx.fresh(a.stale) else 'STALE'} "
