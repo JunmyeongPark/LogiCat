@@ -58,7 +58,8 @@ ARM_JOINTS = JOINTS[:4]  # what episodes store (approach only, no gripper)
 # mine = OMX limits, except joint3 lower -1.08 like team so the observation pose (joint3 -1.072) is reachable; the
 # mission uses that pose on both robots.
 ROBOT_LIMITS = {
-    "team": (np.array([-1.52, -1.79, -1.08, -0.567]), np.array([1.52, 1.57, math.pi * 0.5, 2.083])),
+    # team joint2 lower -2.10 instead of -1.79 so the folded rest pose (-2.05, driver arm_rest_positions) is reachable
+    "team": (np.array([-1.52, -2.10, -1.08, -0.567]), np.array([1.52, 1.57, math.pi * 0.5, 2.083])),
     "mine": (np.array([-math.pi * 0.9, -math.pi * 0.68, -1.08, -1.30]),
              np.array([math.pi * 0.9, math.pi * 0.5, math.pi * 0.5, math.pi * 0.65])),
 }
