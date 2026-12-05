@@ -80,7 +80,7 @@ GRIPPER_GOAL_CURRENT = 80
 
 PACKET = struct.Struct("<Id5f")  # seq, leader time, joint1..4 (rad), gripper (m)
 # follower -> leader commands on udp_port + 1: GOTO + joint1..4 (URDF rad) = torque on and move there slowly,
-# FREE = torque off (the operator holds the arm). Lets both arms start from the same pose under torque.
+# FREE = torque off (the operator holds the arm), HOLD = torque on where it stands (tools/arm_torque.py). Lets both arms start from the same pose under torque.
 CMD_GOTO = struct.Struct("<4s4f")
 START_POSE = [0.0, -0.446, -1.072, 1.985]  # real observation pose (mission.yaml arm.observe_pose), camera 57 deg down
 GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
@@ -376,6 +376,10 @@ def handle_leader_command(cr, offsets, data, limits=None):
     elif data[:4] == b"FREE":
         cr.torque(False)
         print("leader: torque off (free)", flush=True)
+    elif data[:4] == b"HOLD":
+        cr.goal(cr.present_ticks())  # hold exactly where it is
+        cr.torque(True)
+        print("leader: torque on, holding", flush=True)
 
 
 class LeaderRx:
