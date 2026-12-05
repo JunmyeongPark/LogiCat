@@ -153,3 +153,11 @@ def test_leader_goto_holds_then_moves_and_free():
     assert np.allclose(lf.ticks_to_q(goal, off)[:4], lf.START_POSE, atol=2e-3) and goal[4] == 2596  # gripper kept
     lf.handle_leader_command(arm, off, b"FREE")
     assert arm.calls[-1] == ("torque", False)
+
+
+def test_leader_start_pose_uses_change_from_launch():
+    f_init = np.array([0.078, -2.06, 1.513, 0.646])   # pa01 folded (team offsets)
+    l_init = np.array([-0.232, -2.06, 1.517, 0.683])  # pa10 folded, reads differently in the same pose
+    pose = np.array(lf.START_POSE)
+    lp = lf.leader_start_pose(pose, f_init, l_init)
+    assert np.allclose(lp - l_init, pose - f_init)    # same change on both arms

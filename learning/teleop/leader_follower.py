@@ -10,8 +10,9 @@
              episodes in the format learning/smolvla/to_lerobot.py reads:
                  <out>/episodes/ep_00000/{rgb/00000.jpg..., data.npz, meta.json}
 
-Both arms are the same model with the same joint directions. Start: open the follower gripper, press p (both arms
-move under torque to the same start pose), take hold of the leader, press z (leader torque off, both start values
+Both arms are the same model with the same joint directions. Start: launch the follower with both arms in the same
+pose (e.g. both folded), open the follower gripper, press x (both arms move under torque to the start pose), take
+hold of the leader, press z (leader torque off, both start values
 captured, the follower target starts at its own pose so nothing jumps).
 
     # leader Pi (pa10)
@@ -21,7 +22,8 @@ captured, the follower target starts at its own pose so nothing jumps).
     python3 learning/teleop/leader_follower.py follower --out ~/teleop_data/run1 --task "pick up the can"
 
 Follower keys (single key in the terminal dashboard; letter + Enter with --plain):
-    p  both arms turn torque on and move slowly to --start-pose (the leader by a UDP command); then hold the leader
+    x  both arms turn torque on and move slowly: the follower to --start-pose, the leader by the same change from
+       the launch pose (both arms must be in the same pose when the follower starts); then hold the leader
     z  release the leader (torque off), capture both start values and start following; again to re-zero
     r  start recording an episode          s  stop, save as success      f  stop, save as failed
     d  stop, discard                       h  hold (stop following)      q  quit (torque stays on, holds pose)
@@ -343,6 +345,12 @@ def run_leader(a):
         pass
 
 
+def leader_start_pose(pose, follower_init, leader_init):
+    """Leader joint1..4 goal for the start pose: the leader moves by the same change the follower makes from the
+    common launch pose, so the leader's zero offsets cancel."""
+    return np.asarray(leader_init)[:4] + (np.asarray(pose)[:4] - np.asarray(follower_init)[:4])
+
+
 def handle_leader_command(cr, offsets, data):
     if len(data) == CMD_GOTO.size and data[:4] == b"GOTO":
         pose = np.array(CMD_GOTO.unpack(data)[1:])
@@ -442,7 +450,7 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"p": "both to start pose", "z": "free leader + follow", "r": "record", "s": "save success",
+    KEYS = {"x": "both to start pose", "z": "free leader + follow", "r": "record", "s": "save success",
             "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
     def __init__(self, a):
@@ -461,7 +469,12 @@ class Follower:
         self.saved = []  # (name, frames kept, success)
         self.log = []    # (time, message)
         self.leader_held = False
-        self.say("p: both arms to the start pose (open the follower gripper first); hold the leader, then z")
+        # Both arms are assumed to be in the same pose at launch (e.g. both folded); their joint values then are the
+        # reference for x, so the leader's own zero offsets never matter (same change-only idea as following).
+        self.f_init = ticks_to_q(self.cr.present_ticks(), self.offsets)
+        self.l_init = None
+        self.say("launch pose of both arms = reference. x: both to the start pose (follower gripper open), "
+                 "hold the leader, then z")
 
     @property
     def mode(self):
@@ -474,15 +487,16 @@ class Follower:
     def command(self, c):
         """Returns False to quit."""
         t = time.monotonic()
-        if c == "p":
+        if c == "x":
             if self.recording:
-                self.say("p ignored while recording (s/f/d first)")
-            elif not self.rx.fresh(0.3):
-                self.say("p: no leader packets")
+                self.say("x ignored while recording (s/f/d first)")
+            elif self.l_init is None:
+                self.say("x: no leader packets yet")
             else:
                 pose = np.asarray(self.a.start_pose, float)
                 self.following = False
-                self.rx.send(CMD_GOTO.pack(b"GOTO", *pose))
+                leader_pose = leader_start_pose(pose, self.f_init, self.l_init)
+                self.rx.send(CMD_GOTO.pack(b"GOTO", *leader_pose))
                 self.leader_held = True
                 ticks = self.cr.present_ticks()
                 goal = q_to_ticks(np.concatenate([pose, [0.0]]), self.offsets)
@@ -552,6 +566,8 @@ class Follower:
 
     def step(self):
         a, t = self.a, time.monotonic()
+        if self.l_init is None and self.rx.fresh(0.3):
+            self.l_init = self.rx.q.copy()
         if self.following and self.rx.fresh(a.stale):
             self.target = follow_target(self.f_start, self.l_start, self.rx.q)
             ticks = q_to_ticks(self.target, self.offsets)
@@ -704,7 +720,8 @@ def main(argv=None):
                     help="frames of stillness kept at the end of an episode (the pause that teaches convergence); "
                          "longer still tails and still frames before the first motion are cut. -1 keeps everything")
     fp.add_argument("--start-pose", type=float, nargs=4, default=START_POSE, metavar=("J1", "J2", "J3", "J4"),
-                    help="URDF joint1..4 [rad] both arms move to on p (default: sim grasp start pose)")
+                    help="follower URDF joint1..4 [rad] for x; the leader moves by the same change from the "
+                         "common launch pose (default: sim grasp start pose)")
     fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")
     a = ap.parse_args(argv)
     (run_leader if a.role == "leader" else run_follower)(a)
