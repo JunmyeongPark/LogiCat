@@ -123,3 +123,33 @@ def test_save_with_trim(tmp_path):
     assert kept == 16  # frames 0..10 (moving from 1) + 5 still
     meta = json.loads((ep / "meta.json").read_text())
     assert meta["frames"] == 16 and meta["raw_frames"] == 30
+
+
+class FakeArm:
+    def __init__(self, ticks):
+        self.ticks, self.calls = np.array(ticks), []
+
+    def present_ticks(self):
+        return self.ticks.copy()
+
+    def profile(self, acc, vel):
+        self.calls.append(("profile", acc, vel))
+
+    def goal(self, ticks):
+        self.calls.append(("goal", list(ticks)))
+
+    def torque(self, on):
+        self.calls.append(("torque", on))
+
+
+def test_leader_goto_holds_then_moves_and_free():
+    arm = FakeArm([1897, 705, 3037, 2493, 2596])  # pa10 folded
+    off = lf.ROBOT_OFFSETS["mine"]
+    lf.handle_leader_command(arm, off, lf.CMD_GOTO.pack(b"GOTO", *lf.START_POSE))
+    kinds = [c[0] for c in arm.calls]
+    assert kinds == ["profile", "goal", "torque", "goal"]  # hold present pose before torque on, then move
+    assert arm.calls[1][1] == [1897, 705, 3037, 2493, 2596]
+    goal = arm.calls[3][1]
+    assert np.allclose(lf.ticks_to_q(goal, off)[:4], lf.START_POSE, atol=2e-3) and goal[4] == 2596  # gripper kept
+    lf.handle_leader_command(arm, off, b"FREE")
+    assert arm.calls[-1] == ("torque", False)

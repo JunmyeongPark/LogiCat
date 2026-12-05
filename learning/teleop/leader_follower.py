@@ -10,8 +10,9 @@
              episodes in the format learning/smolvla/to_lerobot.py reads:
                  <out>/episodes/ep_00000/{rgb/00000.jpg..., data.npz, meta.json}
 
-Both arms are the same model with the same joint directions. Start: open the follower gripper, put both arms in the
-same pose by hand, then press z on the follower (it captures both start values and turns torque on where it stands, so nothing jumps).
+Both arms are the same model with the same joint directions. Start: open the follower gripper, press p (both arms
+move under torque to the same start pose), take hold of the leader, press z (leader torque off, both start values
+captured, the follower target starts at its own pose so nothing jumps).
 
     # leader Pi (pa10)
     python3 learning/teleop/leader_follower.py leader --follower <follower IP>
@@ -20,7 +21,8 @@ same pose by hand, then press z on the follower (it captures both start values a
     python3 learning/teleop/leader_follower.py follower --out ~/teleop_data/run1 --task "pick up the can"
 
 Follower keys (single key in the terminal dashboard; letter + Enter with --plain):
-    z  capture start pose (both arms in the same pose) and start following; again to re-zero
+    p  both arms turn torque on and move slowly to --start-pose (the leader by a UDP command); then hold the leader
+    z  release the leader (torque off), capture both start values and start following; again to re-zero
     r  start recording an episode          s  stop, save as success      f  stop, save as failed
     d  stop, discard                       h  hold (stop following)      q  quit (torque stays on, holds pose)
 The dashboard shows the mode (IDLE / FOLLOW / REC) as a coloured banner, leader and camera health, joint values
@@ -68,6 +70,11 @@ ADDR_GOAL_CURRENT_GRIPPER, ADDR_GOAL_CURRENT_WRITE_GRIPPER = 340, 343
 GRIPPER_GOAL_CURRENT = 80
 
 PACKET = struct.Struct("<Id5f")  # seq, leader time, joint1..4 (rad), gripper (m)
+# follower -> leader commands on udp_port + 1: GOTO + joint1..4 (URDF rad) = torque on and move there slowly,
+# FREE = torque off (the operator holds the arm). Lets both arms start from the same pose under torque.
+CMD_GOTO = struct.Struct("<4s4f")
+START_POSE = [0.0, -0.52, 0.46, 0.78]  # sim/can_teacher grasp start pose: reach area in the middle of the image
+GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
 
 
 # ---------------------------------------------------------------- units
@@ -312,11 +319,19 @@ def run_leader(a):
     cr.torque(False)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     dest = (a.follower, a.udp_port)
+    cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    cmd.bind(("0.0.0.0", a.udp_port + 1))
+    cmd.setblocking(False)
     print(f"leader: torque off, streaming to {dest[0]}:{dest[1]} at {a.rate:g} Hz (Ctrl+C to stop)", flush=True)
     seq, period, last_print = 0, 1.0 / a.rate, 0.0
     try:
         while True:
             t = time.monotonic()
+            try:
+                data, _ = cmd.recvfrom(64)
+                handle_leader_command(cr, offsets, data)
+            except BlockingIOError:
+                pass
             q = ticks_to_q(cr.present_ticks(), offsets)
             sock.sendto(PACKET.pack(seq, time.time(), *q), dest)
             seq += 1
@@ -328,21 +343,46 @@ def run_leader(a):
         pass
 
 
+def handle_leader_command(cr, offsets, data):
+    if len(data) == CMD_GOTO.size and data[:4] == b"GOTO":
+        pose = np.array(CMD_GOTO.unpack(data)[1:])
+        ticks = cr.present_ticks()
+        goal = q_to_ticks(np.concatenate([np.clip(pose, LOWER[:4], UPPER[:4]), [0.0]]), offsets)
+        goal[4] = ticks[4]  # gripper stays where it is
+        cr.profile(GOTO_ACC, GOTO_VEL)
+        cr.goal(ticks)      # hold the present pose first, so torque on does not jump to an old goal
+        cr.torque(True)
+        cr.goal(goal)
+        print("leader: torque on, moving to", np.round(pose, 3), flush=True)
+    elif data[:4] == b"FREE":
+        cr.torque(False)
+        print("leader: torque off (free)", flush=True)
+
+
 class LeaderRx:
     def __init__(self, port):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("0.0.0.0", port))
         self.sock.settimeout(0.2)
-        self.q, self.t = None, 0.0
+        self.q, self.t, self.addr = None, 0.0, None
+        self.port = port
         threading.Thread(target=self._loop, daemon=True).start()
+
+    def send(self, data):
+        """Command to the leader (its address is learned from its stream)."""
+        if self.addr is None:
+            return False
+        self.sock.sendto(data, (self.addr, self.port + 1))
+        return True
 
     def _loop(self):
         while True:
             try:
-                data, _ = self.sock.recvfrom(64)
+                data, addr = self.sock.recvfrom(64)
             except socket.timeout:
                 continue
             if len(data) == PACKET.size:
+                self.addr = addr[0]
                 self.q, self.t = np.array(PACKET.unpack(data)[2:]), time.monotonic()
 
     def fresh(self, max_age):
@@ -402,8 +442,8 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"z": "zero + follow", "r": "record", "s": "save success", "f": "save failed", "d": "discard",
-            "h": "hold", "q": "quit"}
+    KEYS = {"p": "both to start pose", "z": "free leader + follow", "r": "record", "s": "save success",
+            "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
     def __init__(self, a):
         self.a = a
@@ -420,7 +460,8 @@ class Follower:
         self.skipped = 0
         self.saved = []  # (name, frames kept, success)
         self.log = []    # (time, message)
-        self.say("put both arms in the same pose (follower gripper open), then press z")
+        self.leader_held = False
+        self.say("p: both arms to the start pose (open the follower gripper first); hold the leader, then z")
 
     @property
     def mode(self):
@@ -433,12 +474,35 @@ class Follower:
     def command(self, c):
         """Returns False to quit."""
         t = time.monotonic()
-        if c == "z":
+        if c == "p":
+            if self.recording:
+                self.say("p ignored while recording (s/f/d first)")
+            elif not self.rx.fresh(0.3):
+                self.say("p: no leader packets")
+            else:
+                pose = np.asarray(self.a.start_pose, float)
+                self.following = False
+                self.rx.send(CMD_GOTO.pack(b"GOTO", *pose))
+                self.leader_held = True
+                ticks = self.cr.present_ticks()
+                goal = q_to_ticks(np.concatenate([pose, [0.0]]), self.offsets)
+                goal[4] = ticks[4]
+                self.cr.profile(GOTO_ACC, GOTO_VEL)
+                self.cr.goal(ticks)
+                self.cr.torque(True)
+                self.cr.goal(goal)
+                self.target = ticks_to_q(goal, self.offsets)
+                self.say(f"both arms moving to start pose {np.round(pose, 2).tolist()}; hold the leader, then z")
+        elif c == "z":
             if self.recording:
                 self.say("z ignored while recording (s/f/d first)")
             elif not self.rx.fresh(0.3):
                 self.say("z: no leader packets")
             else:
+                if self.leader_held:
+                    self.rx.send(b"FREE")
+                    self.leader_held = False
+                    time.sleep(0.05)  # let the leader release before its start value is taken
                 self.f_start = ticks_to_q(self.cr.present_ticks(), self.offsets)
                 self.l_start = self.rx.q.copy()
                 self.target, self.last_sent = self.f_start.copy(), None
@@ -481,6 +545,8 @@ class Follower:
         elif c == "q":
             if self.recording:
                 self.say("recording dropped (not saved)")
+            if self.leader_held:
+                self.rx.send(b"FREE")
             return False
         return True
 
@@ -637,6 +703,8 @@ def main(argv=None):
     fp.add_argument("--keep-still", type=int, default=5, dest="trim",
                     help="frames of stillness kept at the end of an episode (the pause that teaches convergence); "
                          "longer still tails and still frames before the first motion are cut. -1 keeps everything")
+    fp.add_argument("--start-pose", type=float, nargs=4, default=START_POSE, metavar=("J1", "J2", "J3", "J4"),
+                    help="URDF joint1..4 [rad] both arms move to on p (default: sim grasp start pose)")
     fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")
     a = ap.parse_args(argv)
     (run_leader if a.role == "leader" else run_follower)(a)
