@@ -505,7 +505,7 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"x": "both to start pose", "b": "both to rest (folded)", "m": "follower to leader pose", "c": "save pair (same pose now)",
+    KEYS = {"x": "both to start pose", "b": "both to rest (folded)", "m": "free leader, follower to its pose", "c": "save pair (same pose now)",
             "z": "free leader + follow", "r": "record", "s": "save success",
             "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
@@ -563,8 +563,11 @@ class Follower:
             elif self.l_init is None or not self.rx.fresh(0.3):
                 self.say("m: no leader packets")
             else:
+                if self.leader_held:  # m is for moving the leader by hand: release it if x/b left it held
+                    self.rx.send(b"FREE")
+                    self.leader_held = False
                 self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), ROBOT_LIMITS[self.a.robot])
-                self.say("follower moving to the leader pose")
+                self.say("leader free; follower moved to the leader pose and holds it (z to follow)")
         elif c in ("x", "b"):
             name, pose = ("start pose", self.a.start_pose) if c == "x" else ("rest pose", REST_POSE)
             if self.recording:
@@ -740,8 +743,10 @@ def run_dashboard(fol, period):
         put(2, 9, "OK  " if lead else "STALE", ok if lead else bad)
         put(2, 18, "camera ")
         put(2, 25, "OK  " if cam else "NONE", ok if cam else bad)
+        put(2, 34, "leader arm ")
+        put(2, 45, "HELD (motor)" if fol.leader_held else "free (hand)", bad if fol.leader_held else ok)
         if fol.recording and fol.skipped:
-            put(2, 34, f"skipped frames {fol.skipped}", bad)
+            put(2, 60, f"skipped frames {fol.skipped}", bad)
         put(3, 2, f"task \"{fol.a.task}\"   out {fol.writer.root}")
         put(5, 2, "              joint1  joint2  joint3  joint4  gripper")
 

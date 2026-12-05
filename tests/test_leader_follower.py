@@ -196,3 +196,28 @@ def test_both_to_sends_leader_pose_minus_pair():
     leader_goal = np.array(lf.CMD_GOTO.unpack(fol.rx.sent[-1])[1:])
     assert np.allclose(leader_goal, np.array(lf.REST_POSE) - fol.pair, atol=1e-6)
     assert np.allclose(fol.target[:4], lf.REST_POSE, atol=2e-3) and fol.leader_held and not fol.following
+
+
+def test_m_frees_held_leader():
+    class Rx:
+        sent = []
+        q = np.array([0.0, -1.0, 0.7, 0.3, 0.02])
+
+        def send(self, data):
+            self.sent.append(data)
+
+        def fresh(self, age):
+            return True
+
+    class A:
+        robot = "team"
+
+    fol = object.__new__(lf.Follower)
+    fol.a, fol.rx, fol.offsets, fol.log = A(), Rx(), lf.ROBOT_OFFSETS["team"], []
+    fol.cr = FakeArm([3123, 704, 3034, 1991, 3524])
+    fol.pair, fol.l_init = np.zeros(4), np.zeros(5)
+    fol.recording = fol.following = False
+    fol.leader_held = True  # left held by x / b
+    fol.command("m")
+    assert fol.rx.sent[-1] == b"FREE" and not fol.leader_held
+    assert np.allclose(fol.target[:4], Rx.q[:4], atol=2e-3)
