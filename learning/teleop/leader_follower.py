@@ -54,8 +54,15 @@ import numpy as np
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "gripper_left_joint"]  # leader packet / bus order
 ARM_JOINTS = JOINTS[:4]  # what episodes store (approach only, no gripper)
 # URDF limits (turtlebot3_manipulation_system.ros2_control.xacro arm_limits, open_manipulator_x gripper)
-LOWER = np.array([-math.pi * 0.9, -math.pi * 0.68, -math.pi * 0.3, -math.pi * 0.57, -0.003])
-UPPER = np.array([math.pi * 0.9, math.pi * 0.5, math.pi * 0.5, math.pi * 0.65, 0.0225])
+# joint1..4 limits per robot (turtlebot3_manipulation.urdf.xacro arm_limits, wrist D435): team = 12-02 measured range,
+# mine = OMX limits, except joint3 lower -1.08 like team so the observation pose (joint3 -1.072) is reachable; the
+# mission uses that pose on both robots.
+ROBOT_LIMITS = {
+    "team": (np.array([-1.52, -1.79, -1.08, -0.567]), np.array([1.52, 1.57, math.pi * 0.5, 2.083])),
+    "mine": (np.array([-math.pi * 0.9, -math.pi * 0.68, -1.08, -1.30]),
+             np.array([math.pi * 0.9, math.pi * 0.5, math.pi * 0.5, math.pi * 0.65])),
+}
+LOWER, UPPER = ROBOT_LIMITS["team"]
 # Motor angle at each URDF joint zero (same values as the driver xacro, robot launch argument)
 ROBOT_OFFSETS = {"team": np.array([math.pi / 2, 0.0, 0.0, -0.733]), "mine": np.zeros(4)}
 GRIPPER_RAD_TO_M = -0.015  # opencr_definitions.hpp grippers::RAD_TO_METER
@@ -75,7 +82,7 @@ PACKET = struct.Struct("<Id5f")  # seq, leader time, joint1..4 (rad), gripper (m
 # follower -> leader commands on udp_port + 1: GOTO + joint1..4 (URDF rad) = torque on and move there slowly,
 # FREE = torque off (the operator holds the arm). Lets both arms start from the same pose under torque.
 CMD_GOTO = struct.Struct("<4s4f")
-START_POSE = [0.0, -0.52, 0.46, 0.78]  # sim/can_teacher grasp start pose: reach area in the middle of the image
+START_POSE = [0.0, -0.446, -1.072, 1.985]  # real observation pose (mission.yaml arm.observe_pose), camera 57 deg down
 GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
 
 
@@ -92,13 +99,14 @@ def q_to_ticks(q, offsets):
     return np.round(rad * 4096 / (2 * math.pi) + 2048).astype(np.int32)
 
 
-def follow_target(follower_start, leader_start, leader_now):
+def follow_target(follower_start, leader_start, leader_now, limits=None):
     """Follower goal from the leader's change since the common start pose, joints 1-4 clamped to the URDF limits.
 
     The gripper keeps the follower's start value: it is not part of the approach the VLA learns (and its zero differs
     between the arms, pa01 reads -0.034 m closed)."""
     target = np.asarray(follower_start, float).copy()
-    target[:4] = np.clip(target[:4] + (np.asarray(leader_now)[:4] - np.asarray(leader_start)[:4]), LOWER[:4], UPPER[:4])
+    lo, hi = limits or (LOWER, UPPER)
+    target[:4] = np.clip(target[:4] + (np.asarray(leader_now)[:4] - np.asarray(leader_start)[:4]), lo, hi)
     return target
 
 
@@ -331,7 +339,7 @@ def run_leader(a):
             t = time.monotonic()
             try:
                 data, _ = cmd.recvfrom(64)
-                handle_leader_command(cr, offsets, data)
+                handle_leader_command(cr, offsets, data, ROBOT_LIMITS[a.robot])
             except BlockingIOError:
                 pass
             q = ticks_to_q(cr.present_ticks(), offsets)
@@ -353,11 +361,12 @@ def leader_start_pose(pose, follower_init, leader_init):
     return np.asarray(leader_init)[:4] + (np.asarray(pose)[:4] - np.asarray(follower_init)[:4])
 
 
-def handle_leader_command(cr, offsets, data):
+def handle_leader_command(cr, offsets, data, limits=None):
     if len(data) == CMD_GOTO.size and data[:4] == b"GOTO":
         pose = np.array(CMD_GOTO.unpack(data)[1:])
         ticks = cr.present_ticks()
-        goal = q_to_ticks(np.concatenate([np.clip(pose, LOWER[:4], UPPER[:4]), [0.0]]), offsets)
+        lo, hi = limits or (LOWER, UPPER)
+        goal = q_to_ticks(np.concatenate([np.clip(pose, lo, hi), [0.0]]), offsets)
         goal[4] = ticks[4]  # gripper stays where it is
         cr.profile(GOTO_ACC, GOTO_VEL)
         cr.goal(ticks)      # hold the present pose first, so torque on does not jump to an old goal
@@ -495,7 +504,7 @@ class Follower:
             elif self.l_init is None:
                 self.say("x: no leader packets yet")
             else:
-                pose = np.asarray(self.a.start_pose, float)
+                pose = np.clip(np.asarray(self.a.start_pose, float), *ROBOT_LIMITS[self.a.robot])
                 self.following = False
                 leader_pose = leader_start_pose(pose, self.f_init, self.l_init)
                 self.rx.send(CMD_GOTO.pack(b"GOTO", *leader_pose))
@@ -571,7 +580,7 @@ class Follower:
         if self.l_init is None and self.rx.fresh(0.3):
             self.l_init = self.rx.q.copy()
         if self.following and self.rx.fresh(a.stale):
-            self.target = follow_target(self.f_start, self.l_start, self.rx.q)
+            self.target = follow_target(self.f_start, self.l_start, self.rx.q, ROBOT_LIMITS[a.robot])
             ticks = q_to_ticks(self.target, self.offsets)
             if self.last_sent is None or np.any(np.abs(ticks - self.last_sent) >= 1):
                 self.cr.goal(ticks)
@@ -723,7 +732,7 @@ def main(argv=None):
                          "longer still tails and still frames before the first motion are cut. -1 keeps everything")
     fp.add_argument("--start-pose", type=float, nargs=4, default=START_POSE, metavar=("J1", "J2", "J3", "J4"),
                     help="follower URDF joint1..4 [rad] for x; the leader moves by the same change from the "
-                         "common launch pose (default: sim grasp start pose)")
+                         "common launch pose (default: observation pose, mission.yaml arm.observe_pose)")
     fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")
     a = ap.parse_args(argv)
     (run_leader if a.role == "leader" else run_follower)(a)
