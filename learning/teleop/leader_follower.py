@@ -369,11 +369,34 @@ def load_pair(path=PAIR_PATH):
         return None
 
 
-def save_pair(delta, path=PAIR_PATH, **info):
+def pair_limits(delta, follower_robot, leader_robot):
+    """joint1..4 range both arms can reach, in follower joint values: the follower's limits intersected with the
+    leader's limits shifted by the pair difference. Used for every follower goal and leader command."""
+    flo, fhi = ROBOT_LIMITS[follower_robot]
+    llo, lhi = ROBOT_LIMITS[leader_robot]
+    d = np.asarray(delta, float)[:4]
+    return np.maximum(flo, llo + d), np.minimum(fhi, lhi + d)
+
+
+def load_pair_limits(path=PAIR_PATH):
+    """(lower, upper) common joint1..4 range saved with the pair, or None."""
+    try:
+        lim = json.loads(Path(path).read_text())["limits"]
+        return np.array(lim["lower"], float), np.array(lim["upper"], float)
+    except (OSError, KeyError, ValueError, TypeError):
+        return None
+
+
+def save_pair(delta, path=PAIR_PATH, follower_robot="team", leader_robot="mine", **info):
+    """Saves the difference and the common joint range of both arms (pair_limits)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(delta=[float(x) for x in delta[:4]], saved=time.strftime("%Y-%m-%d %H:%M:%S"),
-                                    **info), indent=1))
+    lo, hi = pair_limits(delta, follower_robot, leader_robot)
+    path.write_text(json.dumps(dict(delta=[float(x) for x in delta[:4]],
+                                    limits=dict(lower=[float(x) for x in lo], upper=[float(x) for x in hi]),
+                                    follower_robot=follower_robot, leader_robot=leader_robot,
+                                    saved=time.strftime("%Y-%m-%d %H:%M:%S"), **info), indent=1))
+    return lo, hi
 
 
 def move_to(arm, offsets, q4, limits):
@@ -531,6 +554,8 @@ class Follower:
         self.f_init = ticks_to_q(self.cr.present_ticks(), self.offsets)
         self.l_init = None
         self.pair = load_pair(a.pair)
+        # common joint range of both arms (saved with the pair); without a pair the follower's own limits
+        self.limits = load_pair_limits(a.pair) or ROBOT_LIMITS[a.robot]
         self.say(f"reference: saved pair {a.pair}" if self.pair is not None else
                  "reference: launch pose of both arms (no saved pair; press c when both are in the same pose)")
         self.say("x: both to the start pose (follower gripper open), hold the leader, then z")
@@ -554,7 +579,7 @@ class Follower:
             else:
                 fq = ticks_to_q(self.cr.present_ticks(), self.offsets)
                 self.pair = fq[:4] - self.rx.q[:4]
-                save_pair(self.pair, self.a.pair, follower_robot=self.a.robot)
+                self.limits = save_pair(self.pair, self.a.pair, self.a.robot, self.a.leader_robot)
                 self.f_init, self.l_init = fq, self.rx.q.copy()
                 self.say(f"pair saved {np.round(self.pair, 3).tolist()} -> {self.a.pair}")
         elif c == "m":
@@ -566,7 +591,7 @@ class Follower:
                 if self.leader_held:  # m is for moving the leader by hand: release it if x/b left it held
                     self.rx.send(b"FREE")
                     self.leader_held = False
-                self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), ROBOT_LIMITS[self.a.robot])
+                self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), self.limits)
                 self.say("leader free; follower moved to the leader pose and holds it (z to follow)")
         elif c in ("x", "b"):
             name, pose = ("start pose", self.a.start_pose) if c == "x" else ("rest pose", REST_POSE)
@@ -636,11 +661,11 @@ class Follower:
     def both_to(self, pose, name):
         """Both arms torque on and move slowly to `pose` (follower URDF joints 1-4); the leader gets the same pose
         through the pair difference. The leader stays held until z (or q)."""
-        pose = np.clip(pose, *ROBOT_LIMITS[self.a.robot])
+        pose = np.clip(pose, *self.limits)
         self.following = False
         self.rx.send(CMD_GOTO.pack(b"GOTO", *(pose - self.delta())))
         self.leader_held = True
-        self.target = move_to(self.cr, self.offsets, pose, ROBOT_LIMITS[self.a.robot])
+        self.target = move_to(self.cr, self.offsets, pose, self.limits)
         self.say(f"both arms moving to {name} {np.round(pose, 2).tolist()}; z to free the leader and follow")
 
     def delta(self):
@@ -654,7 +679,7 @@ class Follower:
             if self.pair is not None:
                 self.f_init = np.concatenate([self.l_init[:4] + self.pair, self.f_init[4:]])
         if self.following and self.rx.fresh(a.stale):
-            self.target = follow_target(self.f_start, self.l_start, self.rx.q, ROBOT_LIMITS[a.robot])
+            self.target = follow_target(self.f_start, self.l_start, self.rx.q, self.limits)
             ticks = q_to_ticks(self.target, self.offsets)
             if self.last_sent is None or np.any(np.abs(ticks - self.last_sent) >= 1):
                 self.cr.goal(ticks)
@@ -829,6 +854,8 @@ def main(argv=None):
     fp.add_argument("--start-pose", type=float, nargs=4, default=START_POSE, metavar=("J1", "J2", "J3", "J4"),
                     help="follower URDF joint1..4 [rad] for x; the leader moves by the same change from the "
                          "common launch pose (default: observation pose, mission.yaml arm.observe_pose)")
+    fp.add_argument("--leader-robot", choices=sorted(ROBOT_OFFSETS), default="mine",
+                    help="leader robot (its joint limits go into the common range saved by c)")
     fp.add_argument("--pair", type=Path, default=PAIR_PATH,
                     help="saved follower-leader joint difference (written by c or tools/arm_pair.py calibrate)")
     fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")

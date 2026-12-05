@@ -192,6 +192,7 @@ def test_both_to_sends_leader_pose_minus_pair():
     fol.a, fol.rx, fol.offsets, fol.log = A(), Rx(), lf.ROBOT_OFFSETS["team"], []
     fol.cr = FakeArm([3123, 704, 3034, 1991, 3524])
     fol.pair = np.array([0.002, 0.011, -0.035, 0.0])
+    fol.limits = lf.pair_limits(fol.pair, "team", "mine")
     fol.both_to(np.array(lf.REST_POSE), "rest pose")
     leader_goal = np.array(lf.CMD_GOTO.unpack(fol.rx.sent[-1])[1:])
     assert np.allclose(leader_goal, np.array(lf.REST_POSE) - fol.pair, atol=1e-6)
@@ -216,8 +217,23 @@ def test_m_frees_held_leader():
     fol.a, fol.rx, fol.offsets, fol.log = A(), Rx(), lf.ROBOT_OFFSETS["team"], []
     fol.cr = FakeArm([3123, 704, 3034, 1991, 3524])
     fol.pair, fol.l_init = np.zeros(4), np.zeros(5)
+    fol.limits = lf.ROBOT_LIMITS["team"]
     fol.recording = fol.following = False
     fol.leader_held = True  # left held by x / b
     fol.command("m")
     assert fol.rx.sent[-1] == b"FREE" and not fol.leader_held
     assert np.allclose(fol.target[:4], Rx.q[:4], atol=2e-3)
+
+
+def test_pair_limits_are_common_range(tmp_path):
+    d = np.array([0.002, 0.011, -0.035, 0.0])
+    lo, hi = lf.pair_limits(d, "team", "mine")
+    flo, fhi = lf.ROBOT_LIMITS["team"]
+    llo, lhi = lf.ROBOT_LIMITS["mine"]
+    assert np.all(lo >= flo) and np.all(hi <= fhi)            # inside the follower range
+    assert np.all(lo - d >= llo - 1e-12) and np.all(hi - d <= lhi + 1e-12)  # leader can reach the same poses
+    assert np.isclose(lo[3], -0.567) and np.isclose(hi[3], min(2.083, np.pi * 0.65))  # wrist: both arms equal
+    path = tmp_path / "pair.json"
+    lf.save_pair(d, path, "team", "mine")
+    llo2, lhi2 = lf.load_pair_limits(path)
+    assert np.allclose(llo2, lo) and np.allclose(lhi2, hi)
