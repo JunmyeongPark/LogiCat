@@ -57,3 +57,38 @@ def test_episode_layout(tmp_path):
     assert len(list((eps[0] / "rgb").glob("*.jpg"))) == 3
     # numbering continues in an existing run directory
     assert lf.EpisodeWriter(tmp_path, "t", 10.0).next == 2
+
+
+class FakePort:
+    """Answers protocol 2.0 sync read of present position for IDs 11-15 with fixed ticks."""
+
+    def __init__(self, ticks):
+        self.ticks, self.out, self.sent = ticks, b"", []
+
+    def reset_input_buffer(self):
+        self.out = b""
+
+    def write(self, data):
+        self.sent.append(data)
+        if data[7] == 0x82:  # sync read: one status packet per ID
+            for i in data[12:-2]:
+                params = bytes([0]) + int(self.ticks[i]).to_bytes(4, "little", signed=True)
+                body = bytes([0xFF, 0xFF, 0xFD, 0, i]) + (len(params) + 3).to_bytes(2, "little") + bytes([0x55])
+                body += params
+                self.out += body + lf.crc16(body).to_bytes(2, "little")
+
+    def read(self, n):
+        d, self.out = self.out[:n], self.out[n:]
+        return d
+
+
+def test_dxl_motors_sync_read_and_write():
+    ticks = {11: 3123, 12: 704, 13: 3034, 14: 1991, 15: 3524}  # pa01 folded, read 2026-12-05
+    port = FakePort(ticks)
+    m = lf.DxlMotors(bus=lf.Protocol2(port))
+    assert list(m.present_ticks()) == [3123, 704, 3034, 1991, 3524]
+    q = lf.ticks_to_q(m.present_ticks(), lf.ROBOT_OFFSETS["team"])
+    assert np.allclose(q[:4], [0.0, -2.05, 1.50, 0.62], atol=0.1)  # rest pose of the driver xacro
+    m.goal([2048, 2048, 2048, 2048, 2000])
+    pkt = port.sent[-1]
+    assert pkt[4] == 0xFE and pkt[7] == 0x83 and int.from_bytes(pkt[-2:], "little") == lf.crc16(pkt[:-2])

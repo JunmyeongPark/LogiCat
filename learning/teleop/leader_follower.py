@@ -22,7 +22,10 @@ Follower keys (type the letter, then Enter):
     r  start recording an episode          s  stop, save as success      f  stop, save as failed
     d  stop, discard                       h  hold (stop following)      q  quit (torque stays on, holds pose)
 
-The ROS hardware launch (robot.launch.py) must not run on either Pi: it owns the OpenCR port.
+The ROS hardware launch (robot.launch.py) must not run on either side: it owns the OpenCR port.
+--bus auto picks the OpenCR control table (TurtleBot3 firmware, ID 200) when it answers, otherwise talks to the
+motors 11-15 directly (OpenCR flashed with the usb_to_dxl bridge). The follower may run on a PC with the OpenCR
+plugged in by USB; the camera then comes from the robot Pi (--image-topic over DDS, or see --camera-url).
 """
 from __future__ import annotations
 
@@ -89,36 +92,73 @@ def crc16(data):
     return crc
 
 
-class OpenCR:
-    def __init__(self, port=None, dxl_id=200):
-        import serial
-        port = port or sorted(glob.glob("/dev/ttyACM*"))[0]
-        self.s = serial.Serial(port, 1000000, timeout=0.1)
-        self.id = dxl_id
-        self.lock = threading.Lock()
-        time.sleep(0.2)
+def open_port(port=None):
+    import serial
+    s = serial.Serial(port or sorted(glob.glob("/dev/ttyACM*"))[0], 1000000, timeout=0.1)
+    time.sleep(0.2)
+    return s
 
-    def _txrx(self, instr, params):
-        body = bytes([0xFF, 0xFF, 0xFD, 0x00, self.id]) + struct.pack("<H", len(params) + 3) + bytes([instr]) + params
+
+class Protocol2:
+    """DYNAMIXEL protocol 2.0 over a serial port shared by several IDs."""
+
+    def __init__(self, serial_port):
+        self.s = serial_port
+        self.lock = threading.Lock()
+
+    def _status(self):
+        head = self.s.read(9)
+        if len(head) < 9 or head[:4] != b"\xff\xff\xfd\x00":
+            raise RuntimeError(f"no status packet ({head!r})")
+        rest = self.s.read(struct.unpack("<H", head[5:7])[0] - 2)
+        if head[8]:
+            raise RuntimeError(f"ID {head[4]} error 0x{head[8]:02x}")
+        return head[4], rest[:-2]
+
+    def txrx(self, dxl_id, instr, params, replies=1):
+        body = bytes([0xFF, 0xFF, 0xFD, 0x00, dxl_id]) + struct.pack("<H", len(params) + 3) + bytes([instr]) + params
         with self.lock:
             self.s.reset_input_buffer()
             self.s.write(body + struct.pack("<H", crc16(body)))
-            head = self.s.read(9)
-            if len(head) < 9 or head[:4] != b"\xff\xff\xfd\x00":
-                raise RuntimeError(f"OpenCR: no status packet ({head!r})")
-            rest = self.s.read(struct.unpack("<H", head[5:7])[0] - 2)
-        if head[8]:
-            raise RuntimeError(f"OpenCR error 0x{head[8]:02x}")
-        return rest[:-2]
+            return [self._status() for _ in range(replies)]
+
+    def read(self, dxl_id, addr, length):
+        return self.txrx(dxl_id, 0x02, struct.pack("<HH", addr, length))[0][1]
+
+    def write(self, dxl_id, addr, data: bytes):
+        self.txrx(dxl_id, 0x03, struct.pack("<H", addr) + data)
+
+    def sync_read(self, ids, addr, length):
+        replies = dict(self.txrx(0xFE, 0x82, struct.pack("<HH", addr, length) + bytes(ids), replies=len(ids)))
+        return [replies[i] for i in ids]
+
+    def sync_write(self, ids, addr, datas):
+        """Broadcast write, no status packets."""
+        length = len(datas[0])
+        params = struct.pack("<HH", addr, length) + b"".join(bytes([i]) + d for i, d in zip(ids, datas))
+        body = bytes([0xFF, 0xFF, 0xFD, 0x00, 0xFE]) + struct.pack("<H", len(params) + 3) + bytes([0x83]) + params
+        with self.lock:
+            self.s.write(body + struct.pack("<H", crc16(body)))
+
+
+class OpenCR:
+    """TurtleBot3 manipulation firmware: one control table at ID 200 (as the ROS hardware driver uses)."""
+
+    def __init__(self, port=None, dxl_id=200, bus=None):
+        self.bus = bus or Protocol2(open_port(port))
+        self.id = dxl_id
 
     def read(self, addr, length):
-        return self._txrx(0x02, struct.pack("<HH", addr, length))
+        return self.bus.read(self.id, addr, length)
 
     def write(self, addr, data: bytes):
-        self._txrx(0x03, struct.pack("<H", addr) + data)
+        self.bus.write(self.id, addr, data)
 
     def write_u8(self, addr, v):
         self.write(addr, bytes([v]))
+
+    def heartbeat(self, count):
+        self.write_u8(ADDR_HEARTBEAT, count)
 
     def present_ticks(self):
         return np.array(struct.unpack("<5i", self.read(ADDR_PRESENT, 20)))
@@ -141,6 +181,55 @@ class OpenCR:
         self.write(ADDR_PROFILE_VEL_WRITE, b"\x01\x01")
         self.write(ADDR_GOAL_CURRENT_GRIPPER, struct.pack("<h", GRIPPER_GOAL_CURRENT))
         self.write_u8(ADDR_GOAL_CURRENT_WRITE_GRIPPER, 1)
+
+
+class DxlMotors:
+    """OpenCR running the usb_to_dxl bridge: talk to the XM430 motors (IDs 11-15) directly.
+
+    Same interface as OpenCR. Operating modes are left as configured (joints position/extended position,
+    gripper current-based position); only RAM items are written."""
+
+    IDS = [11, 12, 13, 14, 15]
+    TORQUE, GOAL_CURRENT, PROFILE_ACC, PROFILE_VEL, GOAL_POS, PRESENT_POS = 64, 102, 108, 112, 116, 132
+
+    def __init__(self, port=None, bus=None):
+        self.bus = bus or Protocol2(open_port(port))
+
+    def present_ticks(self):
+        return np.array([struct.unpack("<i", d)[0] for d in self.bus.sync_read(self.IDS, self.PRESENT_POS, 4)])
+
+    def torque(self, on):
+        for i in self.IDS:
+            self.bus.write(i, self.TORQUE, bytes([1 if on else 0]))
+
+    def goal(self, ticks):
+        self.bus.sync_write(self.IDS, self.GOAL_POS, [struct.pack("<i", int(t)) for t in ticks])
+
+    def profile(self, acc, vel, gripper_acc=20, gripper_vel=200):
+        for i, (a_, v_) in zip(self.IDS, [(acc, vel)] * 4 + [(gripper_acc, gripper_vel)]):
+            self.bus.write(i, self.PROFILE_ACC, struct.pack("<i", a_))
+            self.bus.write(i, self.PROFILE_VEL, struct.pack("<i", v_))
+        self.bus.write(self.IDS[4], self.GOAL_CURRENT, struct.pack("<h", GRIPPER_GOAL_CURRENT))
+
+    def heartbeat(self, count):
+        pass
+
+
+def connect(port=None, kind="auto"):
+    """OpenCR control table (TurtleBot3 firmware, ID 200) or direct motors (usb_to_dxl bridge firmware)."""
+    bus = Protocol2(open_port(port))
+    if kind == "opencr":
+        return OpenCR(bus=bus)
+    if kind == "dxl":
+        return DxlMotors(bus=bus)
+    try:
+        bus.read(200, ADDR_TORQUE_JOINTS, 1)
+        print("bus: OpenCR control table (ID 200)", flush=True)
+        return OpenCR(bus=bus)
+    except RuntimeError:
+        bus.read(DxlMotors.IDS[0], DxlMotors.PRESENT_POS, 4)  # raises if the motors do not answer either
+        print("bus: motors 11-15 directly (usb_to_dxl bridge)", flush=True)
+        return DxlMotors(bus=bus)
 
 
 # ---------------------------------------------------------------- episodes
@@ -185,7 +274,7 @@ class EpisodeWriter:
 
 # ---------------------------------------------------------------- roles
 def run_leader(a):
-    cr = OpenCR(a.port)
+    cr = connect(a.port, a.bus)
     offsets = ROBOT_OFFSETS[a.robot]
     cr.torque(False)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -249,11 +338,32 @@ class CameraRx:
         return self.bgr is not None and time.monotonic() - self.t < max_age
 
 
+class CameraMjpeg:
+    """Latest frame from an MJPEG stream (tools/wrist_cam_mjpeg.py --no-crosshair on the robot Pi), as BGR."""
+
+    def __init__(self, url):
+        import cv2
+        self.cap = cv2.VideoCapture(url)
+        self.bgr, self.t = None, 0.0
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            ok, img = self.cap.read()
+            if ok:
+                self.bgr, self.t = img, time.monotonic()
+            else:
+                time.sleep(0.05)
+
+    def fresh(self, max_age):
+        return self.bgr is not None and time.monotonic() - self.t < max_age
+
+
 def run_follower(a):
-    cr = OpenCR(a.port)
+    cr = connect(a.port, a.bus)
     offsets = ROBOT_OFFSETS[a.robot]
     rx = LeaderRx(a.udp_port)
-    cam = CameraRx(a.image_topic)
+    cam = CameraMjpeg(a.camera_url) if a.camera_url else CameraRx(a.image_topic)
     writer = EpisodeWriter(a.out, a.task, a.fps, dict(follower_robot=a.robot))
     cmds = []
     threading.Thread(target=lambda: [cmds.append(line.strip().lower()) for line in sys.stdin], daemon=True).start()
@@ -310,7 +420,7 @@ def run_follower(a):
                 cr.goal(ticks)
                 last_sent = ticks
         if t >= next_hb:
-            cr.write_u8(ADDR_HEARTBEAT, hb)
+            cr.heartbeat(hb)
             hb, next_hb = (hb + 1) % 256, t + 0.2
 
         if recording and t >= next_frame:
@@ -335,6 +445,8 @@ def main(argv=None):
         p.add_argument("--port", help="OpenCR serial port (default first /dev/ttyACM*)")
         p.add_argument("--robot", choices=sorted(ROBOT_OFFSETS), default="team",
                        help="joint zero offsets of this robot (as the bringup robot argument)")
+        p.add_argument("--bus", choices=["auto", "opencr", "dxl"], default="auto",
+                       help="opencr = TurtleBot3 firmware table at ID 200, dxl = motors 11-15 via usb_to_dxl bridge")
         p.add_argument("--udp-port", type=int, default=5555)
         p.add_argument("--rate", type=float, default=50.0, help="loop rate [Hz]")
     lp = sub.choices["leader"]
@@ -344,6 +456,8 @@ def main(argv=None):
     fp.add_argument("--task", default="pick up the can")
     fp.add_argument("--fps", type=float, default=10.0, help="recording rate (sim datasets use 10)")
     fp.add_argument("--image-topic", default="/camera/color/image_raw")
+    fp.add_argument("--camera-url", help="MJPEG stream instead of the ROS topic, e.g. http://<pi>:8080/stream "
+                    "(follower on a PC: raw images do not survive DDS over Wi-Fi)")
     fp.add_argument("--stale", type=float, default=0.3, help="leader packets older than this [s] are ignored")
     fp.add_argument("--acc", type=int, default=20, help="joint profile acceleration while following")
     fp.add_argument("--vel", type=int, default=150, help="joint profile velocity while following")
