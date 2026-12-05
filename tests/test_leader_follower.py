@@ -176,3 +176,23 @@ def test_move_to_holds_then_moves():
     q = lf.move_to(arm, off, np.array(lf.START_POSE), lf.ROBOT_LIMITS["team"])
     assert [c[0] for c in arm.calls] == ["profile", "goal", "torque", "goal"]
     assert np.allclose(q[:4], lf.START_POSE, atol=2e-3) and arm.calls[-1][1][4] == 3524
+
+
+def test_both_to_sends_leader_pose_minus_pair():
+    class Rx:
+        sent = []
+
+        def send(self, data):
+            self.sent.append(data)
+
+    class A:
+        robot = "team"
+
+    fol = object.__new__(lf.Follower)
+    fol.a, fol.rx, fol.offsets, fol.log = A(), Rx(), lf.ROBOT_OFFSETS["team"], []
+    fol.cr = FakeArm([3123, 704, 3034, 1991, 3524])
+    fol.pair = np.array([0.002, 0.011, -0.035, 0.0])
+    fol.both_to(np.array(lf.READY_POSE), "ready pose")
+    leader_goal = np.array(lf.CMD_GOTO.unpack(fol.rx.sent[-1])[1:])
+    assert np.allclose(leader_goal, np.array(lf.READY_POSE) - fol.pair, atol=1e-6)
+    assert np.allclose(fol.target[:4], lf.READY_POSE, atol=2e-3) and fol.leader_held and not fol.following

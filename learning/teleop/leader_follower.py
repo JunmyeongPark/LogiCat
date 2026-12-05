@@ -22,6 +22,7 @@ captured, the follower target starts at its own pose so nothing jumps).
     python3 learning/teleop/leader_follower.py follower --out ~/teleop_data/run1 --task "pick up the can"
 
 Follower keys (single key in the terminal dashboard; letter + Enter with --plain):
+    b  both arms to the ready pose (driver arm_ready_positions), same way as x
     x  both arms turn torque on and move slowly: the follower to --start-pose, the leader by the same change from
        the launch pose (both arms must be in the same pose when the follower starts); then hold the leader
     z  release the leader (torque off), capture both start values and start following; again to re-zero
@@ -83,6 +84,7 @@ PACKET = struct.Struct("<Id5f")  # seq, leader time, joint1..4 (rad), gripper (m
 # follower -> leader commands on udp_port + 1: GOTO + joint1..4 (URDF rad) = torque on and move there slowly,
 # FREE = torque off (the operator holds the arm), HOLD = torque on where it stands (tools/arm_torque.py). Lets both arms start from the same pose under torque.
 CMD_GOTO = struct.Struct("<4s4f")
+READY_POSE = [0.0, -1.0, 0.7, 0.3]  # driver arm_ready_positions (MoveIt home, bringup pose)
 START_POSE = [0.0, -0.446, -1.072, 1.985]  # real observation pose (mission.yaml arm.observe_pose), camera 57 deg down
 GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
 
@@ -496,7 +498,7 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"x": "both to start pose", "m": "follower to leader pose", "c": "save pair (same pose now)",
+    KEYS = {"x": "both to start pose", "b": "both to ready pose", "m": "follower to leader pose", "c": "save pair (same pose now)",
             "z": "free leader + follow", "r": "record", "s": "save success",
             "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
@@ -556,26 +558,14 @@ class Follower:
             else:
                 self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), ROBOT_LIMITS[self.a.robot])
                 self.say("follower moving to the leader pose")
-        elif c == "x":
+        elif c in ("x", "b"):
+            name, pose = ("start pose", self.a.start_pose) if c == "x" else ("ready pose", READY_POSE)
             if self.recording:
-                self.say("x ignored while recording (s/f/d first)")
+                self.say(f"{c} ignored while recording (s/f/d first)")
             elif self.l_init is None:
-                self.say("x: no leader packets yet")
+                self.say(f"{c}: no leader packets yet")
             else:
-                pose = np.clip(np.asarray(self.a.start_pose, float), *ROBOT_LIMITS[self.a.robot])
-                self.following = False
-                leader_pose = leader_start_pose(pose, self.f_init, self.l_init)
-                self.rx.send(CMD_GOTO.pack(b"GOTO", *leader_pose))
-                self.leader_held = True
-                ticks = self.cr.present_ticks()
-                goal = q_to_ticks(np.concatenate([pose, [0.0]]), self.offsets)
-                goal[4] = ticks[4]
-                self.cr.profile(GOTO_ACC, GOTO_VEL)
-                self.cr.goal(ticks)
-                self.cr.torque(True)
-                self.cr.goal(goal)
-                self.target = ticks_to_q(goal, self.offsets)
-                self.say(f"both arms moving to start pose {np.round(pose, 2).tolist()}; hold the leader, then z")
+                self.both_to(np.asarray(pose, float), name)
         elif c == "z":
             if self.recording:
                 self.say("z ignored while recording (s/f/d first)")
@@ -632,6 +622,16 @@ class Follower:
                 self.rx.send(b"FREE")
             return False
         return True
+
+    def both_to(self, pose, name):
+        """Both arms torque on and move slowly to `pose` (follower URDF joints 1-4); the leader gets the same pose
+        through the pair difference. The leader stays held until z (or q)."""
+        pose = np.clip(pose, *ROBOT_LIMITS[self.a.robot])
+        self.following = False
+        self.rx.send(CMD_GOTO.pack(b"GOTO", *(pose - self.delta())))
+        self.leader_held = True
+        self.target = move_to(self.cr, self.offsets, pose, ROBOT_LIMITS[self.a.robot])
+        self.say(f"both arms moving to {name} {np.round(pose, 2).tolist()}; z to free the leader and follow")
 
     def delta(self):
         """joint1..4 follower - leader for the same pose."""
