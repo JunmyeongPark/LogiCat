@@ -336,6 +336,8 @@ def run_leader(a):
                 pass
             q = ticks_to_q(cr.present_ticks(), offsets)
             sock.sendto(PACKET.pack(seq, time.time(), *q), dest)
+            if seq % max(1, int(a.rate * 0.2)) == 0:  # every 0.2 s: TurtleBot3 firmware ignores motion without it
+                cr.heartbeat((seq // max(1, int(a.rate * 0.2))) % 256)
             seq += 1
             if t - last_print > 1.0:
                 print("leader q", np.round(q, 3), flush=True)
