@@ -34,9 +34,12 @@ def test_follow_change_cancels_offsets():
     assert np.allclose(lf.follow_target(f_start, l_start, l_start), f_start)
 
 
-def test_follow_clamps_to_limits():
-    t = lf.follow_target(np.zeros(5), np.zeros(5), np.array([10, -10, 10, -10, 1.0]))
-    assert np.all(t <= lf.UPPER) and np.all(t >= lf.LOWER)
+def test_follow_clamps_joints_not_gripper():
+    t = lf.follow_target(np.zeros(5), np.zeros(5), np.array([10, -10, 10, -10, 0.0]))
+    assert np.all(t[:4] <= lf.UPPER[:4]) and np.all(t[:4] >= lf.LOWER[:4])
+    # pa01 gripper starts at -0.034 m (outside the URDF range); opening the leader by 0.037 m must still move it
+    t = lf.follow_target([0, 0, 0, 0, -0.034], [0, 0, 0, 0, -0.013], [0, 0, 0, 0, 0.024])
+    assert np.isclose(t[4], 0.003)
 
 
 def test_episode_layout(tmp_path):

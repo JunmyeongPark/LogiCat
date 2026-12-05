@@ -78,8 +78,13 @@ def q_to_ticks(q, offsets):
 
 
 def follow_target(follower_start, leader_start, leader_now):
-    """Follower goal from the leader's change since the common start pose, clamped to the URDF limits."""
-    return np.clip(np.asarray(follower_start) + (np.asarray(leader_now) - np.asarray(leader_start)), LOWER, UPPER)
+    """Follower goal from the leader's change since the common start pose.
+
+    Joints 1-4 are clamped to the URDF limits. The gripper is not: its zero differs between the two arms (pa01 reads
+    -0.034 m closed, outside the URDF range), so clamping would freeze it; the low gripper goal current protects it."""
+    target = np.asarray(follower_start, float) + (np.asarray(leader_now) - np.asarray(leader_start))
+    target[:4] = np.clip(target[:4], LOWER[:4], UPPER[:4])
+    return target
 
 
 # ---------------------------------------------------------------- OpenCR (DYNAMIXEL protocol 2.0, ID 200)
@@ -342,18 +347,25 @@ class CameraMjpeg:
     """Latest frame from an MJPEG stream (tools/wrist_cam_mjpeg.py --no-crosshair on the robot Pi), as BGR."""
 
     def __init__(self, url):
-        import cv2
-        self.cap = cv2.VideoCapture(url)
+        self.url = url
         self.bgr, self.t = None, 0.0
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self):
-        while True:
-            ok, img = self.cap.read()
-            if ok:
-                self.bgr, self.t = img, time.monotonic()
-            else:
-                time.sleep(0.05)
+        import cv2
+        while True:  # reconnect whenever the stream stops (Wi-Fi drops, server restart)
+            cap = cv2.VideoCapture(self.url)
+            fails = 0
+            while fails < 20:
+                ok, img = cap.read()
+                if ok:
+                    self.bgr, self.t, fails = img, time.monotonic(), 0
+                else:
+                    fails += 1
+                    time.sleep(0.05)
+            cap.release()
+            print("camera stream lost, reconnecting", flush=True)
+            time.sleep(0.5)
 
     def fresh(self, max_age):
         return self.bgr is not None and time.monotonic() - self.t < max_age
