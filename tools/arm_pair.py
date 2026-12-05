@@ -1,7 +1,7 @@
 """armpair: make the follower arm (OpenCR on this machine) take the leader arm's pose, without zero offsets.
 
     armpair calibrate   # both arms in the same pose now: save the joint difference follower - leader and the joint
-                        # range both arms can reach (follower limits intersected with the shifted leader limits)
+                        # range taken from the leader (leader limits + difference); the follower uses it too
     armpair match       # move the follower slowly to the leader's present pose (+ saved difference), then hold
     armpair show        # print both poses and the saved difference
 
@@ -39,7 +39,7 @@ def main():
     ap.add_argument("action", choices=["calibrate", "match", "show"])
     ap.add_argument("--robot", choices=sorted(lf.ROBOT_OFFSETS), default="team", help="follower robot offsets")
     ap.add_argument("--leader-robot", choices=sorted(lf.ROBOT_OFFSETS), default="mine",
-                    help="leader robot (its joint limits go into the saved common range)")
+                    help="leader robot (its joint limits + the difference become the saved range)")
     ap.add_argument("--port", help="OpenCR serial port (default first /dev/ttyACM*)")
     ap.add_argument("--bus", choices=["auto", "opencr", "dxl"], default="auto")
     ap.add_argument("--udp-port", type=int, default=5555)
@@ -58,7 +58,7 @@ def main():
         pair = fq[:4] - lq[:4]
         lo, hi = lf.save_pair(pair, a.pair, a.robot, a.leader_robot)
         print("saved   ", pair, "->", a.pair)
-        print("common range (follower joints)  lower", lo, " upper", hi)
+        print("range from leader (follower joints)  lower", lo, " upper", hi)
     elif a.action == "match":
         if pair is None:
             sys.exit(f"no saved pair in {a.pair}: put both arms in the same pose and run calibrate first")
@@ -69,7 +69,7 @@ def main():
         print("pair    ", pair, f"({a.pair})" if pair is not None else "(none saved)")
         lim = lf.load_pair_limits(a.pair)
         if lim is not None:
-            print("common range  lower", lim[0], " upper", lim[1])
+            print("range from leader  lower", lim[0], " upper", lim[1])
 
 
 if __name__ == "__main__":

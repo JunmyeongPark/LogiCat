@@ -225,14 +225,12 @@ def test_m_frees_held_leader():
     assert np.allclose(fol.target[:4], Rx.q[:4], atol=2e-3)
 
 
-def test_pair_limits_are_common_range(tmp_path):
+def test_pair_limits_follow_the_leader(tmp_path):
     d = np.array([0.002, 0.011, -0.035, 0.0])
     lo, hi = lf.pair_limits(d, "team", "mine")
-    flo, fhi = lf.ROBOT_LIMITS["team"]
     llo, lhi = lf.ROBOT_LIMITS["mine"]
-    assert np.all(lo >= flo) and np.all(hi <= fhi)            # inside the follower range
-    assert np.all(lo - d >= llo - 1e-12) and np.all(hi - d <= lhi + 1e-12)  # leader can reach the same poses
-    assert np.isclose(lo[3], -0.567) and np.isclose(hi[3], min(2.083, np.pi * 0.65))  # wrist: both arms equal
+    assert np.allclose(lo, llo + d) and np.allclose(hi, lhi + d)   # leader range in follower joint values
+    assert np.isclose(lo[3], -1.30) and np.isclose(hi[3], np.pi * 0.65)  # wrist: same as the leader
     path = tmp_path / "pair.json"
     lf.save_pair(d, path, "team", "mine")
     llo2, lhi2 = lf.load_pair_limits(path)
