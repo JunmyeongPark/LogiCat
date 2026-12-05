@@ -19,10 +19,13 @@ same pose by hand, then press z on the follower (it captures both start values a
     ros2 launch realsense2_camera rs_launch.py camera_namespace:='' camera_name:=camera rgb_camera.color_profile:=640,480,30
     python3 learning/teleop/leader_follower.py follower --out ~/teleop_data/run1 --task "pick up the can"
 
-Follower keys (type the letter, then Enter):
+Follower keys (single key in the terminal dashboard; letter + Enter with --plain):
     z  capture start pose (both arms in the same pose) and start following; again to re-zero
     r  start recording an episode          s  stop, save as success      f  stop, save as failed
     d  stop, discard                       h  hold (stop following)      q  quit (torque stays on, holds pose)
+The dashboard shows the mode (IDLE / FOLLOW / REC) as a coloured banner, leader and camera health, joint values
+and a log of every key. When saving, still frames before the first motion are cut and only --keep-still (5 = 0.5 s)
+still frames are kept after the last motion, so just press s when done; no need to time the pause.
 
 The ROS hardware launch (robot.launch.py) must not run on either side: it owns the OpenCR port.
 --bus auto picks the OpenCR control table (TurtleBot3 firmware, ID 200) when it answers, otherwise talks to the
@@ -241,6 +244,22 @@ def connect(port=None, kind="auto"):
 
 
 # ---------------------------------------------------------------- episodes
+def still_span(actions, move=0.005, keep_head=1, keep_tail=5):
+    """Frame range [lo, hi) to keep: a frame "moves" when some joint changed by >= `move` rad since the previous
+    frame (0.05 rad/s at 10 Hz). Still frames before the first motion are cut except `keep_head`; after the last
+    motion only `keep_tail` still frames are kept (the 0.5 s pause the approach stop rule learns from)."""
+    a = np.asarray(actions, float)
+    if len(a) < 2:
+        return 0, len(a)
+    moving = np.flatnonzero(np.max(np.abs(np.diff(a, axis=0)), axis=1) >= move) + 1  # frame k moved from k-1
+    if moving.size == 0:
+        return 0, 0
+    lo = max(0, moving[0] - keep_head)
+    hi = min(len(a), moving[-1] + 1 + keep_tail)
+    return lo, hi
+
+
+
 class EpisodeWriter:
     """Writes episodes in the sim/can_teacher.py layout that learning/smolvla/to_lerobot.py converts."""
 
@@ -258,10 +277,16 @@ class EpisodeWriter:
     def add(self, bgr, state, action, t):
         self.frames.append((bgr, np.asarray(state, np.float32), np.asarray(action, np.float32), t))
 
-    def save(self, success):
+    def save(self, success, trim=-1):
+        """Returns (episode dir, frames kept), or (None, 0) when empty. trim >= 0: cut still frames before the
+        first motion (keeping one) and keep only `trim` still frames after the last motion (still_span)."""
         import cv2
+        raw = len(self.frames)
+        if trim >= 0 and self.frames:
+            lo, hi = still_span(np.stack([f[2] for f in self.frames]), keep_tail=trim)
+            self.frames = self.frames[lo:hi]
         if not self.frames:
-            return None
+            return None, 0
         ep = self.root / f"ep_{self.next:05d}"
         (ep / "rgb").mkdir(parents=True)
         for k, (bgr, *_rest) in enumerate(self.frames):
@@ -273,11 +298,11 @@ class EpisodeWriter:
                             timestamp=np.array([f[3] - t0 for f in self.frames], np.float32))
         meta = dict(episode=self.next, success=bool(success), task=self.task, fps=self.fps,
                     frames=len(self.frames), joints=ARM_JOINTS, can_start=None, label=None,
-                    source="leader_follower", **self.meta_extra)
+                    source="leader_follower", raw_frames=raw, **self.meta_extra)
         (ep / "meta.json").write_text(json.dumps(meta, indent=1))
         self.next += 1
-        self.frames = []
-        return ep
+        kept, self.frames = len(self.frames), []
+        return ep, kept
 
 
 # ---------------------------------------------------------------- roles
@@ -351,7 +376,7 @@ class CameraMjpeg:
 
     def __init__(self, url):
         self.url = url
-        self.bgr, self.t = None, 0.0
+        self.bgr, self.t, self.reconnects = None, 0.0, 0
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self):
@@ -367,89 +392,222 @@ class CameraMjpeg:
                     fails += 1
                     time.sleep(0.05)
             cap.release()
-            print("camera stream lost, reconnecting", flush=True)
+            self.reconnects += 1
             time.sleep(0.5)
 
     def fresh(self, max_age):
         return self.bgr is not None and time.monotonic() - self.t < max_age
 
 
-def run_follower(a):
-    cr = connect(a.port, a.bus)
-    offsets = ROBOT_OFFSETS[a.robot]
-    rx = LeaderRx(a.udp_port)
-    cam = CameraMjpeg(a.camera_url) if a.camera_url else CameraRx(a.image_topic)
-    writer = EpisodeWriter(a.out, a.task, a.fps, dict(follower_robot=a.robot))
+class Follower:
+    """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
+
+    KEYS = {"z": "zero + follow", "r": "record", "s": "save success", "f": "save failed", "d": "discard",
+            "h": "hold", "q": "quit"}
+
+    def __init__(self, a):
+        self.a = a
+        self.cr = connect(a.port, a.bus)
+        self.offsets = ROBOT_OFFSETS[a.robot]
+        self.rx = LeaderRx(a.udp_port)
+        self.cam = CameraMjpeg(a.camera_url) if a.camera_url else CameraRx(a.image_topic)
+        self.writer = EpisodeWriter(a.out, a.task, a.fps, dict(follower_robot=a.robot))
+        self.following = self.recording = False
+        self.f_start = self.l_start = self.target = self.last_sent = None
+        self.follower_q = None
+        self.next_frame = self.next_hb = 0.0
+        self.hb = 0
+        self.skipped = 0
+        self.saved = []  # (name, frames kept, success)
+        self.log = []    # (time, message)
+        self.say("put both arms in the same pose (follower gripper open), then press z")
+
+    @property
+    def mode(self):
+        return "REC" if self.recording else ("FOLLOW" if self.following else "IDLE")
+
+    def say(self, msg):
+        self.log.append((time.strftime("%H:%M:%S"), msg))
+        del self.log[:-8]
+
+    def command(self, c):
+        """Returns False to quit."""
+        t = time.monotonic()
+        if c == "z":
+            if self.recording:
+                self.say("z ignored while recording (s/f/d first)")
+            elif not self.rx.fresh(0.3):
+                self.say("z: no leader packets")
+            else:
+                self.f_start = ticks_to_q(self.cr.present_ticks(), self.offsets)
+                self.l_start = self.rx.q.copy()
+                self.target, self.last_sent = self.f_start.copy(), None
+                self.cr.profile(self.a.acc, self.a.vel)
+                self.cr.goal(q_to_ticks(self.target, self.offsets))  # hold where it stands before torque on
+                self.cr.torque(True)
+                self.following = True
+                self.say("zeroed, following")
+        elif c == "h":
+            if self.recording:
+                self.say("h ignored while recording (s/f/d first)")
+            else:
+                self.following = False
+                self.say("hold (follower keeps its pose)")
+        elif c == "r":
+            if not self.following:
+                self.say("r: press z first")
+            elif self.recording:
+                self.say("already recording")
+            else:
+                self.writer.start()
+                self.recording, self.next_frame, self.skipped = True, t, 0
+                self.say(f"recording ep_{self.writer.next:05d}")
+        elif c in ("s", "f", "d"):
+            if not self.recording:
+                self.say(f"{c}: not recording")
+            else:
+                self.recording = False
+                if c == "d":
+                    self.say(f"discarded ({len(self.writer.frames)} frames)")
+                    self.writer.start()
+                else:
+                    n = len(self.writer.frames)
+                    ep, kept = self.writer.save(c == "s", trim=self.a.trim)
+                    if ep is None:
+                        self.say("nothing to save (0 frames)")
+                    else:
+                        self.saved.append((ep.name, kept, c == "s"))
+                        self.say(f"saved {ep.name} {'SUCCESS' if c == 's' else 'FAILED'}: {kept}/{n} frames kept")
+        elif c == "q":
+            if self.recording:
+                self.say("recording dropped (not saved)")
+            return False
+        return True
+
+    def step(self):
+        a, t = self.a, time.monotonic()
+        if self.following and self.rx.fresh(a.stale):
+            self.target = follow_target(self.f_start, self.l_start, self.rx.q)
+            ticks = q_to_ticks(self.target, self.offsets)
+            if self.last_sent is None or np.any(np.abs(ticks - self.last_sent) >= 1):
+                self.cr.goal(ticks)
+                self.last_sent = ticks
+        if t >= self.next_hb:
+            self.cr.heartbeat(self.hb)
+            self.hb, self.next_hb = (self.hb + 1) % 256, t + 0.2
+        if self.recording and t >= self.next_frame:
+            self.next_frame += 1.0 / a.fps
+            self.follower_q = ticks_to_q(self.cr.present_ticks(), self.offsets)
+            if not self.cam.fresh(0.2) or not self.rx.fresh(a.stale):
+                self.skipped += 1
+            else:
+                self.writer.add(self.cam.bgr, self.follower_q[:4], self.target[:4], time.time())
+        elif t >= self.next_frame:  # refresh the shown follower pose ~10 Hz when not recording
+            self.next_frame = t + 0.1
+            self.follower_q = ticks_to_q(self.cr.present_ticks(), self.offsets)
+
+
+def run_plain(fol, period):
     cmds = []
     threading.Thread(target=lambda: [cmds.append(line.strip().lower()) for line in sys.stdin], daemon=True).start()
-
-    following, recording = False, False
-    f_start = l_start = target = None
-    last_sent = None
-    period, next_frame, next_hb, hb, last_status = 1.0 / a.rate, 0.0, 0.0, 0, 0.0
-    print("follower: put both arms in the same pose, then type z + Enter", flush=True)
+    shown, last_status = 0, 0.0
     while True:
         t = time.monotonic()
         while cmds:
-            c = cmds.pop(0)
-            if c == "z":
-                if not rx.fresh(0.3):
-                    print("no leader packets", flush=True)
-                    continue
-                f_start, l_start = ticks_to_q(cr.present_ticks(), offsets), rx.q.copy()
-                target, last_sent = f_start.copy(), None
-                cr.profile(a.acc, a.vel)
-                cr.goal(q_to_ticks(target, offsets))  # hold where it stands before torque on
-                cr.torque(True)
-                following = True
-                print("zeroed; following", np.round(f_start, 3), flush=True)
-            elif c == "h":
-                following = False
-                print("hold", flush=True)
-            elif c == "r":
-                if not following:
-                    print("press z first", flush=True)
-                    continue
-                writer.start()
-                recording, next_frame = True, t
-                print(f"recording ep_{writer.next:05d}", flush=True)
-            elif c in ("s", "f", "d"):
-                if recording:
-                    recording = False
-                    if c == "d":
-                        writer.start()
-                        print("discarded", flush=True)
-                    else:
-                        n = len(writer.frames)
-                        print(f"saved {writer.save(c == 's')} ({n} frames)", flush=True)
-            elif c == "q":
-                if recording:
-                    print("recording dropped (not saved)", flush=True)
+            if not fol.command(cmds.pop(0)):
                 print("quit; torque left on (arm holds its pose)", flush=True)
                 return
-
-        if following and rx.fresh(a.stale):
-            target = follow_target(f_start, l_start, rx.q)
-            ticks = q_to_ticks(target, offsets)
-            if last_sent is None or np.any(np.abs(ticks - last_sent) >= 1):
-                cr.goal(ticks)
-                last_sent = ticks
-        if t >= next_hb:
-            cr.heartbeat(hb)
-            hb, next_hb = (hb + 1) % 256, t + 0.2
-
-        if recording and t >= next_frame:
-            next_frame += 1.0 / a.fps
-            if not cam.fresh(0.2) or not rx.fresh(a.stale):
-                print("frame skipped (camera or leader stale)", flush=True)
-            else:
-                writer.add(cam.bgr, ticks_to_q(cr.present_ticks(), offsets)[:4], target[:4], time.time())
+        fol.step()
+        for when, msg in fol.log[shown - len(fol.log):] if len(fol.log) > shown else []:
+            print(f"{when} {msg}", flush=True)
+        shown = len(fol.log)
         if t - last_status > 2.0:
-            state = "REC" if recording else ("follow" if following else "idle")
-            print(f"[{state}] leader {'ok' if rx.fresh(a.stale) else 'STALE'} "
-                  f"camera {'ok' if cam.fresh(0.5) else 'none'} frames {len(writer.frames)}", flush=True)
+            print(f"[{fol.mode}] leader {'ok' if fol.rx.fresh(fol.a.stale) else 'STALE'} "
+                  f"camera {'ok' if fol.cam.fresh(0.5) else 'none'} frames {len(fol.writer.frames)}", flush=True)
             last_status = t
         time.sleep(max(0.0, period - (time.monotonic() - t)))
+
+
+def run_dashboard(fol, period):
+    import curses
+
+    def ui(scr):
+        curses.curs_set(0)
+        scr.nodelay(True)
+        curses.start_color()
+        curses.use_default_colors()
+        for k, c in enumerate([curses.COLOR_WHITE, curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_YELLOW], 1):
+            curses.init_pair(k, curses.COLOR_BLACK, c)
+            curses.init_pair(10 + k, c, -1)
+        mode_color = {"IDLE": 1, "FOLLOW": 2, "REC": 3}
+        last_draw = 0.0
+        while True:
+            t = time.monotonic()
+            ch = scr.getch()
+            while ch != -1:
+                if 0 < ch < 256 and chr(ch).lower() in Follower.KEYS:
+                    if not fol.command(chr(ch).lower()):
+                        return
+                ch = scr.getch()
+            fol.step()
+            if t - last_draw > 0.1:
+                last_draw = t
+                draw(scr, mode_color)
+            time.sleep(max(0.0, period - (time.monotonic() - t)))
+
+    def draw(scr, mode_color):
+        scr.erase()
+        h, w = scr.getmaxyx()
+
+        def put(y, x, text, attr=0):
+            if 0 <= y < h and x < w:
+                scr.addnstr(y, x, text, max(0, w - x - 1), attr)
+
+        mode = fol.mode
+        banner = f"  {mode}  "
+        if mode == "REC":
+            banner += f" ep_{fol.writer.next:05d}  {len(fol.writer.frames)} frames  " \
+                      f"{len(fol.writer.frames) / fol.a.fps:4.1f} s "
+        put(0, 0, banner.ljust(w - 1), curses.color_pair(mode_color[mode]) | curses.A_BOLD)
+        ok = curses.color_pair(12) | curses.A_BOLD
+        bad = curses.color_pair(13) | curses.A_BOLD
+        lead, cam = fol.rx.fresh(fol.a.stale), fol.cam.fresh(0.5)
+        put(2, 2, "leader ")
+        put(2, 9, "OK  " if lead else "STALE", ok if lead else bad)
+        put(2, 18, "camera ")
+        put(2, 25, "OK  " if cam else "NONE", ok if cam else bad)
+        if fol.recording and fol.skipped:
+            put(2, 34, f"skipped frames {fol.skipped}", bad)
+        put(3, 2, f"task \"{fol.a.task}\"   out {fol.writer.root}")
+        put(5, 2, "              joint1  joint2  joint3  joint4  gripper")
+
+        def row(y, name, q):
+            put(y, 2, f"{name:<12}" + ("" if q is None else "".join(f"{v:8.3f}" for v in q)))
+        row(6, "leader", fol.rx.q)
+        row(7, "follower", fol.follower_q)
+        row(8, "target", fol.target)
+        n_ok = sum(1 for _, _, s in fol.saved if s)
+        put(10, 2, f"saved this session: {len(fol.saved)} ({n_ok} success)   next ep_{fol.writer.next:05d}")
+        for k, (name, kept, s) in enumerate(fol.saved[-3:]):
+            put(11 + k, 4, f"{name}  {kept} frames  {'success' if s else 'failed'}")
+        put(15, 2, "log", curses.A_BOLD)
+        for k, (when, msg) in enumerate(fol.log[-6:]):
+            put(16 + k, 4, f"{when}  {msg}")
+        keys = "   ".join(f"[{k}] {v}" for k, v in Follower.KEYS.items())
+        put(h - 1, 0, keys.ljust(w - 1), curses.color_pair(14) | curses.A_REVERSE)
+        scr.refresh()
+
+    curses.wrapper(ui)
+    print("quit; torque left on (arm holds its pose)")
+
+
+def run_follower(a):
+    fol = Follower(a)
+    period = 1.0 / a.rate
+    if a.plain or not sys.stdout.isatty():
+        run_plain(fol, period)
+    else:
+        run_dashboard(fol, period)
 
 
 def main(argv=None):
@@ -476,6 +634,10 @@ def main(argv=None):
     fp.add_argument("--stale", type=float, default=0.3, help="leader packets older than this [s] are ignored")
     fp.add_argument("--acc", type=int, default=20, help="joint profile acceleration while following")
     fp.add_argument("--vel", type=int, default=150, help="joint profile velocity while following")
+    fp.add_argument("--keep-still", type=int, default=5, dest="trim",
+                    help="frames of stillness kept at the end of an episode (the pause that teaches convergence); "
+                         "longer still tails and still frames before the first motion are cut. -1 keeps everything")
+    fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")
     a = ap.parse_args(argv)
     (run_leader if a.role == "leader" else run_follower)(a)
 

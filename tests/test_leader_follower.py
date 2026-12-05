@@ -50,7 +50,7 @@ def test_episode_layout(tmp_path):
         w.start()
         for k in range(3):
             w.add(np.full((48, 64, 3), k * 40, np.uint8), np.arange(4) * 0.1, np.arange(4) * 0.2, 100.0 + k * 0.1)
-        w.save(ok)
+        w.save(ok)  # trim off (default -1): all frames kept
     eps = sorted((tmp_path / "episodes").glob("ep_*"))
     assert [e.name for e in eps] == ["ep_00000", "ep_00001"]
     meta = json.loads((eps[0] / "meta.json").read_text())
@@ -98,3 +98,28 @@ def test_dxl_motors_sync_read_and_write():
     m.goal([2048, 2048, 2048, 2048, 2000])
     pkt = port.sent[-1]
     assert pkt[4] == 0xFE and pkt[7] == 0x83 and int.from_bytes(pkt[-2:], "little") == lf.crc16(pkt[:-2])
+
+
+def test_still_span_cuts_head_and_long_tail():
+    a = np.zeros((40, 4))
+    a[5:25, 0] = np.linspace(0.01, 0.4, 20)  # moves on frames 5..24
+    a[25:, 0] = 0.4                           # then 15 still frames
+    lo, hi = lf.still_span(a, keep_head=1, keep_tail=5)
+    assert lo == 4            # one still start frame kept
+    assert hi == 25 + 5       # five still frames kept after the last motion
+
+
+def test_still_span_never_moved():
+    assert lf.still_span(np.zeros((10, 4))) == (0, 0)
+
+
+def test_save_with_trim(tmp_path):
+    w = lf.EpisodeWriter(tmp_path, "approach", 10.0)
+    w.start()
+    for k in range(30):
+        q = np.array([min(k, 10) * 0.02, 0, 0, 0])
+        w.add(np.zeros((8, 8, 3), np.uint8), q, q, k * 0.1)
+    ep, kept = w.save(True, trim=5)
+    assert kept == 16  # frames 0..10 (moving from 1) + 5 still
+    meta = json.loads((ep / "meta.json").read_text())
+    assert meta["frames"] == 16 and meta["raw_frames"] == 30
