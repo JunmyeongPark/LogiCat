@@ -22,7 +22,7 @@ captured, the follower target starts at its own pose so nothing jumps).
     python3 learning/teleop/leader_follower.py follower --out ~/teleop_data/run1 --task "pick up the can"
 
 Follower keys (single key in the terminal dashboard; letter + Enter with --plain):
-    b  both arms to the ready pose (driver arm_ready_positions), same way as x
+    b  both arms back to the folded rest pose (driver arm_rest_positions), same way as x
     x  both arms turn torque on and move slowly: the follower to --start-pose, the leader by the same change from
        the launch pose (both arms must be in the same pose when the follower starts); then hold the leader
     z  release the leader (torque off), capture both start values and start following; again to re-zero
@@ -84,7 +84,7 @@ PACKET = struct.Struct("<Id5f")  # seq, leader time, joint1..4 (rad), gripper (m
 # follower -> leader commands on udp_port + 1: GOTO + joint1..4 (URDF rad) = torque on and move there slowly,
 # FREE = torque off (the operator holds the arm), HOLD = torque on where it stands (tools/arm_torque.py). Lets both arms start from the same pose under torque.
 CMD_GOTO = struct.Struct("<4s4f")
-READY_POSE = [0.0, -1.0, 0.7, 0.3]  # driver arm_ready_positions (MoveIt home, bringup pose)
+REST_POSE = [0.0, -2.05, 1.50, 0.62]  # folded arm (driver arm_rest_positions), where it settles without torque
 START_POSE = [0.0, -0.446, -1.072, 1.985]  # real observation pose (mission.yaml arm.observe_pose), camera 57 deg down
 GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
 
@@ -473,14 +473,21 @@ class CameraMjpeg:
     def __init__(self, url):
         self.url = url
         self.bgr, self.t, self.reconnects = None, 0.0, 0
-        threading.Thread(target=self._loop, daemon=True).start()
+        self.running = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        """End the reader thread before exit (a thread killed inside cap.read() aborts the process)."""
+        self.running = False
+        self.thread.join(timeout=2.0)
 
     def _loop(self):
         import cv2
-        while True:  # reconnect whenever the stream stops (Wi-Fi drops, server restart)
-            cap = cv2.VideoCapture(self.url)
+        while self.running:  # reconnect whenever the stream stops (Wi-Fi drops, server restart)
+            cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
             fails = 0
-            while fails < 20:
+            while fails < 20 and self.running:
                 ok, img = cap.read()
                 if ok:
                     self.bgr, self.t, fails = img, time.monotonic(), 0
@@ -498,7 +505,7 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"x": "both to start pose", "b": "both to ready pose", "m": "follower to leader pose", "c": "save pair (same pose now)",
+    KEYS = {"x": "both to start pose", "b": "both to rest (folded)", "m": "follower to leader pose", "c": "save pair (same pose now)",
             "z": "free leader + follow", "r": "record", "s": "save success",
             "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
@@ -559,7 +566,7 @@ class Follower:
                 self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), ROBOT_LIMITS[self.a.robot])
                 self.say("follower moving to the leader pose")
         elif c in ("x", "b"):
-            name, pose = ("start pose", self.a.start_pose) if c == "x" else ("ready pose", READY_POSE)
+            name, pose = ("start pose", self.a.start_pose) if c == "x" else ("rest pose", REST_POSE)
             if self.recording:
                 self.say(f"{c} ignored while recording (s/f/d first)")
             elif self.l_init is None:
@@ -759,12 +766,32 @@ def run_dashboard(fol, period):
 
 
 def run_follower(a):
+    import os
+    os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+    os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")  # quiet
+    dashboard = not a.plain and sys.stdout.isatty()
+    if dashboard:
+        # Library warnings (OpenCV/FFmpeg on stream hiccups) write straight to fd 2 and would scribble over the
+        # dashboard: send fd 2 to a log file while it runs.
+        log = Path(a.out) / "follower_stderr.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        saved_err = os.dup(2)
+        os.dup2(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644), 2)
     fol = Follower(a)
     period = 1.0 / a.rate
-    if a.plain or not sys.stdout.isatty():
-        run_plain(fol, period)
-    else:
-        run_dashboard(fol, period)
+    try:
+        if dashboard:
+            run_dashboard(fol, period)
+        else:
+            run_plain(fol, period)
+    finally:
+        if hasattr(fol.cam, "stop"):
+            fol.cam.stop()
+        if dashboard:
+            os.dup2(saved_err, 2)
+            print(f"library messages: {log}")
+    sys.stdout.flush()
+    os._exit(0)  # skip interpreter teardown of daemon threads (camera/ROS), which can abort
 
 
 def main(argv=None):

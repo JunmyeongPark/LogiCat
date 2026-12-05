@@ -192,7 +192,7 @@ def test_both_to_sends_leader_pose_minus_pair():
     fol.a, fol.rx, fol.offsets, fol.log = A(), Rx(), lf.ROBOT_OFFSETS["team"], []
     fol.cr = FakeArm([3123, 704, 3034, 1991, 3524])
     fol.pair = np.array([0.002, 0.011, -0.035, 0.0])
-    fol.both_to(np.array(lf.READY_POSE), "ready pose")
+    fol.both_to(np.array(lf.REST_POSE), "rest pose")
     leader_goal = np.array(lf.CMD_GOTO.unpack(fol.rx.sent[-1])[1:])
-    assert np.allclose(leader_goal, np.array(lf.READY_POSE) - fol.pair, atol=1e-6)
-    assert np.allclose(fol.target[:4], lf.READY_POSE, atol=2e-3) and fol.leader_held and not fol.following
+    assert np.allclose(leader_goal, np.array(lf.REST_POSE) - fol.pair, atol=1e-6)
+    assert np.allclose(fol.target[:4], lf.REST_POSE, atol=2e-3) and fol.leader_held and not fol.following
