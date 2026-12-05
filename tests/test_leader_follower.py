@@ -161,3 +161,18 @@ def test_leader_start_pose_uses_change_from_launch():
     pose = np.array(lf.START_POSE)
     lp = lf.leader_start_pose(pose, f_init, l_init)
     assert np.allclose(lp - l_init, pose - f_init)    # same change on both arms
+
+
+def test_pair_save_load(tmp_path):
+    path = tmp_path / "pair.json"
+    assert lf.load_pair(path) is None
+    lf.save_pair(np.array([0.31, 0.0, -0.02, -0.04, 9.9]), path, follower_robot="team")
+    assert np.allclose(lf.load_pair(path), [0.31, 0.0, -0.02, -0.04])  # joints 1-4 only
+
+
+def test_move_to_holds_then_moves():
+    arm = FakeArm([3123, 704, 3034, 1991, 3524])
+    off = lf.ROBOT_OFFSETS["team"]
+    q = lf.move_to(arm, off, np.array(lf.START_POSE), lf.ROBOT_LIMITS["team"])
+    assert [c[0] for c in arm.calls] == ["profile", "goal", "torque", "goal"]
+    assert np.allclose(q[:4], lf.START_POSE, atol=2e-3) and arm.calls[-1][1][4] == 3524

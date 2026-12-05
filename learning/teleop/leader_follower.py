@@ -355,6 +355,36 @@ def run_leader(a):
         pass
 
 
+PAIR_PATH = Path.home() / ".config" / "logicat" / "arm_pair.json"
+
+
+def load_pair(path=PAIR_PATH):
+    """Saved joint1..4 difference follower - leader (both arms in the same pose), or None."""
+    try:
+        return np.array(json.loads(Path(path).read_text())["delta"], float)
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def save_pair(delta, path=PAIR_PATH, **info):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(delta=[float(x) for x in delta[:4]], saved=time.strftime("%Y-%m-%d %H:%M:%S"),
+                                    **info), indent=1))
+
+
+def move_to(arm, offsets, q4, limits):
+    """Torque on and move joints 1-4 slowly to q4 (URDF rad), gripper kept; holds the present pose first."""
+    ticks = arm.present_ticks()
+    goal = q_to_ticks(np.concatenate([np.clip(q4, *limits), [0.0]]), offsets)
+    goal[4] = ticks[4]
+    arm.profile(GOTO_ACC, GOTO_VEL)
+    arm.goal(ticks)
+    arm.torque(True)
+    arm.goal(goal)
+    return ticks_to_q(goal, offsets)
+
+
 def leader_start_pose(pose, follower_init, leader_init):
     """Leader joint1..4 goal for the start pose: the leader moves by the same change the follower makes from the
     common launch pose, so the leader's zero offsets cancel."""
@@ -465,7 +495,8 @@ class CameraMjpeg:
 class Follower:
     """Follower state machine; front-ends (curses dashboard or plain lines) call command() and step()."""
 
-    KEYS = {"x": "both to start pose", "z": "free leader + follow", "r": "record", "s": "save success",
+    KEYS = {"x": "both to start pose", "m": "follower to leader pose", "c": "save pair (same pose now)",
+            "z": "free leader + follow", "r": "record", "s": "save success",
             "f": "save failed", "d": "discard", "h": "hold", "q": "quit"}
 
     def __init__(self, a):
@@ -484,12 +515,15 @@ class Follower:
         self.saved = []  # (name, frames kept, success)
         self.log = []    # (time, message)
         self.leader_held = False
-        # Both arms are assumed to be in the same pose at launch (e.g. both folded); their joint values then are the
-        # reference for x, so the leader's own zero offsets never matter (same change-only idea as following).
+        # Pose reference between the arms: the saved pair difference (c / tools/arm_pair.py calibrate) if there is
+        # one, else the launch pose (both arms assumed in the same pose when the follower starts). The leader's own
+        # zero offsets never matter either way.
         self.f_init = ticks_to_q(self.cr.present_ticks(), self.offsets)
         self.l_init = None
-        self.say("launch pose of both arms = reference. x: both to the start pose (follower gripper open), "
-                 "hold the leader, then z")
+        self.pair = load_pair(a.pair)
+        self.say(f"reference: saved pair {a.pair}" if self.pair is not None else
+                 "reference: launch pose of both arms (no saved pair; press c when both are in the same pose)")
+        self.say("x: both to the start pose (follower gripper open), hold the leader, then z")
 
     @property
     def mode(self):
@@ -502,7 +536,26 @@ class Follower:
     def command(self, c):
         """Returns False to quit."""
         t = time.monotonic()
-        if c == "x":
+        if c == "c":
+            if self.recording or self.following:
+                self.say("c: press h first (not while following)")
+            elif not self.rx.fresh(0.3):
+                self.say("c: no leader packets")
+            else:
+                fq = ticks_to_q(self.cr.present_ticks(), self.offsets)
+                self.pair = fq[:4] - self.rx.q[:4]
+                save_pair(self.pair, self.a.pair, follower_robot=self.a.robot)
+                self.f_init, self.l_init = fq, self.rx.q.copy()
+                self.say(f"pair saved {np.round(self.pair, 3).tolist()} -> {self.a.pair}")
+        elif c == "m":
+            if self.recording or self.following:
+                self.say("m: press h first (not while following)")
+            elif self.l_init is None or not self.rx.fresh(0.3):
+                self.say("m: no leader packets")
+            else:
+                self.target = move_to(self.cr, self.offsets, self.rx.q[:4] + self.delta(), ROBOT_LIMITS[self.a.robot])
+                self.say("follower moving to the leader pose")
+        elif c == "x":
             if self.recording:
                 self.say("x ignored while recording (s/f/d first)")
             elif self.l_init is None:
@@ -579,10 +632,16 @@ class Follower:
             return False
         return True
 
+    def delta(self):
+        """joint1..4 follower - leader for the same pose."""
+        return self.pair if self.pair is not None else self.f_init[:4] - self.l_init[:4]
+
     def step(self):
         a, t = self.a, time.monotonic()
         if self.l_init is None and self.rx.fresh(0.3):
             self.l_init = self.rx.q.copy()
+            if self.pair is not None:
+                self.f_init = np.concatenate([self.l_init[:4] + self.pair, self.f_init[4:]])
         if self.following and self.rx.fresh(a.stale):
             self.target = follow_target(self.f_start, self.l_start, self.rx.q, ROBOT_LIMITS[a.robot])
             ticks = q_to_ticks(self.target, self.offsets)
@@ -737,6 +796,8 @@ def main(argv=None):
     fp.add_argument("--start-pose", type=float, nargs=4, default=START_POSE, metavar=("J1", "J2", "J3", "J4"),
                     help="follower URDF joint1..4 [rad] for x; the leader moves by the same change from the "
                          "common launch pose (default: observation pose, mission.yaml arm.observe_pose)")
+    fp.add_argument("--pair", type=Path, default=PAIR_PATH,
+                    help="saved follower-leader joint difference (written by c or tools/arm_pair.py calibrate)")
     fp.add_argument("--plain", action="store_true", help="line output and Enter-terminated keys instead of the dashboard")
     a = ap.parse_args(argv)
     (run_leader if a.role == "leader" else run_follower)(a)
