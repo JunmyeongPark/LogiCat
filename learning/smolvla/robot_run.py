@@ -1,0 +1,157 @@
+"""Run a trained approach policy on the real follower arm (pa01) and log each trial for comparison.
+
+Same signals as the recordings: wrist D435 MJPEG from pa01, follower joints 1-4 (encoder, `team` offsets), 10 Hz.
+Each control step sends the next action of the current chunk as the joint goal (the motor profile smooths the
+0.1 s steps); a new chunk is predicted every --replan steps. Stops on convergence (learning/approach_stop.py), on
+timeout, or on Enter / Ctrl-C (the arm then holds where it is).
+
+Safety: goals are clipped to the follower joint range and to --max-step rad per 0.1 s; --dry-run predicts and logs
+without moving the arm. The arm goes to the start pose first (same pose as the recordings) and waits for Enter.
+
+    HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/robot_run.py \
+        --model real=~/vla_dataset/runs/real_v1_1206_2338 --task "approach the can" --scenario can_center
+
+After each trial it asks: s = success (fingers around the top, ready to close), f = failed, d = discard, then
+writes one line to --results (CSV) and the trial (images, state, commanded action) under --log-dir in the
+recording layout, so it can be viewed or replayed like any episode.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import select
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent), str(Path.home() / "logicat-teleop")]
+from approach_stop import ApproachStop  # noqa: E402
+from logicat_teleop import leader_follower as lf  # noqa: E402
+from vla_policy import VLAPolicy  # noqa: E402
+
+TASKS = {"can": "approach the can", "bottle": "approach the bottle", "carton": "approach the carton"}
+
+
+def enter_pressed():
+    return bool(select.select([sys.stdin], [], [], 0)[0]) and sys.stdin.readline() is not None
+
+
+def ask(prompt, choices):
+    while True:
+        c = input(prompt).strip().lower()
+        if c in choices:
+            return c
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", required=True, help="name=path of the training run (or checkpoint)")
+    ap.add_argument("--task", required=True, help='e.g. "approach the can" (or can / bottle / carton)')
+    ap.add_argument("--scenario", default="", help="free label for the results table, e.g. can_center")
+    ap.add_argument("--trials", type=int, default=100, help="stop after this many trials")
+    ap.add_argument("--port", default="/dev/ttyACM0")
+    ap.add_argument("--robot", default="team", choices=sorted(lf.ROBOT_OFFSETS))
+    ap.add_argument("--camera-url", default="http://10.2.150.66:8080/stream")
+    ap.add_argument("--hz", type=float, default=10.0, help="action rate; the policy was trained at 10")
+    ap.add_argument("--replan", type=int, default=10, help="steps of a chunk executed before predicting again")
+    ap.add_argument("--max-step", type=float, default=0.12, help="largest joint change per step [rad]")
+    ap.add_argument("--max-steps", type=int, default=150, help="timeout in steps (15 s)")
+    ap.add_argument("--acc", type=int, default=20)
+    ap.add_argument("--vel", type=int, default=150)
+    ap.add_argument("--start-pose", type=float, nargs=4, default=lf.START_POSE)
+    ap.add_argument("--dry-run", action="store_true", help="never send goals; predict and log only")
+    ap.add_argument("--results", type=Path, default=Path.home() / "vla_dataset/experiments/results.csv")
+    ap.add_argument("--log-dir", type=Path, default=Path.home() / "vla_dataset/experiments/trials")
+    a = ap.parse_args()
+    task = TASKS.get(a.task, a.task)
+    name, path = a.model.split("=", 1)
+
+    print(f"loading {name} ...", flush=True)
+    pol = VLAPolicy(path)
+    cam = lf.CameraMjpeg(a.camera_url)
+    arm = lf.connect(a.port, "auto")
+    off = lf.ROBOT_OFFSETS[a.robot]
+    lo, hi = lf.ROBOT_LIMITS[a.robot]
+    writer = lf.EpisodeWriter(a.log_dir / f"{name}__{a.scenario or 'na'}", task, a.hz,
+                              dict(model=name, model_dir=str(pol.dir), scenario=a.scenario, follower_robot=a.robot))
+    a.results.parent.mkdir(parents=True, exist_ok=True)
+    new_file = not a.results.exists()
+    period = 1.0 / a.hz
+    t_wait = time.monotonic()
+    while not cam.fresh(0.5):
+        if time.monotonic() - t_wait > 10:
+            sys.exit("no camera frames (check the MJPEG server on pa01)")
+        time.sleep(0.1)
+
+    try:
+        for trial in range(a.trials):
+            print(f"\n[{name}] trial {trial + 1}: moving to the start pose ...", flush=True)
+            if not a.dry_run:
+                lf.move_to(arm, off, np.asarray(a.start_pose), (lo, hi))
+                time.sleep(2.5)
+            c = ask("place the object, Enter = run, q = quit: ", {"", "q"})
+            if c == "q":
+                break
+            q = lf.ticks_to_q(arm.present_ticks(), off)
+            if not a.dry_run:
+                arm.profile(a.acc, a.vel)
+            stop = ApproachStop(q[:4], max_steps=a.max_steps)
+            writer.start()
+            goal4, chunk, k, reason, lat = q[:4].copy(), None, 0, None, []
+            t_next = time.monotonic()
+            print("running (Enter = stop)", flush=True)
+            while reason is None:
+                now = time.monotonic()
+                if now < t_next:
+                    time.sleep(t_next - now)
+                t_next += period
+                if enter_pressed():
+                    reason = "operator"
+                    break
+                ticks = arm.present_ticks()
+                q = lf.ticks_to_q(ticks, off)
+                bgr, cam_t = cam.bgr, cam.t
+                if chunk is None or k >= min(a.replan, len(chunk)):
+                    chunk, k = pol.chunk(bgr[:, :, ::-1], q[:4], task), 0
+                    lat.append(pol.last_ms)
+                target = np.clip(chunk[k], goal4 - a.max_step, goal4 + a.max_step)
+                goal4 = np.clip(target, lo, hi)
+                k += 1
+                if not a.dry_run:
+                    g = lf.q_to_ticks(np.concatenate([goal4, [0.0]]), off)
+                    g[4] = ticks[4]  # gripper untouched
+                    arm.goal(g)
+                writer.add(bgr, q[:4], goal4, time.monotonic(), cam_t)
+                reason = stop.update(goal4)
+            steps = stop.steps
+            print(f"stopped: {reason} after {steps} steps ({steps / a.hz:.1f} s), "
+                  f"chunk latency median {np.median(lat):.0f} ms", flush=True)
+            r = ask("result  s = success, f = failed, d = discard: ", {"s", "f", "d"})
+            if r == "d":
+                writer.start()
+                continue
+            note = input("note (optional): ").strip()
+            ep, kept = writer.save(r == "s")
+            with open(a.results, "a", newline="") as f:
+                w = csv.writer(f)
+                if new_file:
+                    w.writerow(["time", "model", "scenario", "task", "success", "stop", "steps", "latency_ms",
+                                "dry_run", "episode", "note", "model_dir"])
+                    new_file = False
+                w.writerow([datetime.now().isoformat(timespec="seconds"), name, a.scenario, task, int(r == "s"),
+                            reason, steps, round(float(np.median(lat)), 1), int(a.dry_run), str(ep), note, pol.dir])
+            print(f"logged -> {a.results}", flush=True)
+    except KeyboardInterrupt:
+        print("\ninterrupted: arm holds its pose", flush=True)
+    finally:
+        if not a.dry_run:
+            arm.goal(arm.present_ticks())  # hold where it is (torque stays on)
+        cam.stop()
+
+
+if __name__ == "__main__":
+    main()
