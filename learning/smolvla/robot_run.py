@@ -21,6 +21,7 @@ import argparse
 import csv
 import select
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -40,11 +41,33 @@ def enter_pressed():
     return bool(select.select([sys.stdin], [], [], 0)[0]) and sys.stdin.readline() is not None
 
 
-def ask(prompt, choices):
+def ask(prompt, choices, eof="q"):
     while True:
-        c = input(prompt).strip().lower()
+        try:
+            c = input(prompt).strip().lower()
+        except EOFError:
+            return eof
         if c in choices:
             return c
+
+
+class Prefetch:
+    """Predicts the next chunk in a thread so the 10 Hz loop never waits for the ~0.3 s inference."""
+
+    def __init__(self, pol, task):
+        self.pol, self.task = pol, task
+        self.thread, self.result = None, None
+
+    def start(self, rgb, q, step):
+        self.result = None
+        self.thread = threading.Thread(target=self._run, args=(rgb.copy(), q.copy(), step), daemon=True)
+        self.thread.start()
+
+    def _run(self, rgb, q, step):
+        self.result = (self.pol.chunk(rgb, q, self.task), step, self.pol.last_ms)
+
+    def busy(self):
+        return self.thread is not None and self.thread.is_alive()
 
 
 def main():
@@ -101,7 +124,12 @@ def main():
                 arm.profile(a.acc, a.vel)
             stop = ApproachStop(q[:4], max_steps=a.max_steps)
             writer.start()
-            goal4, chunk, k, reason, lat = q[:4].copy(), None, 0, None, []
+            goal4, reason, lat = q[:4].copy(), None, []
+            pre = Prefetch(pol, task)
+            bgr = cam.bgr
+            chunk, c0 = pol.chunk(bgr[:, :, ::-1], q[:4], task), 0  # first chunk: wait for it
+            lat.append(pol.last_ms)
+            step = 0
             t_next = time.monotonic()
             print("running (Enter = stop)", flush=True)
             while reason is None:
@@ -115,12 +143,18 @@ def main():
                 ticks = arm.present_ticks()
                 q = lf.ticks_to_q(ticks, off)
                 bgr, cam_t = cam.bgr, cam.t
-                if chunk is None or k >= min(a.replan, len(chunk)):
-                    chunk, k = pol.chunk(bgr[:, :, ::-1], q[:4], task), 0
-                    lat.append(pol.last_ms)
+                # ask for the next chunk a few steps before the current one has run --replan steps;
+                # it is used from the step it was asked at (actions it would have taken meanwhile are skipped)
+                if not pre.busy() and pre.result is None and step - c0 >= max(1, a.replan - 4):
+                    pre.start(bgr[:, :, ::-1], q[:4], step)
+                if pre.result is not None and step - c0 >= a.replan:
+                    chunk, c0, ms = pre.result
+                    pre.result = None
+                    lat.append(ms)
+                k = min(step - c0, len(chunk) - 1)
                 target = np.clip(chunk[k], goal4 - a.max_step, goal4 + a.max_step)
                 goal4 = np.clip(target, lo, hi)
-                k += 1
+                step += 1
                 if not a.dry_run:
                     g = lf.q_to_ticks(np.concatenate([goal4, [0.0]]), off)
                     g[4] = ticks[4]  # gripper untouched
