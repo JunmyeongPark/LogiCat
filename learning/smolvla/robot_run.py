@@ -31,6 +31,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(Path.home() / "logicat-teleop")]
 from approach_stop import ApproachStop  # noqa: E402
+from chunk_smooth import smooth_path  # noqa: E402
 from logicat_teleop import leader_follower as lf  # noqa: E402
 from vla_policy import VLAPolicy  # noqa: E402
 
@@ -81,7 +82,11 @@ def main():
     ap.add_argument("--camera-url", default="http://10.2.150.66:8080/stream")
     ap.add_argument("--hz", type=float, default=10.0, help="action rate; the policy was trained at 10")
     ap.add_argument("--replan", type=int, default=10, help="steps of a chunk executed before predicting again")
-    ap.add_argument("--blend", type=int, default=5, help="steps to cross-fade from the old chunk to a new one")
+    ap.add_argument("--smooth", default="spline", choices=["spline", "blend"],
+                    help="spline: smooth path per chunk with a hard end point (chunk_smooth.py); "
+                         "blend: follow the chunk, cross-fade on a new one")
+    ap.add_argument("--lam", type=float, default=2.0, help="spline smoothness (larger = smoother, looser fit)")
+    ap.add_argument("--blend",type=int, default=5, help="steps to cross-fade from the old chunk to a new one")
     ap.add_argument("--max-step",type=float, default=0.12, help="largest joint change per step [rad]")
     ap.add_argument("--max-steps", type=int, default=150, help="timeout in steps (15 s)")
     ap.add_argument("--acc", type=int, default=20)
@@ -130,7 +135,7 @@ def main():
             bgr = cam.bgr
             chunk, c0 = pol.chunk(bgr[:, :, ::-1], q[:4], task), 0  # first chunk: wait for it
             lat.append(pol.last_ms)
-            step, old, o0, switch = 0, None, 0, 0
+            step, old, o0, switch, path, goal_prev = 0, None, 0, 0, None, goal4.copy()
             t_next = time.monotonic()
             print("running (Enter = stop)", flush=True)
             while reason is None:
@@ -154,15 +159,21 @@ def main():
                     pre.result = None
                     lat.append(ms)
                     switch = step
+                    path = None
                 k = min(step - c0, len(chunk) - 1)
                 act = chunk[k]
-                # the new chunk starts from the (lagging) measured pose, so it can jump back against the old one:
-                # cross-fade from the old chunk to the new one over --blend steps
-                if old is not None and step - switch < a.blend:
+                if a.smooth == "spline":
+                    # one smooth path per chunk: continues the goals already sent, ends exactly on the chunk's end
+                    if path is None:
+                        path = smooth_path(goal_prev, goal4, chunk[k:], a.lam)
+                    act = path[min(step - switch, len(path) - 1)]
+                # blend: the new chunk starts from the (lagging) measured pose, so it can jump back against the
+                # old one; cross-fade from the old chunk to the new one over --blend steps
+                elif old is not None and step - switch < a.blend:
                     w = (step - switch + 1) / (a.blend + 1)
                     act = (1 - w) * old[min(step - o0, len(old) - 1)] + w * act
                 target = np.clip(act, goal4 - a.max_step, goal4 + a.max_step)
-                goal4 = np.clip(target, lo, hi)
+                goal_prev, goal4 = goal4, np.clip(target, lo, hi)
                 step += 1
                 if not a.dry_run:
                     g = lf.q_to_ticks(np.concatenate([goal4, [0.0]]), off)
