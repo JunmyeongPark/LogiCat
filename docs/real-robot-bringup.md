@@ -43,9 +43,10 @@ export FASTDDS_DEFAULT_PROFILES_FILE=~/GIT/LogiCat/src/tools/dev/fastdds_peers.x
 ```bash
 tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && source ~/LogiCat/install/setup.bash && \
   export ROS_DOMAIN_ID=31 ROS_STATIC_PEERS=<PC 주소> && \
-  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true \
+  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine camera:=true \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0 2>&1 | tee -ia ~/bringup_\$(date +%Y%m%d).log; exec bash"
 ```
+- `robot:=mine`: 이 로봇(windforce08-rbp4)은 공식 조립이라 관절 영점 보정이 0입니다. 빼면 기본값 `team`(팀원 로봇)의 보정 joint1 +π/2·joint4 −0.733이 들어가서 팔이 90° 틀어진 자세로 갑니다. mine의 joint3 하한은 2026-12-07부터 −1.08입니다(주행·관측 자세 −1.072가 들어감).
 - `camera:=true`: `/detect` 서버(logicat_perception)가 손목 D435 영상을 씁니다. 카메라 이름 `camera` 기준 토픽: `/camera/color/image_raw/compressed`, `/camera/aligned_depth_to_color/image_raw/compressedDepth`, `/camera/color/camera_info`. 함 태그 크기 `tag_size`는 0.10 m 임시값입니다(실측 필요).
 
 ③ Pi Nav2:
@@ -78,4 +79,5 @@ ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
 | `home_pose` | maze.yaml (선택) | 없으면 미션 시작 자세 |
 | AprilTag `tag_size` | logicat_perception 매개변수 | 함 태그 한 변 실측(지금 0.10 m 임시) |
 | 함 입구 높이 `bin_release_z` | logicat_executor 매개변수 | 함 입구 가운데 높이 실측(지금 0.25 m 미확인). x 0.25 m에서 놓을 수 있는 높이는 0.27 m까지이고, 넘으면 실행기가 놓을 점을 로봇 쪽으로 최대 8 cm 당김(함 앞 테두리에 걸릴 수 있음, `logicat_executor/README.md`) |
+| IK 관절 한계 | `logicat_executor/arm_ik.py` `LIMITS` | 지금 team 표입니다. mine의 joint4 상한은 2.042라 team(2.083)보다 작고, 그 사이의 해는 제어기 한계에 걸립니다(집기·놓기 시험 전에 확인) |
 | `grip.open_threshold` | mission.yaml | 실제 물체 3종을 쥐었을 때 `gripper_left_joint` 값(지금 0.020은 계산값) |
