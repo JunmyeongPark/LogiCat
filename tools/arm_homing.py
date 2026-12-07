@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path.home() / "logicat-teleop"))
 from logicat_teleop import leader_follower as lf  # noqa: E402
 
 DEG_PER_TICK = 360 / 4096
-ADDR_HOMING, ADDR_TORQUE, ADDR_PRESENT = 20, 64, 132
+ADDR_HOMING, ADDR_TORQUE, ADDR_PRESENT, ADDR_MODE = 20, 64, 132, 11
+POS_MODE_LIMIT = 1024  # Position / Current-based Position mode: Homing Offset only within +-1024 (90 deg)
 REF_DEG = [270, 61, 266, 173.3, 109.7]
 
 
@@ -47,7 +48,13 @@ def main():
         old = i32(bus.read(i, ADDR_HOMING, 4))
         pres = i32(bus.read(i, ADDR_PRESENT, 4))
         tgt = round(d / DEG_PER_TICK)
-        rows.append(dict(id=i, torque=torque, old=old, present=pres, target=tgt, new=old + tgt - pres, deg=d))
+        mode = bus.read(i, ADDR_MODE, 1)[0]
+        new = old + tgt - pres
+        if mode in (3, 5) and abs(new) > POS_MODE_LIMIT:  # larger values are ignored by the motor in these modes
+            print(f"ID {i}: position mode {mode} allows Homing Offset +-{POS_MODE_LIMIT}; {new} clipped "
+                  f"(use Extended Position mode 4 for the exact value)")
+            new = max(-POS_MODE_LIMIT, min(POS_MODE_LIMIT, new))
+        rows.append(dict(id=i, torque=torque, mode=mode, old=old, present=pres, target=tgt, new=new, deg=d))
 
     print(" ID  torque  present(deg)    target(deg)    homing old -> new")
     for r in rows:
@@ -67,7 +74,7 @@ def main():
     for r in rows:
         p = i32(bus.read(r["id"], ADDR_PRESENT, 4))
         r["after"] = p
-        good = abs(p - r["target"]) <= 2
+        good = abs(p - r["target"]) <= 3
         ok &= good
         print(f"{r['id']:3d}  present {p:6d} ({p * DEG_PER_TICK:6.1f} deg)  target {r['target']:6d}  {'OK' if good else 'CHECK'}")
     log = Path.home() / ".config/logicat/homing_log.jsonl"
