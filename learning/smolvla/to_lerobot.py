@@ -4,6 +4,8 @@ Features (per frame, fps from the teacher run):
   observation.images.wrist   video 480 x 640 x 3   wrist D435 colour, what the policy sees
   observation.state          float32 (5,)          joint1..4 (rad), gripper_left_joint (m)
   action                     float32 (5,)          commanded joint targets, same order/units
+  (--arm-only: joint1..4 only, (4,). Leader-follower episodes store only joints 1-4 and need it; sim episodes are
+   cut to their first 4 columns, so both kinds can be merged.)
   task                       str                   instruction sentence
 
 Only successful teacher episodes are kept unless --keep-failed. Several teacher runs can be merged.
@@ -41,6 +43,8 @@ def main():
     ap.add_argument("--repo-id", default="logicat/can_pick_wrist_sim")
     ap.add_argument("--task", help="override the instruction stored with each episode")
     ap.add_argument("--keep-failed", action="store_true")
+    ap.add_argument("--arm-only", action="store_true",
+                    help="joint1..4 only (approach VLA, gripper outside the policy); required for teleop episodes")
     ap.add_argument("--overwrite", action="store_true")
     a = ap.parse_args()
 
@@ -56,11 +60,12 @@ def main():
         if not a.overwrite:
             raise SystemExit(f"{a.root} exists (use --overwrite)")
         shutil.rmtree(a.root)
+    joints = JOINTS[:4] if a.arm_only else JOINTS
     h, w = np.asarray(Image.open(next((eps[0][0] / "rgb").glob("*.jpg")))).shape[:2]
     features = {
         WRIST_KEY: {"dtype": "video", "shape": (h, w, 3), "names": ["height", "width", "channels"]},
-        "observation.state": {"dtype": "float32", "shape": (len(JOINTS),), "names": JOINTS},
-        "action": {"dtype": "float32", "shape": (len(JOINTS),), "names": JOINTS},
+        "observation.state": {"dtype": "float32", "shape": (len(joints),), "names": joints},
+        "action": {"dtype": "float32", "shape": (len(joints),), "names": joints},
     }
     ds = LeRobotDataset.create(repo_id=a.repo_id, fps=int(round(fps)), features=features, root=a.root,
                                robot_type="turtlebot3_manipulation_wrist_d435", use_videos=True)
@@ -68,6 +73,9 @@ def main():
     for n, (ep, meta) in enumerate(eps):
         d = np.load(ep / "data.npz")
         state, action = d["state"].astype(np.float32), d["action"].astype(np.float32)
+        if state.shape[1] < len(joints):
+            raise SystemExit(f"{ep}: {state.shape[1]} joints stored, use --arm-only")
+        state, action = state[:, :len(joints)], action[:, :len(joints)]
         frames = sorted((ep / "rgb").glob("*.jpg"))
         if len(frames) != len(state):
             raise SystemExit(f"{ep}: {len(frames)} frames but {len(state)} states")
@@ -77,7 +85,7 @@ def main():
                           "observation.state": state[k], "action": action[k], "task": task})
         ds.save_episode()
         index.append(dict(dataset_episode=n, source=str(ep), frames=len(frames), success=meta["success"],
-                          can_start=meta["can_start"], label=meta["label"]))
+                          can_start=meta.get("can_start"), label=meta.get("label")))
         print(f"episode {n}: {ep.parent.parent.name}/{ep.name} {len(frames)} frames", flush=True)
     ds.finalize()
     (a.root / "logicat_sources.json").write_text(json.dumps(dict(runs=[str(r) for r in a.runs], episodes=index),
