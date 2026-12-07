@@ -76,11 +76,12 @@ planning_master:
       bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
-    grip:                    # gripper_left_joint [m]: closed -0.010, open 0.019
+    grip:                    # gripper_left_joint [m], real command range -0.003 .. 0.0225 (ros2_control xacro)
       joint: gripper_left_joint
-      closed: -0.010
+      closed: -0.003         # lower limit = fully closed, pad gap 18.6 mm (was -0.010 before 12-02)
       empty_margin: 0.002    # <= closed + margin: nothing between the jaws (grip.lost, F21)
-      open_threshold: 0.015  # above: open, not holding
+      open_threshold: 0.020  # above: open, not holding. Open command 0.0215 (gap ~62 mm); a 52 mm can reads ~0.016
+                             # (gap 18.6 + 45.6 mm per 0.0255). Measure on the real objects (12-07, not measured)
       lost_time: 0.5         # empty this long while carrying -> grip.lost (G2)
     perception:
       detect_action: /detect                       # PC perception (logicat_interfaces/Detect)
@@ -120,14 +121,14 @@ planning_master:
                                # from reach_x to reach_x + approach_lead (a corner leaves a narrow fan; 0 = off)
       obstacle_radius: 0.05
       active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
-      # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
+      # TODO(maze): viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
       # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
       # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
       # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
-      # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
-      # bin_tag_ids: [0, 1, 2]                       # AprilTag id -> material, decided later
-      # bin_tag_classes: ["can", "plastic", "paper"]
+      # TODO(maze): bin_poses: [x, y, yaw_deg, ...] # yaw = direction to face when placing; set on the maze map
+      bin_tag_ids: [30, 31, 32]                    # AprilTag 36h11 at each bin centre -> material (D20, 12-07)
+      bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
       bin_check_distance: 0.50  # m: read a bin's tag from its front, this far from its centre, facing it. In
@@ -137,7 +138,7 @@ planning_master:
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
       route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
-      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
+      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start (keep for the maze)
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
       # An object that may have moved (docs/coverage-invalidation-design.md 3): the floor within this circle counts as
       # not seen again (/coverage -1), so the camera looks there again. Provisional values, tune in sim / on the robot.
