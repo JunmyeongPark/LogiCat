@@ -21,6 +21,16 @@ def test_pick_in_front_reachable_and_ends_at_grasp():
         assert np.all(q >= arm_ik.LIMITS[:, 0]) and np.all(q <= arm_ik.LIMITS[:, 1])
 
 
+def test_limits_inside_team_and_mine():
+    team = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, math.pi / 2], [-0.567, 2.083]])
+    mine = np.array([[-math.pi * .9, math.pi * .9], [-math.pi * .68, math.pi / 2], [-1.08, math.pi / 2],
+                     [-1.30, math.pi * .65]])           # 07e77e4, wrist D435
+    for table in (team, mine):
+        assert np.all(arm_ik.LIMITS[:, 0] >= table[:, 0]) and np.all(arm_ik.LIMITS[:, 1] <= table[:, 1])
+    q = arm_ik.PICK_VIEW_POSE
+    assert np.all(q >= arm_ik.LIMITS[:, 0]) and np.all(q <= arm_ik.LIMITS[:, 1])
+
+
 def test_pick_out_of_reach_is_refused():
     assert arm_ik.plan_pick(0.45, 0.0, 0.09) is None   # F20
 

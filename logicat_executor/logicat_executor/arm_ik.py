@@ -12,7 +12,11 @@ import numpy as np
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
 GRIPPER_JOINT = 'gripper_left_joint'
 PICK_VIEW_POSE = np.array([0.0, -0.52, 0.46, 0.78])  # sim-defined, check on the robot
-LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.571], [-0.567, 2.083]])  # robot:=team arm_limits
+# Joint limits: the range robot:=team and robot:=mine share (turtlebot3_manipulation.urdf.xacro arm_limits, 07e77e4),
+# so a plan fits either robot's controller. team [[-1.52, 1.52], [-1.79, 1.57], [-1.08, pi/2], [-0.567, 2.083]];
+# mine [[-0.9 pi, 0.9 pi], [-0.68 pi, pi/2], [-1.08, pi/2], [-1.30 (wrist D435) or -0.57 pi, 0.65 pi = 2.0420]].
+# Upper bounds rounded inwards (pi/2 -> 1.5707, 0.65 pi -> 2.042).
+LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.5707], [-0.567, 2.042]])  # team ∩ mine
 GRIP_MIN, GRIP_MAX = -0.003, 0.0225                 # gripper_left_joint command range (ros2_control xacro)
 J1_X, SHOULDER_Z = -0.080, 0.1775
 UPPER, UPPER_ANGLE, FOREARM = math.hypot(.024, .128), math.atan2(.128, .024), .124

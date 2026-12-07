@@ -2,7 +2,7 @@
 
 `ros2 run logicat_executor ik_executor` — 노드 하나가 `/execute_pick`·`/execute_place`(logicat_interfaces) 둘 다 맡습니다. 나중에 VLA 실행기로 바꿔도 같은 액션을 씁니다.
 
-- IK: `sim/can_teacher_ik.py`의 ik()/fk()·관절 한계·PICK_VIEW_POSE를 `logicat_executor/arm_ik.py`로 옮김 (평면 4축, joint1 축 x = -0.080 m).
+- IK: `sim/can_teacher_ik.py`의 ik()/fk()·PICK_VIEW_POSE를 `logicat_executor/arm_ik.py`로 옮김 (평면 4축, joint1 축 x = -0.080 m). 관절 한계는 robot:=team과 robot:=mine이 겹치는 구간 `[[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.5707], [-0.567, 2.042]]` (07e77e4 기준, 어느 로봇의 제어기에서도 막히지 않게).
 - 팔: `/arm_controller/follow_joint_trajectory` (joint1–4), 그리퍼: `/gripper_controller/follow_joint_trajectory` (gripper_left_joint 위치, 명령 범위 -0.003~0.0225 m).
 - 잡음 확인: `/joint_states`의 gripper_left_joint 위치 > grip_closed + empty_margin.
 - pick: 열기 → 접근점(뒤 7 cm, 위 4.5 cm) → 직선 하강 → 닫기 → 확인(F21) → 들기(뒤 3 cm, 위 9 cm) → 다시 확인. 닿지 않으면 F20. 끝 자세는 들기 자세(운반 자세는 미션이 옮김).
