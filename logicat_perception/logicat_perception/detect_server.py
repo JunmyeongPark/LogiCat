@@ -1,0 +1,267 @@
+"""/detect action server (logicat_interfaces/action/Detect): floor objects + floor plane (+ bin AprilTags) in one
+wrist-camera view, camera optical frame.
+
+Per goal: wait for `frames` fresh synced color + aligned-depth pairs (received after the goal arrived), median the
+depth per pixel, fit the floor plane (RANSAC), fit cylinders/boxes to what sticks out (floor.py, shape_fit.py),
+classify by shape and size (classify.py). With detect_bins, AprilTag 36h11 -> object_class "bin_tag".
+
+Faults: H03 no frames (or no camera_info) within `frame_timeout`; F12 no floor plane (floor_valid false).
+The result is always returned with succeed(); the mission reads `fault` and `floor_valid`.
+
+    ros2 run logicat_perception detect_server --ros-args -p color_topic:=... -p compressed:=true
+"""
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import message_filters
+import numpy as np
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import Point
+from logicat_interfaces.action import Detect
+from logicat_interfaces.msg import Detection, FaultCode
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
+
+from . import classify as C
+from .floor import DEFAULTS, find_objects
+from .tags import find_tags, make_detector
+
+MASK_GRAY = 128
+
+
+def decode_color_compressed(msg):
+    return cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+
+
+def decode_depth_compressed(msg):
+    """compressedDepth for 16UC1 is a 12-byte config header followed by a 16-bit PNG (values in mm)."""
+    return cv2.imdecode(np.frombuffer(msg.data[12:], np.uint8), cv2.IMREAD_UNCHANGED)
+
+
+def decode_color_raw(msg):
+    ch = 1 if msg.encoding in ("mono8",) else 3
+    img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * ch].reshape(msg.height, msg.width, ch)
+    if msg.encoding == "rgb8":
+        img = img[..., ::-1]
+    return np.ascontiguousarray(img if ch == 3 else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+
+
+def decode_depth_raw(msg):
+    if msg.encoding == "32FC1":
+        d = np.frombuffer(msg.data, np.float32).reshape(msg.height, msg.step // 4)[:, :msg.width]
+        return np.nan_to_num(d * 1000.0).astype(np.uint16)
+    return np.frombuffer(msg.data, np.uint16).reshape(msg.height, msg.step // 2)[:, :msg.width].copy()
+
+
+def median_depth(depths, min_valid=3):
+    """Per-pixel median of the frames; pixels valid in fewer than min_valid frames become 0 (flicker drops out)."""
+    D = np.stack(depths).astype(np.float32)
+    valid = D > 0
+    D[~valid] = np.nan
+    with np.errstate(all="ignore"):
+        med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+    med[valid.sum(0) < min(min_valid, len(depths))] = 0
+    return med.astype(np.uint16)
+
+
+def fault(code, detail=""):
+    f = FaultCode()
+    f.code, f.detail = code, detail
+    return f
+
+
+class DetectServer(Node):
+    def __init__(self):
+        super().__init__("detect_server")
+        p = self.declare_parameter
+        # Real robot (robot.launch.py): realsense camera_name 'camera', namespace '' -> /camera/...
+        self.color_topic = p("color_topic", "/camera/color/image_raw/compressed").value
+        self.depth_topic = p("depth_topic", "/camera/aligned_depth_to_color/image_raw/compressedDepth").value
+        self.info_topic = p("info_topic", "/camera/color/camera_info").value
+        self.compressed = p("compressed", True).value  # false: raw sensor_msgs/Image topics
+        self.frame_id = p("frame_id", "").value  # "" = the color image header's frame_id
+        self.jaw_mask_path = p("jaw_mask", "").value  # "" = package wrist_jaw_mask.png, "none" = no mask
+        self.default_frames = p("default_frames", 5).value
+        self.frame_timeout = p("frame_timeout", 3.0).value
+        self.sync_slop = p("sync_slop", 0.02).value
+        self.min_plane_inliers = p("min_plane_inliers", 0.3).value
+        self.min_camera_height = p("min_camera_height", 0.05).value
+        self.max_object_height = p("max_object_height", 0.25).value  # taller clusters (bins, walls) are not objects
+        self.tag_size = p("tag_size", 0.10).value  # m, black square edge. TEMPORARY default: measure the printed tags
+        self.tag_ids = list(p("tag_ids", [30, 31, 32]).value)  # empty = any id
+        self.fit_args = {k: p(k, v).value for k, v in DEFAULTS.items()}
+
+        path = self.jaw_mask_path or str(Path(get_package_share_directory("logicat_perception")) / "config" / "wrist_jaw_mask.png")
+        self.mask = None
+        if path.lower() != "none":
+            m = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            self.mask = m > 0 if m is not None else None
+            if self.mask is None:
+                self.get_logger().warning(f"jaw mask not loaded: {path}")
+        self.detect_tags = make_detector()
+
+        self.lock = threading.Lock()
+        self.K = None
+        self.want = 0
+        self.buf = []
+        self.got = threading.Event()
+
+        self.create_subscription(CameraInfo, self.info_topic, self.on_info, qos_profile_sensor_data)
+        mtype = CompressedImage if self.compressed else Image
+        c = message_filters.Subscriber(self, mtype, self.color_topic, qos_profile=qos_profile_sensor_data)
+        d = message_filters.Subscriber(self, mtype, self.depth_topic, qos_profile=qos_profile_sensor_data)
+        self.sync = message_filters.ApproximateTimeSynchronizer([c, d], queue_size=10, slop=self.sync_slop)
+        self.sync.registerCallback(self.on_pair)
+
+        self.server = ActionServer(self, Detect, "detect", execute_callback=self.execute,
+                                   goal_callback=lambda g: GoalResponse.ACCEPT,
+                                   cancel_callback=lambda g: CancelResponse.ACCEPT,
+                                   callback_group=ReentrantCallbackGroup())
+        self.get_logger().info(f"/detect ready: color {self.color_topic}, depth {self.depth_topic}, "
+                               f"info {self.info_topic}, compressed {self.compressed}, "
+                               f"jaw mask {'on' if self.mask is not None else 'off'}, tag size {self.tag_size} m")
+
+    def on_info(self, msg):
+        self.K = list(msg.k)
+
+    def on_pair(self, cmsg, dmsg):
+        with self.lock:
+            if len(self.buf) >= self.want:
+                return
+        try:
+            if self.compressed:
+                color, depth = decode_color_compressed(cmsg), decode_depth_compressed(dmsg)
+            else:
+                color, depth = decode_color_raw(cmsg), decode_depth_raw(dmsg)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f"frame decode failed: {e}", throttle_duration_sec=5.0)
+            return
+        if color is None or depth is None:
+            return
+        if self.mask is not None and self.mask.shape == depth.shape:
+            depth = depth.copy()
+            depth[self.mask] = 0
+            color = color.copy()
+            color[self.mask[:color.shape[0], :color.shape[1]]] = MASK_GRAY
+        with self.lock:
+            if len(self.buf) < self.want:
+                self.buf.append((color, depth, cmsg.header))
+                if len(self.buf) >= self.want:
+                    self.got.set()
+
+    def capture(self, n):
+        with self.lock:
+            self.buf, self.want = [], n
+            self.got.clear()
+        ok = self.got.wait(self.frame_timeout)
+        with self.lock:
+            buf, self.want = self.buf, 0
+            self.buf = []
+        return buf if ok and len(buf) >= n else None, len(buf)
+
+    def execute(self, gh):
+        goal = gh.request
+        res = Detect.Result()
+        res.fault = fault("")
+        res.floor_valid = False
+        fb = Detect.Feedback()
+        n = int(goal.frames) or int(self.default_frames)
+        fb.phase = "capture"
+        gh.publish_feedback(fb)
+        t0 = time.perf_counter()
+        frames, got = self.capture(n)
+        if frames is None or self.K is None:
+            res.fault = fault("H03", f"{got}/{n} frames in {self.frame_timeout:.1f} s"
+                              + ("" if self.K is not None else ", no camera_info"))
+            self.get_logger().warning(f"detect: {res.fault.detail}")
+            gh.succeed()
+            return res
+        color, _, header = frames[-1]
+        depth = median_depth([f[1] for f in frames])
+        res.header = header
+        if self.frame_id:
+            res.header.frame_id = self.frame_id
+        K = self.K
+
+        fb.phase = "plane"
+        gh.publish_feedback(fb)
+        a = _args(self.fit_args)
+        try:
+            objs, (nrm, d, ratio), _ = find_objects(color, depth, K, a, self.mask)
+        except Exception as e:  # noqa: BLE001  (too few depth points, degenerate plane)
+            res.fault = fault("F12", f"floor fit failed: {e}")
+            self.get_logger().warning(f"detect: {res.fault.detail}")
+            gh.succeed()
+            return res
+        if ratio < self.min_plane_inliers or d < self.min_camera_height:
+            res.fault = fault("F12", f"floor plane inliers {ratio:.0%}, camera {d:.3f} m above it")
+            self.get_logger().warning(f"detect: {res.fault.detail}")
+            gh.succeed()
+            return res
+        res.floor_plane = [float(nrm[0]), float(nrm[1]), float(nrm[2]), float(d)]
+        res.floor_valid = True
+
+        fb.phase = "classify"
+        gh.publish_feedback(fb)
+        for o in objs:
+            if o["height"] > self.max_object_height:
+                continue
+            cls, posture, conf = C.classify(o["fit"] if o["shape"] != "unknown shape" else None)
+            det = Detection()
+            det.object_class = cls
+            det.posture = posture
+            det.position = Point(x=float(o["xyz"][0]), y=float(o["xyz"][1]), z=float(o["xyz"][2]))
+            det.yaw = float(C.floor_yaw(o["long_axis_camera"], nrm)) if posture == C.POSTURE_LYING else 0.0
+            det.height = float(o["height"])
+            det.confidence = float(conf)
+            det.partial = bool(o["touches_edge"])
+            det.tag_id = -1
+            res.detections.append(det)
+        if goal.detect_bins:
+            for t in find_tags(color, depth, K, self.tag_size, self.tag_ids, self.detect_tags):
+                det = Detection()
+                det.object_class = "bin_tag"
+                det.posture = C.POSTURE_UNKNOWN
+                det.position = Point(x=float(t["xyz"][0]), y=float(t["xyz"][1]), z=float(t["xyz"][2]))
+                det.yaw = float(C.floor_yaw(t["normal_cam"], nrm, undirected=False))  # direction the tag faces
+                det.height = float(t["xyz"] @ nrm + d)
+                det.confidence = 1.0
+                det.partial = t["partial"]
+                det.tag_id = t["tag_id"]
+                res.detections.append(det)
+        self.get_logger().info(
+            f"detect: {len(res.detections)} ({', '.join(x.object_class for x in res.detections) or '-'}), "
+            f"camera {d:.3f} m, inliers {ratio:.0%}, {1000 * (time.perf_counter() - t0):.0f} ms")
+        gh.succeed()
+        return res
+
+
+def _args(d):
+    import types
+    return types.SimpleNamespace(**d)
+
+
+def main():
+    rclpy.init()
+    node = DetectServer()
+    ex = MultiThreadedExecutor(num_threads=4)
+    ex.add_node(node)
+    try:
+        ex.spin()
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
