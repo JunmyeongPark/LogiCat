@@ -38,3 +38,11 @@
 ## 그만 키우는 것
 
 `tools/teleop_dataset/`(우리 텔레옵 패키지), `learning/smolvla/bag_to_episode.py`·`record_teleop.py`·`teleop_relay.py`·`opencr_joint_states.py`, `firmware/`(1 kHz 전류 제어). 지우지 않고 기록으로 둔다.
+
+## 팀원 문서와 지금 코드가 다른 점
+
+팀원이 쓴 문서는 고치지 않았다. 아래는 `control/vla` 코드 기준 차이다.
+
+- `README.md`: bringup 예시가 "기본 `robot:=team`"이라고 적혀 있지만 `control/vla`의 기본값은 `robot:=mine`이다. `mine`의 joint3 하한은 −1.08이고, `wheels_reversed`는 `team`에서만, 그리퍼 tick 1586/3223은 `mine`에서만 쓴다.
+- `docs/teleop-masked-vla-plan.md`: 에피소드가 `state(N,5)`, `action(N,5)`, `rgb_raw/`로 적혀 있지만 코드는 `state(N,4)`, `action(N,4)`, `timestamp`, `current(N,4)`를 저장하고 `rgb/`(원본 손목 영상)만 쓴다. `--robot` 기본값 `mine`, `--baud` 기본 3 Mbps.
+- `learning/teleop/leader_follower.py` 맨 위 설명에는 녹화 항목에 `current`가 빠져 있다.
