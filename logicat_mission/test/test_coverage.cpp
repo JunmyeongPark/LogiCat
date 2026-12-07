@@ -190,9 +190,8 @@ namespace
 {
 
 // Sees the whole 2.0 x 1.0 m map (a view polygon all around the camera).
-CoverageGrid all_seen(const nav_msgs::msg::OccupancyGrid & m)
+CoverageGrid all_seen(const nav_msgs::msg::OccupancyGrid & m, CoverageParams p = CoverageParams())
 {
-  CoverageParams p;
   p.view = {{-2.5, -2.5}, {2.5, -2.5}, {2.5, 2.5}, {-2.5, 2.5}};
   p.view_margin = 0.0;
   CoverageGrid g(p);
@@ -366,6 +365,71 @@ TEST(Coverage, forgetting_floor_clears_visited_goals_near_it_only)
   EXPECT_EQ(g.skipped(FrontierSkip::Unreachable), 1u);   // unreachable goals are not forgiven
   if (const auto other = g.next_frontier(robot)) {
     EXPECT_GE(std::hypot(other->x - again->x, other->y - again->y), 0.3);   // skip_radius
+  }
+}
+
+// p3_hidden 12-07: the planner refuses a goal whose centre lies within the inscribed radius of a wall even when
+// the footprint fits (the box corner 0.126 m ahead, just past the front edge 0.10 + margin 0.02); such a goal was
+// the only one at the corner and got skipped as unreachable.
+TEST(Coverage, goal_centre_keeps_clear_of_a_wall_just_ahead)
+{
+  auto m = make_map();
+  m.data[10 * 40 + 23] = 100;   // cell x 1.15..1.20, y 0.50..0.55: 0.15 m ahead of the goal below
+  const Pose2D goal{1.0, 0.5, 0.0};
+  CoverageParams loose;
+  loose.goal_clearance = 0.0;
+  auto g0 = all_seen(m, loose);
+  EXPECT_TRUE(g0.goal_fits(goal));    // the footprint (+ margin) alone fits: front edge at 1.12
+  auto g = all_seen(m);
+  EXPECT_FALSE(g.goal_fits(goal));    // the centre is 0.15 m from the wall (< 0.178)
+  EXPECT_TRUE(g.goal_fits(Pose2D{0.95, 0.5, 0.0}));   // 0.20 m back it is fine
+}
+
+// p3_hidden 12-07: one visit facing west blocked the goal facing the corner to the north from the same spot.
+TEST(Coverage, visited_goal_blocks_only_goals_facing_the_same_way_from_no_deeper)
+{
+  CoverageGrid g;
+  g.set_map(make_map());
+  g.mark_view(0.2, 0.5, 0.0);
+  const Pose2D robot{0.2, 0.5, 0.0};
+  const auto f1 = g.next_frontier(robot);
+  ASSERT_TRUE(f1.has_value());
+
+  auto turned = g;   // visited at the same spot, looking 90 deg away: the goal is still offered
+  turned.skip(Pose2D{f1->x, f1->y, f1->yaw + M_PI / 2.0}, FrontierSkip::Visited);
+  const auto f2 = turned.next_frontier(robot);
+  ASSERT_TRUE(f2.has_value());
+  EXPECT_NEAR(f2->x, f1->x, 1e-9);
+  EXPECT_NEAR(f2->y, f1->y, 1e-9);
+
+  g.skip(*f1, FrontierSkip::Visited);   // visited facing that way: nothing near it facing the same way, from no deeper
+  if (const auto f3 = g.next_frontier(robot)) {
+    const bool far = std::hypot(f3->x - f1->x, f3->y - f1->y) >= 0.3;
+    const bool other_way = std::abs(std::remainder(f3->yaw - f1->yaw, 2.0 * M_PI)) >= M_PI / 4.0;
+    const bool deeper = (f3->x - f1->x) * std::cos(f1->yaw) + (f3->y - f1->y) * std::sin(f1->yaw) >= 0.10;
+    EXPECT_TRUE(far || other_way || deeper);
+  }
+
+  // p3_hidden 12-07: visited 0.15 m behind it, looking the same way: a look from deeper in is offered; visited
+  // 0.15 m ahead of it: not (it would look from farther back at what was seen).
+  auto behind = turned;
+  behind.skip(Pose2D{f1->x - 0.15 * std::cos(f1->yaw), f1->y - 0.15 * std::sin(f1->yaw), f1->yaw},
+    FrontierSkip::Visited);
+  const auto f5 = behind.next_frontier(robot);
+  ASSERT_TRUE(f5.has_value());
+  EXPECT_NEAR(f5->x, f1->x, 1e-9);
+  EXPECT_NEAR(f5->y, f1->y, 1e-9);
+  auto ahead = turned;
+  ahead.skip(Pose2D{f1->x + 0.15 * std::cos(f1->yaw), f1->y + 0.15 * std::sin(f1->yaw), f1->yaw},
+    FrontierSkip::Visited);
+  if (const auto f6 = ahead.next_frontier(robot)) {
+    EXPECT_GT(std::hypot(f6->x - f1->x, f6->y - f1->y), 1e-6);
+  }
+
+  auto blocked = turned;   // unreachable blocks every heading
+  blocked.skip(Pose2D{f1->x, f1->y, f1->yaw + M_PI / 2.0}, FrontierSkip::Unreachable);
+  if (const auto f4 = blocked.next_frontier(robot)) {
+    EXPECT_GE(std::hypot(f4->x - f1->x, f4->y - f1->y), 0.3);
   }
 }
 

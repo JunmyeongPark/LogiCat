@@ -150,6 +150,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   tp.radius = std::hypot(tp.footprint_back, tp.footprint_half_width) + tp.object_radius +
     declare_parameter("turn_clearance.margin", 0.02);
   tp.extra = declare_parameter("turn_clearance.extra", tp.extra);
+  start_collision_ = declare_parameter("turn_clearance.start_collision", start_collision_);
   tp.max_forward = declare_parameter("turn_clearance.max_forward", tp.max_forward);
   tp.max_backward = declare_parameter("turn_clearance.max_backward", tp.max_backward);
   tp.drop_ahead = get_parameter("place.floor_x").as_double();
@@ -224,6 +225,12 @@ void PlanningMaster::tick()
     events.swap(queue_);
   }
   for (const auto & e : events) {
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && e.path_found && !e.footprint_ok &&
+      !e.put_down && e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING &&
+      room_to_turn_on_map(e.request_id))
+    {
+      continue;  // driving straight, then the same goal is planned again
+    }
     if (auto t = sm_->handle(e)) {
       apply(*t);
     } else if (e.module != Module::None && e.request_id == sm_->context().request_id) {
@@ -314,6 +321,7 @@ void PlanningMaster::enter(const Transition & t)
               plan();
             }
           };
+        replan_ = plan;
         make_room_to_turn(id, unstick_then_plan);
         break;
       }
@@ -429,6 +437,50 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
           });
       }
   }
+}
+
+bool PlanningMaster::room_to_turn_on_map(uint64_t id)
+{
+  const auto along = planner_->collision_along();
+  const auto r = robot_->pose();
+  if (!turn_clearance_on_ || !along || *along > start_collision_ || !r || !replan_) {
+    return false;
+  }
+  if (map_room_request_ != id) {
+    map_room_request_ = id;
+    map_room_moves_ = 0;
+  }
+  if (map_room_moves_ >= 2 || (clear_failed_at_ &&
+    std::hypot(r->x - clear_failed_at_->x, r->y - clear_failed_at_->y) < 0.02 &&
+    std::abs(std::remainder(r->yaw - clear_failed_at_->yaw, 2.0 * M_PI)) < 0.05))
+  {
+    return false;
+  }
+  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  const auto tc = turn_room_on_map(*r, targets_->floor_objects(), free, turn_params_);
+  if (tc.move != ClearMove::Forward && tc.move != ClearMove::Backward) {
+    if (tc.move == ClearMove::Blocked) {
+      RCLCPP_WARN(get_logger(), "path collides %.2f m along its start and no straight move gives room to turn",
+        *along);
+    }
+    return false;  // None: the robot can turn here, the collision is something else
+  }
+  ++map_room_moves_;
+  RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here (wall or box), drive %s "
+    "%.2f m and plan again", *along, clear_move_name(tc.move), tc.distance);
+  arm_deadline(Module::Plan, timeouts_.clear_move);
+  const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
+  tracker_->drive_straight(d, [this, id, at = *r](bool ok, const std::string & why) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+        return;
+      }
+      if (!ok) {
+        RCLCPP_WARN(get_logger(), "room to turn on the map: %s, plan again from here", why.c_str());
+        clear_failed_at_ = at;
+      }
+      replan_();
+    });
+  return true;
 }
 
 void PlanningMaster::put_down_behind(uint64_t id)

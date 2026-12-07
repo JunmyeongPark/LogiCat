@@ -166,6 +166,9 @@ planning_master:
       footprint_half_width: 0.158
       footprint_margin: 0.02
       goal_seen_fraction: 0.6  # of the goal footprint on seen floor (its front half always)
+      goal_clearance: 0.178  # m: no wall or box this close to a goal's centre (the planner refuses it, 12-07)
+      visited_turn_deg: 45.0 # a visited goal blocks goals within skip_radius only when they face within this (12-07)
+      visited_advance: 0.10  # ... and stand less than this ahead of it along its heading (a deeper look is progress)
       clear_margin: 0.01     # m around the footprint for straight moves (turn_clearance), walls and boxes only
       # Views while driving use the polygon of the pose the arm is in: view_polygon in arm.observe_pose (= drive pose,
       # empty-handed), the built-in drive_view (0.33-1.0 m ahead of the camera) in this pose (= carry pose); nothing
@@ -183,6 +186,10 @@ planning_master:
       extra: 0.03            # m driven beyond the shortest move
       max_forward: 0.40
       max_backward: 0.50     # the way it came; also the back-up before a put-down behind (X1, X4)
+      # A plan refused this close to its start (m along the path) means the first turn sweeps a wall or a box where the
+      # robot stands: drive straight to where it can turn half a turn (forward first, then backward, up to the limits
+      # above) and plan the same goal again, at most twice per request (2026-12-07, turn_room_on_map).
+      start_collision: 0.30
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.

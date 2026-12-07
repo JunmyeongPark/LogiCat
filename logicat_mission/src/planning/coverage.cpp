@@ -271,9 +271,18 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
   std::optional<Pose2D> best, best_forgotten;
   double best_cost = std::numeric_limits<double>::max();
   double best_forgotten_cost = std::numeric_limits<double>::max();
-  const auto near_any = [this](const std::vector<Pose2D> & goals, const Pose2D & g) {
+  // Unreachable goals block every goal near them; visited ones only the goals that look the same way from no deeper.
+  const auto near_any = [this](const std::vector<Pose2D> & goals, const Pose2D & g, bool visited) {
       for (const auto & s : goals) {
-        if (std::hypot(s.x - g.x, s.y - g.y) < p_.skip_radius) {
+        if (std::hypot(s.x - g.x, s.y - g.y) >= p_.skip_radius) {
+          continue;
+        }
+        if (!visited) {
+          return true;
+        }
+        const bool same_way = std::abs(std::remainder(s.yaw - g.yaw, 2.0 * M_PI)) < p_.visited_turn;
+        const double ahead = (g.x - s.x) * std::cos(s.yaw) + (g.y - s.y) * std::sin(s.yaw);
+        if (same_way && ahead < p_.visited_advance) {
           return true;
         }
       }
@@ -351,7 +360,7 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       if (!goal) {
         continue;
       }
-      if (near_any(unreachable_, *goal) || near_any(visited_, *goal)) {
+      if (near_any(unreachable_, *goal, false) || near_any(visited_, *goal, true)) {
         continue;
       }
       const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / reach();
@@ -393,7 +402,20 @@ bool CoverageGrid::fits(double x, double y, double yaw) const
       }
     }
   }
-  return inside > 0 && seen_inside >= p_.goal_seen_fraction * inside;
+  if (inside == 0 || seen_inside < p_.goal_seen_fraction * inside) {
+    return false;
+  }
+  // The centre keeps goal_clearance from walls and boxes (the planner's inscribed check of the goal).
+  const double r = p_.goal_clearance;
+  for (double dx = -r; dx <= r + 1e-9; dx += step) {
+    for (double dy = -r; dy <= r + 1e-9; dy += step) {
+      int cx, cy;
+      if (std::hypot(dx, dy) <= r && (!cell(x + dx, y + dy, cx, cy) || value(cx, cy) >= p_.occupied_from)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 bool CoverageGrid::footprint_clear(const Pose2D & pose, double margin) const
@@ -579,6 +601,9 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   p.min_standoff = node_.declare_parameter("coverage.min_standoff", p.min_standoff);
   p.goal_seen_fraction = node_.declare_parameter("coverage.goal_seen_fraction", p.goal_seen_fraction);
   p.skip_radius = node_.declare_parameter("coverage.skip_radius", p.skip_radius);
+  p.visited_turn = node_.declare_parameter("coverage.visited_turn_deg", p.visited_turn * 180.0 / M_PI) * M_PI / 180.0;
+  p.goal_clearance = node_.declare_parameter("coverage.goal_clearance", p.goal_clearance);
+  p.visited_advance = node_.declare_parameter("coverage.visited_advance", p.visited_advance);
   p.footprint_back = node_.declare_parameter("coverage.footprint_back", p.footprint_back);
   p.footprint_front = node_.declare_parameter("coverage.footprint_front", p.footprint_front);
   p.footprint_half_width = node_.declare_parameter("coverage.footprint_half_width", p.footprint_half_width);
@@ -616,7 +641,8 @@ void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from
 void CoverageMap::skip(const Pose2D & goal, FrontierSkip why)
 {
   if (why == FrontierSkip::Visited) {
-    RCLCPP_INFO(node_.get_logger(), "frontier goal (%.2f, %.2f) visited: not offered again", goal.x, goal.y);
+    RCLCPP_INFO(node_.get_logger(), "frontier goal (%.2f, %.2f, %.0f deg) visited: not offered again facing that way",
+      goal.x, goal.y, goal.yaw * 180.0 / M_PI);
   } else {
     RCLCPP_WARN(node_.get_logger(), "frontier goal (%.2f, %.2f) unreachable: skipped", goal.x, goal.y);
   }

@@ -3,6 +3,7 @@
 // Result: Event PlanResult (path_found, footprint_ok, nav2_error), or Error.
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "logicat_mission/planning/action_call.hpp"
@@ -40,6 +41,9 @@ public:
   const nav_msgs::msg::Path & path() const {return path_;}
   double path_length() const;
   const PathPlannerConfig & config() const {return config_;}
+  // Last plan whose footprint check failed: how far along the path (from its start) the first colliding pose lies;
+  // nothing for any other result. A collision within the first turn means no room to turn where the robot stands.
+  std::optional<double> collision_along() const {return collision_along_;}
 
 private:
   using Compute = nav2_msgs::action::ComputePathToPose;
@@ -57,6 +61,7 @@ private:
   uint64_t request_id_{0};
   bool running_{false};
   nav_msgs::msg::Path path_;
+  std::optional<double> collision_along_;
 };
 
 }  // namespace logicat_mission

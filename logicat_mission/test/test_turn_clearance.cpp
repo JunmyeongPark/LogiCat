@@ -234,3 +234,50 @@ TEST(ApproachHeading, turns_across_pi)
   ASSERT_TRUE(h.has_value());
   EXPECT_NEAR(*h, -M_PI - 0.05 + 5.0 * M_PI / 180.0, 1e-9);
 }
+
+// ---- turn_room_on_map: no room to turn against a wall or a box (2026-12-07, p3_random seed 5, p3_hidden) ---------
+
+namespace
+{
+// Box 0.07 x 0.21 m just ahead of the robot at the origin (facing +x), as in p3_random seed 5.
+const PoseFree kBoxAhead = off_rects({{0.14, -0.10, 0.21, 0.11}});
+}  // namespace
+
+TEST(TurnRoomOnMap, open_floor_needs_no_move)
+{
+  EXPECT_EQ(turn_room_on_map(kRobot, {}, kOpen).move, ClearMove::None);
+}
+
+TEST(TurnRoomOnMap, box_ahead_backs_up_the_way_it_came)
+{
+  ASSERT_FALSE(can_turn_around(kRobot, kBoxAhead));
+  const auto t = turn_room_on_map(kRobot, {}, kBoxAhead);
+  ASSERT_EQ(t.move, ClearMove::Backward);   // forward runs into the box
+  EXPECT_GT(t.distance, 0.0);
+  EXPECT_LE(t.distance, 0.50 + 1e-9);
+  EXPECT_TRUE(can_turn_around(Pose2D{-t.distance, 0.0, 0.0}, kBoxAhead));
+}
+
+TEST(TurnRoomOnMap, box_behind_drives_forward_first)
+{
+  const PoseFree box_behind = off_rects({{-0.31, -0.10, -0.24, 0.11}});
+  ASSERT_FALSE(can_turn_around(kRobot, box_behind));
+  const auto t = turn_room_on_map(kRobot, {}, box_behind);
+  ASSERT_EQ(t.move, ClearMove::Forward);
+  EXPECT_TRUE(can_turn_around(Pose2D{t.distance, 0.0, 0.0}, box_behind));
+  // The shortest move that frees the turn, then `extra` beyond it.
+  EXPECT_FALSE(can_turn_around(Pose2D{t.distance - 0.03 - 0.021, 0.0, 0.0}, box_behind));
+}
+
+TEST(TurnRoomOnMap, keeps_recorded_objects_out_of_the_circle)
+{
+  // Backing up about 0.12 m frees the turn, but an object lies 0.40 m behind: it would end within 0.33 m of it.
+  const auto t = turn_room_on_map(kRobot, {{1, -0.40, 0.0}}, kBoxAhead);
+  EXPECT_NE(t.move, ClearMove::Backward);
+}
+
+TEST(TurnRoomOnMap, boxed_in_both_ways_is_blocked)
+{
+  const PoseFree boxed = off_rects({{0.14, -0.10, 0.21, 0.11}, {-0.31, -0.10, -0.24, 0.11}});
+  EXPECT_EQ(turn_room_on_map(kRobot, {}, boxed).move, ClearMove::Blocked);
+}

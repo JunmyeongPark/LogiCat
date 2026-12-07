@@ -79,7 +79,8 @@ double exit_backward(double f, double l, double r)
   return std::abs(l) >= r ? 0.0 : std::max(0.0, std::sqrt(r * r - l * l) - f);
 }
 
-// Turn on the spot by half a turn either way (Nav2 Spin tries left, then right) without touching walls or boxes.
+}  // namespace
+
 bool can_turn_around(const Pose2D & r, const PoseFree & free)
 {
   if (!free) {
@@ -96,7 +97,6 @@ bool can_turn_around(const Pose2D & r, const PoseFree & free)
   }
   return false;
 }
-}  // namespace
 
 const char * clear_move_name(ClearMove m)
 {
@@ -202,6 +202,43 @@ std::optional<double> put_down_backup(
     }
   }
   return std::nullopt;
+}
+
+TurnClearance turn_room_on_map(
+  const Pose2D & robot, const std::vector<ClearanceObject> & objects, const PoseFree & free,
+  const TurnClearanceParams & p)
+{
+  TurnClearance out;
+  if (!free || can_turn_around(robot, free)) {
+    return out;  // None
+  }
+  // Shortest s (sign: direction) up to `limit` along which the robot drives straight and then can turn.
+  const auto search = [&](double sign, double limit) -> std::optional<double> {
+      for (double d = p.step; d <= limit + 1e-9; d += p.step) {
+        if (!straight_ok(robot, sign * d, objects, free, p)) {
+          return std::nullopt;  // farther is blocked too
+        }
+        const Pose2D q = along(robot, sign * d);
+        if (can_turn_around(q, free) && clear_of(q, objects, p)) {
+          const double more = std::min(limit, d + p.extra);
+          const Pose2D q2 = along(robot, sign * more);
+          const bool more_ok = straight_ok(robot, sign * more, objects, free, p) && can_turn_around(q2, free) &&
+            clear_of(q2, objects, p);
+          return more_ok ? more : d;
+        }
+      }
+      return std::nullopt;
+    };
+  if (const auto d = search(1.0, p.max_forward)) {
+    out.move = ClearMove::Forward;
+    out.distance = *d;
+  } else if (const auto b = search(-1.0, p.max_backward)) {
+    out.move = ClearMove::Backward;
+    out.distance = *b;
+  } else {
+    out.move = ClearMove::Blocked;
+  }
+  return out;
 }
 
 std::optional<double> approach_heading(

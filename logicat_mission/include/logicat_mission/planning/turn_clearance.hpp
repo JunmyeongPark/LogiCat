@@ -78,6 +78,19 @@ std::optional<double> put_down_backup(
 
 const char * clear_move_name(ClearMove m);
 
+// Room to turn on the map (docs/mission-flow.md "회전 여유", 2026-12-07): the robot stands against a wall or a box
+// and cannot turn around where it stands, so every path's first turn sweeps it (the plan is refused at its start,
+// frontier after frontier, P4; E5 only spins). The shortest straight move to where it can turn half a turn either
+// way with the recorded objects outside the turning circle: forward first (up to max_forward), else backward (up to
+// max_backward, the way it came), `extra` beyond when that is free too. None when it can turn here; Blocked when
+// neither way gets there. object_id / object_distance stay unset.
+TurnClearance turn_room_on_map(
+  const Pose2D & robot, const std::vector<ClearanceObject> & objects, const PoseFree & free,
+  const TurnClearanceParams & p = TurnClearanceParams());
+
+// Turn on the spot by half a turn either way without touching walls or boxes (Nav2 Spin tries left, then right).
+bool can_turn_around(const Pose2D & r, const PoseFree & free);
+
 // Room for an approach (docs/sm-scenario-random.md, p3_hidden): heading from which to drive at an object at
 // (ox, oy), the footprint facing it off walls and boxes at every distance from `near` (the pick pose, reach_x) to
 // `far` (where the planner's path ends, reach_x + approach_lead). `wanted` first, then wanted +-step, +-2 step, ...

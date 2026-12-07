@@ -107,7 +107,17 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
     viewpoints_.size(), bins_.size(), tag_classes_.size());
 
   obstacles_pub_ = node_.create_publisher<sensor_msgs::msg::PointCloud2>(obstacles_topic, 1);
-  obstacles_timer_ = node_.create_wall_timer(std::chrono::milliseconds(500), [this]() {publish_obstacles();});
+  obstacles_timer_ = node_.create_wall_timer(std::chrono::milliseconds(500), [this]() {
+      if (home_pending_) {
+        if (const auto r = robot_.pose()) {  // the robot pose came late (TF not up yet at the start)
+          home_ = r;
+          home_pending_ = false;
+          RCLCPP_INFO(node_.get_logger(), "home pose (%.2f, %.2f, %.0f deg), first pose after the start", r->x, r->y,
+            r->yaw * 180.0 / M_PI);
+        }
+      }
+      publish_obstacles();
+    });
 }
 
 std::string TargetPlanner::bin_class_for(const std::string & object_class)
@@ -844,11 +854,15 @@ void TargetPlanner::skip_frontier(const Task & t, FrontierSkip why)
 void TargetPlanner::remember_home()
 {
   home_ = home_param_ ? home_param_ : robot_.pose();
+  home_pending_ = false;
   if (home_) {
     RCLCPP_INFO(node_.get_logger(), "home pose (%.2f, %.2f, %.0f deg)", home_->x, home_->y,
       home_->yaw * 180.0 / M_PI);
   } else {
-    RCLCPP_WARN(node_.get_logger(), "no robot pose at the start: the mission ends where it finishes");
+    // Under load the TF can come a little after /hw/start: take the first pose then (the robot has hardly moved;
+    // without it the mission ends where it finishes, K5 instead of K12).
+    home_pending_ = true;
+    RCLCPP_WARN(node_.get_logger(), "no robot pose at the start yet: the first pose to come is the start");
   }
 }
 

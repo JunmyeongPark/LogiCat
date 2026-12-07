@@ -34,6 +34,7 @@ void PathPlanner::start(uint64_t request_id, const Pose2D & goal, bool straight_
   request_id_ = request_id;
   running_ = true;
   path_ = nav_msgs::msg::Path();
+  collision_along_.reset();
   const double lead = straight_in ? config_.approach_lead : 0.0;
   const Pose2D pre{goal.x - lead * std::cos(goal.yaw), goal.y - lead * std::sin(goal.yaw), goal.yaw};
 
@@ -104,11 +105,20 @@ void PathPlanner::check_footprint(uint64_t request_id)
   req->footprint = "";          // the costmap's own footprint
   req->stop_at_first_collision = true;
   valid_client_->async_send_request(
-    req, [this, request_id](rclcpp::Client<IsPathValid>::SharedFuture f) {
+    req, [this, request_id, first](rclcpp::Client<IsPathValid>::SharedFuture f) {
       const auto res = f.get();
       if (!res || !res->success) {
         error(request_id, "is_path_valid failed");
         return;
+      }
+      if (!res->is_valid && !res->invalid_pose_indices.empty() && request_id == request_id_) {
+        const size_t i = first + res->invalid_pose_indices.front();
+        double along = 0.0;   // path length from the start to the colliding pose
+        for (size_t k = 1; k <= i && k < path_.poses.size(); ++k) {
+          along += std::hypot(path_.poses[k].pose.position.x - path_.poses[k - 1].pose.position.x,
+            path_.poses[k].pose.position.y - path_.poses[k - 1].pose.position.y);
+        }
+        collision_along_ = along;
       }
       report(request_id, true, res->is_valid, 0,
         res->is_valid ? "" : "footprint collides at pose " +

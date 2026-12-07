@@ -176,6 +176,7 @@ private:
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
   std::optional<Pose2D> home_;
   std::optional<Pose2D> home_param_;
+  bool home_pending_{false};             // no pose at the start: the first pose to come is the start
   FrontierSource * frontiers_{nullptr};
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacles_pub_;
   rclcpp::TimerBase::SharedPtr obstacles_timer_;

@@ -53,6 +53,12 @@ struct CoverageParams
   double standoff{0.40};         // m: stand up to this far before the frontier, facing it
   double min_standoff{0.15};     // m: not closer (the view starts ~0.06 m ahead of base_link)
   double skip_radius{0.3};       // m: goals near an unreachable or visited goal are not offered again
+  // rad: a visited goal (K4) blocks only goals facing within this of its heading. Looking another way from the same
+  // spot shows other floor (p3_hidden 12-07: one visit facing west hid the corner to the north for good).
+  double visited_turn{0.785398};
+  // m: nor goals this far or farther ahead of it along its heading. The view reaches 0.61 m, so each look moves the
+  // frontier only a little: the next look from deeper in (p3_hidden 12-07: 0.18 m further into the corner) is progress.
+  double visited_advance{0.10};
   // Robot footprint at a goal (nav2.yaml: x -0.21..0.10, y +-0.158 about base_link) plus a margin: the goal
   // must fit facing the frontier, as /is_path_valid will check it.
   double footprint_back{0.21};
@@ -60,6 +66,10 @@ struct CoverageParams
   double footprint_half_width{0.158};
   double footprint_margin{0.02};
   double goal_seen_fraction{0.6};  // of the footprint on seen floor (the front half always)
+  // m: no wall or box this close to a goal's centre. The planner refuses a goal whose centre lies within the
+  // inscribed radius (footprint half width) of an obstacle even when the footprint itself fits (p3_hidden 12-07: the
+  // only goal at the corner, 0.16 m from a wall, was refused and skipped as unreachable).
+  double goal_clearance{0.178};
 };
 
 // Which view polygon fits the arm now (joint1..joint4 [rad]): Observe in the observation pose, Drive in the pose
@@ -118,6 +128,8 @@ public:
   bool footprint_clear(const Pose2D & pose, double margin = 0.0) const;
   // Point in the camera ground frame inside the view polygon (with the margin).
   bool view_contains(double f, double l) const {return in_view(f, l);}
+  // A frontier goal could stand here (fits: footprint on free floor, seen enough, centre clear of walls).
+  bool goal_fits(const Pose2D & g) const {return fits(g.x, g.y, g.yaw);}
   // walls 100, seen floor 0, not seen -1
   nav_msgs::msg::OccupancyGrid to_msg() const;
   size_t seen_cells() const;

@@ -58,6 +58,9 @@ private:
   // PATH_PLANNING entry: no recorded floor object within the turning circle before the plan (turn_clearance.hpp).
   // Drives straight first and then runs `next`, or asks the state machine to put the held object down (X4).
   void make_room_to_turn(uint64_t request_id, std::function<void()> next);
+  // The plan was refused at its start (the first turn sweeps a wall or a box where the robot stands): drive straight
+  // to where it can turn and plan the same goal again (turn_room_on_map). False: pass the result on as it is.
+  bool room_to_turn_on_map(uint64_t request_id);
   // PLACE entry for a put-down behind (X1, X4): back up if the turn needs room, turn around, put it down.
   void put_down_behind(uint64_t request_id);
   void arm_deadline(Module m, double seconds);
@@ -81,6 +84,10 @@ private:
   bool turn_clearance_on_{true};
   TurnClearanceParams turn_params_;
   std::optional<Pose2D> clear_failed_at_;   // a straight move failed from here: not tried again from this pose
+  double start_collision_{0.30};           // m along the path: a collision this close is the first turn
+  std::function<void()> replan_;           // the current PATH_PLANNING request's plan, for room_to_turn_on_map
+  uint64_t map_room_request_{0};           // request the moves below were made for
+  int map_room_moves_{0};                  // at most two per request
   double grip_lost_time_{0.5};
 
   std::mutex queue_mutex_;
