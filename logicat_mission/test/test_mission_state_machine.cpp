@@ -87,6 +87,17 @@ struct FakeQueries : MissionQueries
     return t;
   }
   void mark_bin_checked(int32_t i) override {checked.push_back(i);}
+  int bin_check_retries{0};    // retry_bin_checks calls (S17, L10)
+  void retry_bin_checks() override {++bin_check_retries;}
+  bool tag_bins{false};        // bin materials come from tags (L10 may read one again)
+  std::set<int32_t> rechecked;
+  bool recheck_bin(int32_t i) override
+  {
+    if (tag_bins) {
+      rechecked.insert(i);
+    }
+    return tag_bins;
+  }
   bool all_objects_found() const override {return all_found;}
   int32_t unpickable_blocker{-1};   // an UNREACHABLE object on the way (F42)
   int32_t blocking_object(const Task &, bool include_unpickable = false) const override
@@ -660,6 +671,42 @@ TEST_F(MissionSM, L2_configured_bin_wrong)
   EXPECT_TRUE(q.lost.empty());
 }
 
+TEST_F(MissionSM, L10_tag_bin_not_confirmed_reads_its_tag_once_more_then_F30)
+{
+  q.from_config = true;
+  q.tag_bins = true;
+  to_place();
+  auto e = ev(EventType::PlaceResult, Module::Place);
+  e.stage = CheckStage::Check;
+  e.reason = CheckReason::ClassMismatch;
+  expect(e, "L10", MS::PATH_PLANNING);
+  EXPECT_TRUE(q.rechecked.count(1));
+  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  EXPECT_TRUE(sm.context().bin_view_wide);
+  EXPECT_TRUE(sm.context().holding);
+  q.bins_ok = false;   // the tag is not read there either
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
+  expect(search(), "S14", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+}
+
+TEST_F(MissionSM, L11_executor_F30_next_direction_once_then_L12)
+{
+  to_place();
+  expect(place_exec(false, FaultCode::F30_CANNOT_PLACE), "L11", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+  EXPECT_EQ(sm.context().task.attempt, 1);
+  EXPECT_TRUE(sm.context().holding);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
+  expect(place_exec(false, FaultCode::F30_CANNOT_PLACE), "L12", MS::FAULT);
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+  expect(recovery(true), "R2", MS::FAULT);   // no recovery after F30
+  EXPECT_FALSE(sm.context().recoverable);
+}
+
 TEST_F(MissionSM, L3_placed_retreat_next)
 {
   to_place();
@@ -935,8 +982,16 @@ TEST_F(MissionFlow, S14_tags_never_read_is_F30)
     expect(search(), "S15", MS::PATH_PLANNING);
   }
   drive_and_scan();
+  // F30 policy (b): one more look from farther with the full scan, then F30
+  expect(search(), "S17", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  EXPECT_TRUE(sm.context().bin_view_wide);
+  EXPECT_EQ(q.bin_check_retries, 1);
+  drive_and_scan();
+  EXPECT_TRUE(sm.context().bin_view_wide);   // kept to the SEARCH entry (K4 keeps the task): full scan there
   expect(search(), "S14", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+  EXPECT_EQ(q.bin_check_retries, 1);
 }
 
 TEST_F(MissionFlow, deliver_recorded_objects_after_tags)
@@ -1320,6 +1375,7 @@ TEST_F(MissionFlow, S15_bin_fronts_unreachable_tried_then_F30)
     EXPECT_EQ(sm.context().task.target_id, kBinCheck);
     EXPECT_EQ(phase(), MS::PHASE_ROUTE);
   }
+  expect(plan(false), "S17", MS::PATH_PLANNING);   // F30 policy (b): once more from farther
   expect(plan(false), "S14", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
 }

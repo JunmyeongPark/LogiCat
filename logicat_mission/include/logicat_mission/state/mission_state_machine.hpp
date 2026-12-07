@@ -43,6 +43,11 @@ public:
   // checked yet first; target_id -1 when every bin has its material.
   virtual Task bin_check_task() const = 0;
   virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
+  // F30 policy (b): the bin fronts are looked at once more, from farther (S17, L10); the checked ones count again.
+  virtual void retry_bin_checks() {}
+  // L10: read this bin's tag again from its front (its material is forgotten until then). False when the material
+  // does not come from a tag (bin_classes in the config): nothing to read again.
+  virtual bool recheck_bin(int32_t /*bin_index*/) {return false;}
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
   // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
   virtual Task on_route_object_task() const = 0;
@@ -110,6 +115,8 @@ private:
   std::optional<Transition> decide(const std::string & row);
   void update_phase();
   std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);
+  // Bin tags still not read: one more bin-front look (S17, limits.bin_view_retries), else F30 (`row`, no recovery).
+  std::optional<Transition> bin_view_retry_or_f30(const std::string & row, const std::string & reason);
   std::optional<Transition> explore_or_home(const std::string & row, const std::string & reason);
 
   std::optional<Transition> handle_global(const Event & e);

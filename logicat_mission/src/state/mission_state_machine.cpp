@@ -36,6 +36,7 @@ std::optional<Transition> MissionStateMachine::fault(
 // attempt and replans restart only when the task itself changes (9.1).
 void MissionStateMachine::set_task(const Task & t)
 {
+  ctx_.bin_view_wide = false;
   const bool same = t.kind == ctx_.task.kind && t.target_id == ctx_.task.target_id;
   Task next = t;
   if (same) {
@@ -144,13 +145,33 @@ std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & r
           "object " + std::to_string(blocker) + " blocks the way to the bins", "S16", false);
       }
     }
-    return fault(FaultCode::F30_CANNOT_PLACE, "bin tags not read in front of the bins", "S14", false);  // S14
+    return bin_view_retry_or_f30("S14", "bin tags not read in front of the bins");  // S17, else S14
   }
   ++ctx_.bin_view_tries;
   ctx_.search_bins = true;
   set_task(check);
   return go(MissionState::PATH_PLANNING, row,
     reason + ", to the front of bin " + std::to_string(check.target_id - kBinCheck));
+}
+
+// F30 policy (b) (user, 2026-12-07): before stopping on unread bin tags, look at a bin front once more, from
+// farther (target_planner.bin_check_retry_extra) and with the full scan (S17); still unread: F30 without recovery.
+std::optional<Transition> MissionStateMachine::bin_view_retry_or_f30(const std::string & row, const std::string & reason)
+{
+  if (ctx_.bin_view_retries < limits_.bin_view_retries) {
+    q_.retry_bin_checks();
+    const Task check = q_.bin_check_task();
+    if (check.target_id >= 0) {
+      ++ctx_.bin_view_retries;
+      ctx_.bin_view_tries = limits_.bin_view_tries;  // this one look only
+      ctx_.search_bins = true;
+      set_task(check);
+      ctx_.bin_view_wide = true;
+      return go(MissionState::PATH_PLANNING, "S17",
+        reason + ", look at bin " + std::to_string(check.target_id - kBinCheck) + " once more from farther");
+    }
+  }
+  return fault(FaultCode::F30_CANNOT_PLACE, reason, row, false);
 }
 
 // E1 / E2: no viewpoint left. Explore a frontier while objects are missing, else go home, else DONE.
@@ -183,6 +204,9 @@ std::optional<Transition> MissionStateMachine::explore_or_home(const std::string
 std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
 {
   update_phase();
+  if (q_.bins_confirmed()) {
+    ctx_.bin_view_retries = 0;
+  }
   if (ctx_.phase == Phase::Route) {
     if (ctx_.holding && !q_.knows_bin_for_held_object()) {  // S13
       return to_bin_view("S13", "holding, bin material unknown");
@@ -207,7 +231,7 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
   }
   if (ctx_.phase != Phase::Route && q_.viewpoint_count() > 0 && !q_.bins_confirmed()) {  // S14: out of the
     // route phase without the tags (in the route phase a held object whose bin is read goes there, S2)
-    return fault(FaultCode::F30_CANNOT_PLACE, "bin tags not read", "S14", false);
+    return bin_view_retry_or_f30("S14", "bin tags not read");  // S17, else S14
   }
   if (!ctx_.holding && q_.has_pickable_object()) {
     if (ctx_.phase == Phase::Explore) {
@@ -687,14 +711,27 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   }
   const int32_t bin = ctx_.task.target_id;
   if (e.stage == CheckStage::Check) {
-    if (q_.bin_from_config(bin)) {  // L2
-      return fault(FaultCode::F30_CANNOT_PLACE, "configured bin not found or wrong class", "L2");
+    if (q_.bin_from_config(bin)) {
+      // F30 policy (b): read its tag once more from its front, farther and with the full scan (L10); else L2.
+      if (ctx_.bin_view_retries < limits_.bin_view_retries && q_.recheck_bin(bin)) {
+        const Task check = q_.bin_check_task();
+        if (check.target_id >= 0) {
+          ++ctx_.bin_view_retries;
+          ctx_.bin_view_tries = limits_.bin_view_tries;  // this one look only (still unread: S14)
+          ctx_.search_bins = true;
+          set_task(check);
+          ctx_.bin_view_wide = true;
+          return go(MissionState::PATH_PLANNING, "L10", "configured bin not confirmed, read its tag once more");
+        }
+      }
+      return fault(FaultCode::F30_CANNOT_PLACE, "configured bin not found or wrong class", "L2");  // L2
     }
     q_.forget_bin(bin);  // L1
     ctx_.search_bins = true;
     return go(MissionState::SEARCH, "L1", "detected bin not confirmed, search for bins");
   }
   if (e.success) {  // L3 / L4
+    ctx_.place_retries = 0;
     ctx_.holding = false;
     q_.mark_placed(ctx_.held_object_id);
     ++ctx_.objects_placed;
@@ -713,6 +750,18 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
     q_.mark_detected(ctx_.held_object_id);
     q_.object_lost(ctx_.held_object_id, put_down ? LostCause::PutDownFailed : LostCause::DroppedAtPlace);
     return fault(FaultCode::F22_DROPPED, put_down ? "dropped while put down" : "dropped before the bin", "L6");
+  }
+  if (e.fault.code == FaultCode::F30_CANNOT_PLACE && !put_down) {
+    // F30 policy (b): the executor cannot put it into this bin from here. Once per held object approach the bin from
+    // the next direction (L11); then F30 without recovery (L12).
+    if (ctx_.place_retries < limits_.place_retries && ctx_.task.kind == TaskKind::Bin &&
+      ctx_.task.attempt + 1 < limits_.plan_attempts)
+    {
+      ++ctx_.place_retries;
+      ++ctx_.task.attempt;
+      return go(MissionState::PATH_PLANNING, "L11", "the executor cannot place from here, next approach direction");
+    }
+    return fault(FaultCode::F30_CANNOT_PLACE, "the executor cannot place into the bin: " + e.fault.detail, "L12");
   }
   return fault(FaultCode::F90_MODULE_ERROR, "place failed with code '" + e.fault.code + "'", "L9");
 }

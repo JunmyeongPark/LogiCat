@@ -434,7 +434,8 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | ID | 이벤트 | 가드 | 동작 | 다음 |
 |---|---|---|---|---|
 | L1 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 재활용함 출처가 검출 | 그 재활용함 삭제, `detect_bins` | SEARCH |
-| L2 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 출처가 설정 | fault F30(설정 좌표가 틀림) | FAULT |
+| L2 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 출처가 설정 ∧ L10 안 됨(재질이 태그에서 온 것이 아님, 또는 다시 보기를 이미 씀) | fault F30(설정 좌표가 틀림) | FAULT |
+| L10 | `place.result` | L2 조건 ∧ 재질이 태그에서 옴 ∧ 다시 보기 남음(`limits.bin_view_retries` 1) | 그 함의 재질을 잊고 함 앞(`bin_check_distance` + `bin_check_retry_extra` 0.10 m)에서 넓게 스캔(F30 정책 (b), 2026-12-07) | PATH_PLANNING |
 | L3 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 < objects_goal` | `holding` 해제, 물체 PLACED, `objects_placed`++, task = RETREAT, `after_retreat` = NEXT | PATH_TRACKING |
 | L4 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 ≥ objects_goal` | 같음, `after_retreat` = DONE | PATH_TRACKING |
 | L5 | `place.result` | EXECUTE ∧ F31 | `holding` 해제, 떨어진 물체를 새 물체(DETECTED)로, 함 중심(로봇 앞 `bin_distance`) 0.30 m 원의 탐색 영역을 "안 봄"으로. 바닥 내려놓기(X1·X4) 중이면 로봇 앞 `place.floor_x` 중심 0.25 m 원 | SEARCH(제자리) |
@@ -442,6 +443,8 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | L7 | `place.result` | fault가 H 코드 | – | FAULT |
 | L8 | `place.timeout` | – | 요청 취소, fault F90(detail: timeout)[D6] | FAULT |
 | L9 | `place.error` | – | fault F90 | FAULT |
+| L11 | `place.result` | EXECUTE ∧ F30(실행기가 이 자리에서 못 넣음) ∧ 함 task ∧ 들고 있는 물체당 1번(`limits.place_retries`) | 다음 접근 방향(`attempt`++)으로 다시 감(F30 정책 (b), 2026-12-07) | PATH_PLANNING |
+| L12 | `place.result` | EXECUTE ∧ F30 ∧ L11을 이미 씀 | fault F30, 복구 없음(R2) | FAULT |
 
 **FAULT** (진입: 진행 중 요청 모두 취소, 차체 정지, `fault_count`++, 상태 줄 기록, 복구 요청: 들고 있으면 팔을 운반 자세로, 아니면 주행 자세로)
 
@@ -508,7 +511,7 @@ FAULT 진입 동작: Nav2 목표 취소, `diff_drive_controller` 비활성화(�
 
 | 항목 | 문제 | 제안 |
 |---|---|---|
-| 운반 자세 | 물체를 든 채 주행할 팔 자세가 없다. 이 자세가 footprint를 넘으면 경로 계획과 충돌 감시가 틀린다 | 운반 자세를 정하고 그 자세의 footprint를 따로 둔다(Nav2 footprint를 task에 따라 바꿈) |
+| 운반 자세 | 물체를 든 채 주행할 팔 자세가 없다. 이 자세가 footprint를 넘으면 경로 계획과 충돌 감시가 틀린다 | 운반 자세를 정하고 그 자세의 footprint를 따로 둔다(Nav2 footprint를 task에 따라 바꿈). **D16 결정(2026-12-07, 사용자):** 빈손 주행 자세 = 관측 자세 `[0, −0.446, −1.072, 1.985]`, 팔·카메라 외곽(x −0.197~+0.077, y ±0.153)이 Nav2 footprint `x −0.210~+0.100, y ±0.158` 안이라 footprint는 그대로 둔다. 운반 자세 `[0, −1.0, 0.7, 0.3]`에서 쥔 물체 앞 끝은 실물에서 재고, +0.100 m를 넘으면 운반 자세를 당기거나 footprint 앞을 늘린다 |
 | 들고 재활용함 찾기 | 든 물체가 손목 카메라를 가릴 수 있어 S2(들고 SEARCH)가 안 될 수 있다 | 재활용함은 설정 좌표를 기본으로. 탐색은 들기 전에 미리 해 둔다 |
 | 상위 FAULT 중 든 물체 | 토크를 유지하지만 배터리 방전이면 결국 놓친다 | 사람이 꺼내는 절차를 운영 문서에 둔다 |
 | 집기 실패 물체 | C8에서 UNREACHABLE로 두면 그 물체는 끝까지 안 집는다 | 다른 물체를 다 처리한 뒤 한 번 더 시도할지 정한다 |

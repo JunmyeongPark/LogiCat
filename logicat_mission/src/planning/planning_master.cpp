@@ -80,6 +80,8 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.swaps = limit("limits.swaps", limits.swaps);
   limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
   limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
+  limits.bin_view_retries = limit("limits.bin_view_retries", limits.bin_view_retries);
+  limits.place_retries = limit("limits.place_retries", limits.place_retries);
   limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
@@ -289,8 +291,8 @@ void PlanningMaster::enter(const Transition & t)
       // Bin tags are read on every scan until all materials are known (route phase).
       // K1: a few angles in front; in front of a bin (bin check): one look for its tag; else the full scan
       search_->start(id, c.search_bins || !targets_->bins_confirmed(),
-        t.row == "K1" ? ScanMode::Narrow : c.task.target_id >= kBinCheck && t.row == "K4" ? ScanMode::TagOnly :
-        ScanMode::Full);
+        t.row == "K1" ? ScanMode::Narrow :
+        c.task.target_id >= kBinCheck && t.row == "K4" && !c.bin_view_wide ? ScanMode::TagOnly : ScanMode::Full);
       arm_deadline(Module::Search, timeouts_.search);
       break;
 

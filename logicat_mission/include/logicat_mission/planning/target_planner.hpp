@@ -121,6 +121,8 @@ public:
   bool bins_confirmed() const override;
   Task bin_check_task() const override;
   void mark_bin_checked(int32_t bin_index) override {checked_bins_.insert(bin_index);}
+  void retry_bin_checks() override;
+  bool recheck_bin(int32_t bin_index) override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
   int32_t blocking_object(const Task & t, bool include_unpickable = false) const override;
@@ -166,6 +168,8 @@ private:
   double bin_match_radius_{0.5};
   double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
   std::set<int32_t> checked_bins_;
+  double bin_check_retry_extra_{0.10};   // m farther from the bin on the F30 retry look (S17, L10)
+  bool bin_check_retry_{false};
   bool one_per_class_{true};
   double route_pick_detour_{0.5};
   double block_radius_{0.25};

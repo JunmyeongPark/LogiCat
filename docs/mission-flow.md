@@ -34,7 +34,8 @@
 | S11 | SEARCH | 경로 단계, 빈손, 아직 세 종류를 다 못 봄 | 다음 탐색 지점 PATH_PLANNING |
 | S12 | SEARCH | 경로 단계, 빈손, 세 종류를 다 봄, 우회 거리 ≤ `route_pick_detour`인 물체 있음 | 그 물체 PATH_PLANNING(곧바로 집기). 없으면 S11 |
 | S13 | SEARCH (또는 K5 · W2 · R1) | 경로 단계, 들고 있음, 함 재질 모름 | 마지막 탐색 지점(함을 보는 자리) |
-| S14 | SEARCH · PATH_PLANNING | 함 지점에서 스캔했는데 태그를 못 읽음, 또는 함 지점에 `bin_view_tries`번 못 감 | FAULT F30(복구 없음) |
+| S14 | SEARCH · PATH_PLANNING | 함 지점에서 스캔했는데 태그를 못 읽음, 또는 함 지점에 `bin_view_tries`번 못 감, 그리고 S17을 이미 씀 | FAULT F30(복구 없음) |
+| S17 | SEARCH · PATH_PLANNING | S14 조건이지만 다시 보기가 남음(`limits.bin_view_retries` 1) | 함 앞을 `bin_check_retry_extra`(0.10 m) 더 멀리서, 함 보기 자세의 넓은 스캔으로 한 번 더 PATH_PLANNING(F30 정책 (b), 2026-12-07) |
 | E1 | 탐색 지점이 남지 않음 | 3개 미완료, 빈손, frontier 있음 | frontier PATH_PLANNING(task: viewpoint, id -1) |
 | E2 | 탐색 지점·frontier가 남지 않음 | 시작 자세를 앎 | 시작 자세 PATH_PLANNING(task: home) |
 | E4 | PATH_PLANNING | 시작 자세까지 경로 없음 | DONE |
@@ -237,5 +238,5 @@ frontier까지 경로가 없으면 그 frontier를 다시 고르지 않고(`skip
 - 길 막는 물체 치우기 모듈(다른 팀원).
 - PC 놓기 실행기(`/execute_place`)가 `bin_class: "floor"`(바닥에 내려놓기)를 처리하기. 치우기 모듈도 같은 동작을 쓰도록 팀원과 맞추기.
 - 파지 이후 그리퍼+물체 영역을 ROI에서 빼기: PC 인식 서버 쪽 작업입니다.
-- F30(S14)의 복구 규칙: 지금은 복구 없이 멈춥니다. 함 근처를 더 둘러보는 복구를 넣을지 정해야 합니다.
+- (2026-12-07 정함) F30 복구 규칙은 (b) "한 번 더 보고, 그래도 안 되면 멈춤"입니다: S17(함 태그 못 읽음), L10(설정 함이 놓기 직전 확인에서 안 맞음, 재질이 태그에서 온 경우), L11(실행기가 놓기 불가 → 다음 접근 방향 1번, 그다음 L12 F30). `state-machine-design.md` 9.2 L행.
 - mock 통합 시험(`test/mission_mock_world.py`)은 새 흐름으로 다시 돌려 보지 않았습니다. 이 시험의 설정은 재질을 설정값으로 주므로 처음부터 배달 단계로 시작합니다. 마지막 물체 뒤에 시작점 복귀(K12)가 추가됩니다.

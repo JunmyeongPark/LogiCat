@@ -85,6 +85,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   }
   bin_match_radius_ = node_.declare_parameter("target_planner.bin_match_radius", bin_match_radius_);
   bin_check_distance_ = node_.declare_parameter("target_planner.bin_check_distance", bin_check_distance_);
+  bin_check_retry_extra_ =
+    node_.declare_parameter("target_planner.bin_check_retry_extra", bin_check_retry_extra_);
   one_per_class_ = node_.declare_parameter("target_planner.one_per_class", one_per_class_);
   route_pick_detour_ = node_.declare_parameter("target_planner.route_pick_detour", route_pick_detour_);
   block_radius_ = node_.declare_parameter("target_planner.block_radius", block_radius_);
@@ -614,6 +616,30 @@ void TargetPlanner::forget_bin(int32_t bin_index)
   }
 }
 
+// F30 policy (b) (2026-12-07): the bin fronts once more, bin_check_retry_extra farther (more of the bin in view).
+void TargetPlanner::retry_bin_checks()
+{
+  checked_bins_.clear();
+  bin_check_retry_ = true;
+}
+
+// L10: the material of this bin came from its tag: forget it, so the tag is read again from its front.
+bool TargetPlanner::recheck_bin(int32_t bin_index)
+{
+  if (bin_index < 0 || static_cast<size_t>(bin_index) >= bins_.size() || !bin_valid_[bin_index] ||
+    bins_[bin_index].tag_id < 0)
+  {
+    return false;
+  }
+  RCLCPP_WARN(node_.get_logger(), "bin %d (%s, tag %d) not confirmed at the place check: read its tag again",
+    bin_index, bins_[bin_index].bin_class.c_str(), bins_[bin_index].tag_id);
+  bins_[bin_index].bin_class.clear();
+  bins_[bin_index].tag_id = -1;
+  checked_bins_.erase(bin_index);
+  bin_check_retry_ = true;
+  return true;
+}
+
 // ---- mission flow (docs/mission-flow.md) ------------------------------------------------------------------
 
 bool TargetPlanner::bins_confirmed() const
@@ -644,8 +670,9 @@ Task TargetPlanner::bin_check_task() const
         continue;
       }
       const double yaw = yaw_of(bins_[i].pose.pose.orientation);
-      const Pose2D g{bins_[i].pose.pose.position.x - bin_check_distance_ * std::cos(yaw),
-        bins_[i].pose.pose.position.y - bin_check_distance_ * std::sin(yaw), yaw};
+      const double dist = bin_check_distance_ + (bin_check_retry_ ? bin_check_retry_extra_ : 0.0);
+      const Pose2D g{bins_[i].pose.pose.position.x - dist * std::cos(yaw),
+        bins_[i].pose.pose.position.y - dist * std::sin(yaw), yaw};
       const double d = r ? std::hypot(g.x - r->x, g.y - r->y) : static_cast<double>(i);
       if (d < best) {
         best = d;

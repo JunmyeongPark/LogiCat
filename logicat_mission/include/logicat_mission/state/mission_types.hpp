@@ -120,6 +120,9 @@ struct MissionLimits
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
   uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
   uint8_t bin_view_tries{6};     // drives to bin fronts to read their tags before F30 (S14)
+  // F30 policy (b), user decision 2026-12-07: look once more before stopping.
+  uint8_t bin_view_retries{1};   // S14 / L2: one more bin-front look, from farther with the full scan (S17, L10)
+  uint8_t place_retries{1};      // executor F30 at a bin: one more approach direction per held object (L11)
   // true: stop and scan (SEARCH) at the start, at viewpoints and frontiers (the transition table of the design).
   // false (planning_master default): objects are detected while driving; SEARCH only when an object was lost while
   // picking (C3, L5, G2 ...), plus one tag look in front of a bin.
@@ -161,6 +164,9 @@ struct MissionContext
   uint8_t swaps{0};
   std::set<int32_t> turn_drops;               // objects put down once to make room for a turn (X4)
   uint8_t bin_view_tries{0};                  // drives to bin fronts so far
+  uint8_t bin_view_retries{0};                // S17 / L10 looks since the bins were last all confirmed
+  bool bin_view_wide{false};                  // the next bin-front look is a retry: full scan (reset by set_task)
+  uint8_t place_retries{0};                   // L11 for the held object
   uint8_t objects_placed{0};
   uint8_t objects_goal{3};
   FaultCode fault;

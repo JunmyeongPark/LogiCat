@@ -53,6 +53,9 @@ planning_master:
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
       swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
       bin_view_tries: 6      # drives to bin fronts to read their tags before F30 (S14)
+      bin_view_retries: 1    # F30 policy (b, 2026-12-07): tags still unread (S14) or a configured bin not confirmed at
+                             # the place check (L2): one more look from farther with the full scan (S17, L10), then F30
+      place_retries: 1       # executor F30 at a bin: one more approach direction per held object (L11), then F30 (L12)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -72,7 +75,9 @@ planning_master:
     arm:                     # joint1..joint4 [rad]
       drive_pose: [0.0, -0.446, -1.072, 1.985]     # = observe pose since 2026-12-04 (was 0, -1.0, 0.7, 0.3); = arm_ready in the ros2_control xacro
       observe_pose: [0.0, -0.446, -1.072, 1.985]   # URDF geometry: camera 57 deg down on both robots (joint offsets per robot, LOGICAT_JOINT*_OFFSET)
-      carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): the old drive pose (gripper level, forward), kept so a held object does not hang over the chassis
+      carry_pose: [0.0, -1.0, 0.7, 0.3]            # the old drive pose (gripper level, forward), so a held object does not hang over the chassis.
+                                                   # D16 (user, 2026-12-07): footprint kept (nav2.yaml); measure the held object's front edge in
+                                                   # this pose on the robot: beyond +0.100 m, pull the pose in or widen the footprint front
       bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
@@ -134,6 +139,7 @@ planning_master:
       bin_check_distance: 0.50  # m: read a bin's tag from its front, this far from its centre, facing it. In
                                 # bin_look_pose the tag is 7 deg below the image centre here (0.40 m: 14.8 deg, and a
                                 # bin_poses error of 6 cm pushed it out of the 21 deg half view, F30; 2026-12-04)
+      bin_check_retry_extra: 0.10  # m farther on the F30 retry look (S17, L10)
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)

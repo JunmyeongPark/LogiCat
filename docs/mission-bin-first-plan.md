@@ -98,7 +98,7 @@
 
 ### 1단계 — 미션 규칙과 인터페이스 확정
 
-> 확정안(12-04): `docs/html/state-machine-changes.html`의 **Mission Flow** 탭(`#flow`). 결정은 탭 10절(D9–D22), 메시지·action은 `logicat_interfaces`에 반영했습니다(빌드, `logicat_mission` gtest 62개 통과: 상태 기계 58 + 바닥 기하 4. 집계는 `colcon test-result --test-result-base build/logicat_mission/test_results`). 남은 것: D16 주행 중 팔 자세(2단계 전), D20 태그 ID·크기 값.
+> 확정안(12-04): `docs/html/state-machine-changes.html`의 **Mission Flow** 탭(`#flow`). 결정은 탭 10절(D9–D22), 메시지·action은 `logicat_interfaces`에 반영했습니다(빌드, `logicat_mission` gtest 62개 통과: 상태 기계 58 + 바닥 기하 4. 집계는 `colcon test-result --test-result-base build/logicat_mission/test_results`). 남은 것: D16 주행 중 팔 자세(2단계 전), D20 태그 ID·크기 값. → (2026-12-07) D16은 사용자 결정으로 footprint 그대로(`state-machine-design.md` 9.6), D20 태그 ID는 30/31/32(`mission.yaml`), 크기는 실측 전 0.10 m 임시값.
 
 - [x] 상태 전이 흐름을 **함 방향 경로 확보 → 함 도착·재질 확인 → 기록 물체 수거 → 출발점 복귀** 순서로 재정의합니다.
   → 미션 단계 5개(ADVANCE · BINS · COLLECT · EXPLORE · RETURN), 새 상태 CLEAR_PATH · BIN_CHECK · EXPLORE, 새 task BIN_VIEW · HOME, 전이 N1–N19(탭 3·5절).
