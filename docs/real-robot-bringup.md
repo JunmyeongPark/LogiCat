@@ -4,6 +4,8 @@
 
 역할: Pi = bringup·Nav2, PC = Cartographer·RViz·미션·`/detect`·집기/놓기 실행기.
 
+2026-12-08 실물 시험 체크리스트(단계별 통과 기준·잴 값·위험): [real-robot-test-guide-2026-12-08.md](real-robot-test-guide-2026-12-08.md). 실행기 IK 관절 한계는 473cce0에서 team·mine이 겹치는 구간으로 맞췄습니다(joint4 상한 2.042).
+
 ## 0. 시작 전
 
 - ROS 도메인은 **31만** 씁니다. PC에서 31을 쓰는 다른 프로세스가 없는지 봅니다.
@@ -79,5 +81,4 @@ ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
 | `home_pose` | maze.yaml (선택) | 없으면 미션 시작 자세 |
 | AprilTag `tag_size` | logicat_perception 매개변수 | 함 태그 한 변 실측(지금 0.10 m 임시) |
 | 함 입구 높이 `bin_release_z` | logicat_executor 매개변수 | 함 입구 가운데 높이 실측(지금 0.25 m 미확인). x 0.25 m에서 놓을 수 있는 높이는 0.27 m까지이고, 넘으면 실행기가 놓을 점을 로봇 쪽으로 최대 8 cm 당김(함 앞 테두리에 걸릴 수 있음, `logicat_executor/README.md`) |
-| IK 관절 한계 | `logicat_executor/arm_ik.py` `LIMITS` | 지금 team 표입니다. mine의 joint4 상한은 2.042라 team(2.083)보다 작고, 그 사이의 해는 제어기 한계에 걸립니다(집기·놓기 시험 전에 확인) |
 | `grip.open_threshold` | mission.yaml | 실제 물체 3종을 쥐었을 때 `gripper_left_joint` 값(지금 0.020은 계산값) |
