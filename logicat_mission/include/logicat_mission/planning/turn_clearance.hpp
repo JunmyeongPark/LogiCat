@@ -100,6 +100,23 @@ std::optional<double> approach_heading(
   double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
   double step = 5.0 * M_PI / 180.0, double sample = 0.02);
 
+// The footprint at `r` overlaps the object (its radius included).
+bool footprint_touches(const Pose2D & r, const ClearanceObject & o, const TurnClearanceParams & p = TurnClearanceParams());
+
+// `free` (walls, boxes) and no recorded object other than `skip_id` under the footprint: the check of an approach
+// heading (approach_heading), so the chosen heading keeps off the other floor objects too (2026-12-07).
+PoseFree free_of_objects(
+  PoseFree free, std::vector<ClearanceObject> objects, int32_t skip_id,
+  const TurnClearanceParams & p = TurnClearanceParams());
+
+// Room to turn at a goal (2026-12-07): the robot turns on the spot to the goal heading after arriving (viewpoint,
+// frontier, bin front, home), which sweeps a recorded object within the turning circle. The goal moved along its
+// heading so no object lies within the circle, by the rule before a plan (turn_clearance: forward first, then
+// backward; p.max_forward 0 = backward only): the goal itself when nothing lies within; nothing when no move fits.
+std::optional<Pose2D> goal_room_to_turn(
+  const Pose2D & goal, const std::vector<ClearanceObject> & objects, const PoseFree & free,
+  const TurnClearanceParams & p = TurnClearanceParams());
+
 // Straight approach (z11, docs/sm-scenario-random.md): in a tight pocket the planner's short path to an object or a
 // bin bends, and a pose in the middle sweeps a wall or a box. Instead: turn on the spot toward the pre-goal (`lead`
 // before the goal), drive straight to it, turn to the goal heading, drive straight in. Returns the poses to drive

@@ -158,6 +158,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   tp.max_backward = declare_parameter("turn_clearance.max_backward", tp.max_backward);
   tp.drop_ahead = get_parameter("place.floor_x").as_double();
   tp.retreat = tracker_->config().retreat_distance;
+  targets_->set_approach_footprint(tp);
   RCLCPP_INFO(get_logger(), "room to turn: %s, objects closer than %.3f m are moved out first",
     turn_clearance_on_ ? "on" : "off", tp.radius);
 
@@ -310,8 +311,29 @@ void PlanningMaster::enter(const Transition & t)
           post(e);
           break;
         }
-        c.task.goal = *goal;
-        auto plan = [this, id, g = *goal]() {
+        c.task.goal = *goal;   // as chosen (frontier visited / unreachable records); the plan may go to a moved goal
+        Pose2D plan_goal = *goal;
+        if (turn_clearance_on_ && (c.task.kind == TaskKind::SearchViewpoint || c.task.kind == TaskKind::Home)) {
+          // Room to turn at the goal: the robot turns to the goal heading on arrival (2026-12-07). Bin fronts move
+          // backward only (closer, the tag falls out of view; docs/sm-scenario-random.md finding 2).
+          auto p = turn_params_;
+          if (c.task.target_id >= kBinCheck) {
+            p.max_forward = 0.0;
+          }
+          const auto free = [this](const Pose2D & q) {return coverage_->footprint_clear(q);};
+          if (const auto moved = goal_room_to_turn(*goal, targets_->floor_objects(), free, p)) {
+            const double d = std::hypot(moved->x - goal->x, moved->y - goal->y);
+            if (d > 1e-6) {
+              RCLCPP_INFO(get_logger(), "goal moved %.2f m along its heading: a recorded object lies within the "
+                "turning circle there", d);
+            }
+            plan_goal = *moved;
+          } else {
+            RCLCPP_WARN(get_logger(), "a recorded object lies within the turning circle at the goal and no move "
+              "along its heading clears it: plan anyway (the turn there may sweep it)");
+          }
+        }
+        auto plan = [this, id, g = plan_goal]() {
             if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
               return;
             }

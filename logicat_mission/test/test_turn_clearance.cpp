@@ -319,3 +319,49 @@ TEST(StraightApproach, too_long_refuses)
   EXPECT_FALSE(straight_approach(kRobot, Pose2D{1.2, 0.0, 0.0}, 0.12, {}, -1, kOpen, TurnClearanceParams(), 0.8)
     .has_value());
 }
+
+// Approach heading keeps off the other recorded objects (2026-12-07): target at (0.5, 0), approached facing +x
+// from reach 0.16 to 0.28; another object at (0.30, 0.12) lies under that footprint.
+TEST(ApproachHeading, turns_away_from_another_recorded_object)
+{
+  const std::vector<ClearanceObject> objects{{1, 0.5, 0.0}, {2, 0.30, 0.12}};
+  const double turn = 45.0 * M_PI / 180.0;
+  EXPECT_NEAR(*approach_heading(0.5, 0.0, 0.0, 0.16, 0.28, kOpen, turn), 0.0, 1e-9);  // map only: straight
+  const auto free = free_of_objects(kOpen, objects, 1);
+  const auto h = approach_heading(0.5, 0.0, 0.0, 0.16, 0.28, free, turn);
+  ASSERT_TRUE(h.has_value());
+  EXPECT_GT(std::abs(*h), 1e-6);
+  for (double d = 0.16; d <= 0.28 + 1e-9; d += 0.02) {
+    EXPECT_FALSE(footprint_touches(Pose2D{0.5 - d * std::cos(*h), -d * std::sin(*h), *h}, objects[1]));
+  }
+  // the target itself never counts
+  EXPECT_NEAR(*approach_heading(0.5, 0.0, 0.0, 0.16, 0.28, free_of_objects(kOpen, {{1, 0.5, 0.0}}, 1), turn),
+    0.0, 1e-9);
+}
+
+// Room to turn at a goal (2026-12-07): the goal moves along its heading, forward first.
+TEST(GoalRoomToTurn, nothing_within_keeps_the_goal)
+{
+  const auto g = goal_room_to_turn(kRobot, {{1, 0.40, 0.0}}, kOpen);
+  ASSERT_TRUE(g.has_value());
+  EXPECT_NEAR(g->x, 0.0, 1e-9);
+}
+
+TEST(GoalRoomToTurn, object_behind_moves_the_goal_forward)
+{
+  const auto g = goal_room_to_turn(kRobot, {{1, -0.28, 0.05}}, kOpen);
+  ASSERT_TRUE(g.has_value());
+  EXPECT_NEAR(g->x, exit_fwd(-0.28, 0.05), 1e-6);
+  EXPECT_NEAR(g->y, 0.0, 1e-9);
+  EXPECT_NEAR(g->yaw, 0.0, 1e-9);
+}
+
+TEST(GoalRoomToTurn, backward_only_for_bin_fronts)
+{
+  TurnClearanceParams p;
+  p.max_forward = 0.0;
+  const auto g = goal_room_to_turn(kRobot, {{1, 0.28, 0.0}}, kOpen, p);   // object ahead: back off
+  ASSERT_TRUE(g.has_value());
+  EXPECT_NEAR(g->x, -exit_back(0.28, 0.0), 1e-6);
+  EXPECT_FALSE(goal_room_to_turn(kRobot, {{1, -0.28, 0.0}}, kOpen, p).has_value());  // behind: 0.64 m > 0.50
+}

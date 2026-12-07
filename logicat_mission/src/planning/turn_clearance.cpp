@@ -81,6 +81,40 @@ double exit_backward(double f, double l, double r)
 
 }  // namespace
 
+bool footprint_touches(const Pose2D & r, const ClearanceObject & o, const TurnClearanceParams & p)
+{
+  return touches(r, o, p);
+}
+
+PoseFree free_of_objects(
+  PoseFree free, std::vector<ClearanceObject> objects, int32_t skip_id, const TurnClearanceParams & p)
+{
+  return [free = std::move(free), objects = std::move(objects), skip_id, p](const Pose2D & q) {
+           if (free && !free(q)) {
+             return false;
+           }
+           for (const auto & o : objects) {
+             if ((skip_id < 0 || o.id != skip_id) && touches(q, o, p)) {
+               return false;
+             }
+           }
+           return true;
+         };
+}
+
+std::optional<Pose2D> goal_room_to_turn(
+  const Pose2D & goal, const std::vector<ClearanceObject> & objects, const PoseFree & free,
+  const TurnClearanceParams & p)
+{
+  const auto tc = turn_clearance(goal, objects, -1, false, free, p);
+  switch (tc.move) {
+    case ClearMove::None: return goal;
+    case ClearMove::Forward: return along(goal, tc.distance);
+    case ClearMove::Backward: return along(goal, -tc.distance);
+    default: return std::nullopt;
+  }
+}
+
 bool can_turn_around(const Pose2D & r, const PoseFree & free)
 {
   if (!free) {

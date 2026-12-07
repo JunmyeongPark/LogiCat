@@ -80,6 +80,8 @@ public:
     approach_free_ = std::move(free);
     approach_lead_ = lead;
   }
+  // Footprint (and object radius) of the approach check: the heading keeps off the other recorded floor objects too.
+  void set_approach_footprint(const TurnClearanceParams & p) {approach_fp_ = p;}
   // Last path the tracker followed (blocking_object looks along it).
   void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
@@ -156,6 +158,7 @@ private:
   std::vector<double> variants_;         // approach direction offsets [rad] by attempt
   PoseFree approach_free_;               // set_approach_check
   double approach_lead_{0.12};
+  TurnClearanceParams approach_fp_;      // set_approach_footprint
   double approach_turn_{M_PI / 4.0};     // rad: farthest an approach heading is turned to fit (0 = off)
   int32_t next_id_{1};
   int32_t held_{-1};

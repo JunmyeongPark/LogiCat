@@ -432,8 +432,10 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
         double yaw = wrap(base + variant(t.attempt));
         // In a corner only a narrow fan of headings fits the footprint: turn to the nearest one on the map (walls,
         // boxes) rather than plan into the wall (p3_hidden). None near: as before, the planner says no (P2).
+        // The other recorded floor objects count too (2026-12-07): the map holds walls and boxes only.
         if (approach_free_ && approach_turn_ > 0.0) {
-          if (const auto h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, approach_free_,
+          const auto free = free_of_objects(approach_free_, floor_objects(), t.target_id, approach_fp_);
+          if (const auto h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free,
               approach_turn_))
           {
             yaw = wrap(*h);
