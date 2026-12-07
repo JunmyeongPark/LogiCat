@@ -100,4 +100,15 @@ std::optional<double> approach_heading(
   double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
   double step = 5.0 * M_PI / 180.0, double sample = 0.02);
 
+// Straight approach (z11, docs/sm-scenario-random.md): in a tight pocket the planner's short path to an object or a
+// bin bends, and a pose in the middle sweeps a wall or a box. Instead: turn on the spot toward the pre-goal (`lead`
+// before the goal), drive straight to it, turn to the goal heading, drive straight in. Returns the poses to drive
+// (one every p.step on the straight parts, the turns left to the controller); nothing when the line is longer than
+// `max_length` or a pose of it, the turns sampled every 10 deg included, touches a wall or a box or runs into a
+// recorded object other than `target_id` that it did not touch at the start.
+std::optional<std::vector<Pose2D>> straight_approach(
+  const Pose2D & robot, const Pose2D & goal, double lead, const std::vector<ClearanceObject> & objects,
+  int32_t target_id, const PoseFree & free, const TurnClearanceParams & p = TurnClearanceParams(),
+  double max_length = 0.8);
+
 }  // namespace logicat_mission

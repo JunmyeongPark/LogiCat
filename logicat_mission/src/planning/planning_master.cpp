@@ -151,6 +151,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
     declare_parameter("turn_clearance.margin", 0.02);
   tp.extra = declare_parameter("turn_clearance.extra", tp.extra);
   start_collision_ = declare_parameter("turn_clearance.start_collision", start_collision_);
+  straight_max_length_ = declare_parameter("turn_clearance.straight_approach_max", straight_max_length_);
   tp.max_forward = declare_parameter("turn_clearance.max_forward", tp.max_forward);
   tp.max_backward = declare_parameter("turn_clearance.max_backward", tp.max_backward);
   tp.drop_ahead = get_parameter("place.floor_x").as_double();
@@ -230,6 +231,12 @@ void PlanningMaster::tick()
       room_to_turn_on_map(e.request_id))
     {
       continue;  // driving straight, then the same goal is planned again
+    }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && e.path_found && !e.footprint_ok &&
+      !e.put_down && e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING &&
+      straight_approach_instead(e.request_id))
+    {
+      continue;  // the straight approach goes through the footprint check instead
     }
     if (auto t = sm_->handle(e)) {
       apply(*t);
@@ -480,6 +487,30 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
       }
       replan_();
     });
+  return true;
+}
+
+bool PlanningMaster::straight_approach_instead(uint64_t id)
+{
+  const auto & c = sm_->context();
+  const auto along = planner_->collision_along();
+  const auto r = robot_->pose();
+  if (!turn_clearance_on_ || straight_max_length_ <= 0.0 || straight_request_ == id || !along ||
+    *along <= start_collision_ || !r || (c.task.kind != TaskKind::Object && c.task.kind != TaskKind::Bin))
+  {
+    return false;
+  }
+  straight_request_ = id;
+  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  const auto poses = straight_approach(*r, c.task.goal, planner_->config().approach_lead, targets_->floor_objects(),
+    c.task.kind == TaskKind::Object ? c.task.target_id : -1, free, turn_params_, straight_max_length_);
+  if (!poses) {
+    return false;
+  }
+  RCLCPP_INFO(get_logger(), "path collides %.2f m along (past its start): check a straight approach instead",
+    *along);
+  planner_->check_path(id, *poses);
+  arm_deadline(Module::Plan, timeouts_.plan);
   return true;
 }
 

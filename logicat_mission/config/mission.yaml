@@ -191,6 +191,10 @@ planning_master:
       # robot stands: drive straight to where it can turn half a turn (forward first, then backward, up to the limits
       # above) and plan the same goal again, at most twice per request (2026-12-07, turn_room_on_map).
       start_collision: 0.30
+      # Refused farther along (z11: a short path to an object or a bin bends in a pocket and sweeps a wall or a box):
+      # once per request, check a straight approach instead (turn on the spot, straight to the pre-goal, turn, straight
+      # in) when it is at most this long and clear of walls, boxes and recorded objects (0 = off, 2026-12-07).
+      straight_approach_max: 0.8
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.

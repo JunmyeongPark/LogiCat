@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "logicat_mission/planning/action_call.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -37,6 +38,9 @@ public:
   // no path. Plan to approach_lead before the goal and append a straight segment to it (driven in APPROACH mode);
   // the footprint check covers the whole path.
   void start(uint64_t request_id, const Pose2D & goal, bool straight_in = false);
+  // Footprint check of a given path (map frame, e.g. turn_clearance.hpp straight_approach) in place of a planned
+  // one; the result comes back through the sink like start()'s.
+  void check_path(uint64_t request_id, const std::vector<Pose2D> & poses);
   void cancel();
   const nav_msgs::msg::Path & path() const {return path_;}
   double path_length() const;

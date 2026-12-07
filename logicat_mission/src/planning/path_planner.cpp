@@ -79,6 +79,31 @@ void PathPlanner::start(uint64_t request_id, const Pose2D & goal, bool straight_
     [this, request_id](const std::string & why) {error(request_id, why);});
 }
 
+void PathPlanner::check_path(uint64_t request_id, const std::vector<Pose2D> & poses)
+{
+  request_id_ = request_id;
+  running_ = true;
+  collision_along_.reset();
+  path_ = nav_msgs::msg::Path();
+  path_.header.frame_id = map_frame_;
+  path_.header.stamp = node_.now();
+  for (const auto & q : poses) {
+    geometry_msgs::msg::PoseStamped p;
+    p.header = path_.header;
+    p.pose.position.x = q.x;
+    p.pose.position.y = q.y;
+    p.pose.orientation = quaternion_from_yaw(q.yaw);
+    path_.poses.push_back(p);
+  }
+  if (path_.poses.empty()) {
+    report(request_id, false, true, 0, "empty path");
+  } else if (config_.check_footprint) {
+    check_footprint(request_id);
+  } else {
+    report(request_id, true, true, 0, "");
+  }
+}
+
 // NavFn plans a point robot; check every pose of the path with the robot footprint (docs 4.2).
 void PathPlanner::check_footprint(uint64_t request_id)
 {

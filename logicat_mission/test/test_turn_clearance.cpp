@@ -281,3 +281,41 @@ TEST(TurnRoomOnMap, boxed_in_both_ways_is_blocked)
   const PoseFree boxed = off_rects({{0.14, -0.10, 0.21, 0.11}, {-0.31, -0.10, -0.24, 0.11}});
   EXPECT_EQ(turn_room_on_map(kRobot, {}, boxed).move, ClearMove::Blocked);
 }
+
+// Straight approach (z11): robot in a pocket, object 0.50 m ahead and to the left; goal 0.16 m before it facing it,
+// pre-goal 0.12 m before that.
+namespace
+{
+const Pose2D kGoal{0.30, 0.20, 0.0};   // object at (0.46, 0.20)
+}  // namespace
+
+TEST(StraightApproach, open_floor_gives_turn_line_turn_line)
+{
+  const auto p = straight_approach(kRobot, kGoal, 0.12, {{7, 0.46, 0.20}}, 7, kOpen);
+  ASSERT_TRUE(p.has_value());
+  ASSERT_GE(p->size(), 3u);
+  EXPECT_NEAR(p->front().x, 0.0, 1e-9);
+  EXPECT_NEAR(p->front().yaw, std::atan2(0.20, 0.18), 1e-9);   // toward the pre-goal (0.18, 0.20)
+  EXPECT_NEAR(p->back().x, 0.30, 1e-9);
+  EXPECT_NEAR(p->back().y, 0.20, 1e-9);
+  EXPECT_NEAR(p->back().yaw, 0.0, 1e-9);
+}
+
+TEST(StraightApproach, wall_across_the_line_refuses)
+{
+  const PoseFree wall = off_rects({{0.10, 0.25, 0.20, 0.35}});   // under the front-left corner near the pre-goal
+  ASSERT_TRUE(wall(kRobot));
+  EXPECT_FALSE(straight_approach(kRobot, kGoal, 0.12, {}, -1, wall).has_value());
+}
+
+TEST(StraightApproach, other_object_on_the_line_refuses_target_does_not)
+{
+  EXPECT_FALSE(straight_approach(kRobot, kGoal, 0.12, {{3, 0.18, 0.30}}, 7, kOpen).has_value());
+  EXPECT_TRUE(straight_approach(kRobot, kGoal, 0.12, {{3, 0.18, 0.30}}, 3, kOpen).has_value());
+}
+
+TEST(StraightApproach, too_long_refuses)
+{
+  EXPECT_FALSE(straight_approach(kRobot, Pose2D{1.2, 0.0, 0.0}, 0.12, {}, -1, kOpen, TurnClearanceParams(), 0.8)
+    .has_value());
+}

@@ -275,4 +275,64 @@ std::optional<double> approach_heading(
   return std::nullopt;
 }
 
+std::optional<std::vector<Pose2D>> straight_approach(
+  const Pose2D & robot, const Pose2D & goal, double lead, const std::vector<ClearanceObject> & objects,
+  int32_t target_id, const PoseFree & free, const TurnClearanceParams & p, double max_length)
+{
+  const Pose2D pre{goal.x - lead * std::cos(goal.yaw), goal.y - lead * std::sin(goal.yaw), goal.yaw};
+  const double len = std::hypot(pre.x - robot.x, pre.y - robot.y);
+  if (len > max_length) {
+    return std::nullopt;
+  }
+  std::vector<ClearanceObject> others;
+  for (const auto & o : objects) {
+    if (o.id != target_id || target_id < 0) {
+      others.push_back(o);
+    }
+  }
+  const auto ok = [&](const Pose2D & q) {
+      if (free && !free(q)) {
+        return false;
+      }
+      for (const auto & o : others) {
+        if (touches(q, o, p) && !touches(robot, o, p)) {
+          return false;
+        }
+      }
+      return true;
+    };
+  // Turn on the spot from yaw a to b (the shorter way) at (x, y).
+  const auto turn_ok = [&](double x, double y, double a, double b) {
+      const double d = std::remainder(b - a, 2.0 * M_PI);
+      const int n = std::max(1, static_cast<int>(std::ceil(std::abs(d) / (10.0 * M_PI / 180.0))));
+      for (int k = 1; k <= n; ++k) {
+        if (!ok(Pose2D{x, y, a + d * k / n})) {
+          return false;
+        }
+      }
+      return true;
+    };
+  const double h = len > 1e-3 ? std::atan2(pre.y - robot.y, pre.x - robot.x) : goal.yaw;
+  std::vector<Pose2D> poses;
+  if (!turn_ok(robot.x, robot.y, robot.yaw, h)) {
+    return std::nullopt;
+  }
+  const auto line = [&](const Pose2D & from, const Pose2D & to, double yaw, bool first) {
+      const double l = std::hypot(to.x - from.x, to.y - from.y);
+      const int n = std::max(1, static_cast<int>(std::ceil(l / p.step)));
+      for (int k = first ? 0 : 1; k <= n; ++k) {
+        const Pose2D q{from.x + (to.x - from.x) * k / n, from.y + (to.y - from.y) * k / n, yaw};
+        if (k > 0 && !ok(q)) {
+          return false;
+        }
+        poses.push_back(q);
+      }
+      return true;
+    };
+  if (!line(robot, pre, h, true) || !turn_ok(pre.x, pre.y, h, goal.yaw) || !line(pre, goal, goal.yaw, false)) {
+    return std::nullopt;
+  }
+  return poses;
+}
+
 }  // namespace logicat_mission

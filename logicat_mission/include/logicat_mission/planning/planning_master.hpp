@@ -61,6 +61,9 @@ private:
   // The plan was refused at its start (the first turn sweeps a wall or a box where the robot stands): drive straight
   // to where it can turn and plan the same goal again (turn_room_on_map). False: pass the result on as it is.
   bool room_to_turn_on_map(uint64_t request_id);
+  // The plan to an object or a bin was refused farther along than its start (z11: a short path bends in a pocket):
+  // check a straight approach once instead (turn_clearance.hpp straight_approach). False: pass the result on.
+  bool straight_approach_instead(uint64_t request_id);
   // PLACE entry for a put-down behind (X1, X4): back up if the turn needs room, turn around, put it down.
   void put_down_behind(uint64_t request_id);
   void arm_deadline(Module m, double seconds);
@@ -88,6 +91,8 @@ private:
   std::function<void()> replan_;           // the current PATH_PLANNING request's plan, for room_to_turn_on_map
   uint64_t map_room_request_{0};           // request the moves below were made for
   int map_room_moves_{0};                  // at most two per request
+  uint64_t straight_request_{0};           // request a straight approach was tried for (once each)
+  double straight_max_length_{0.8};        // m, turn_clearance.straight_approach_max (0 = off)
   double grip_lost_time_{0.5};
 
   std::mutex queue_mutex_;
