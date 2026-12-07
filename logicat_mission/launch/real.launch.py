@@ -45,16 +45,20 @@ def start(context):
     if on('hardware_only'):
         return actions
 
-    for flag, package, executable, params_arg in (
-            ('start_detect', 'logicat_perception', 'detect_server', 'detect_params'),
-            ('start_executor', 'logicat_executor', 'ik_executor', 'executor_params')):
+    # Defaults kept in step with config/mission.yaml; the *_params files override them.
+    # grip_open: open command 0.0215 lies above grip.open_threshold 0.020 (the executor's own default 0.019 does not,
+    # so the mission would take an opened gripper for a held object).
+    for flag, package, executable, params_arg, defaults in (
+            ('start_detect', 'logicat_perception', 'detect_server', 'detect_params', {}),
+            ('start_executor', 'logicat_executor', 'ik_executor', 'executor_params',
+             {'grip_open': 0.0215, 'grip_closed': -0.003, 'empty_margin': 0.002})):
         if not on(flag):
             continue
         if not installed(package):
             actions.append(LogInfo(msg=f'[real.launch] {package} is not installed: {executable} not started'))
             continue
         actions.append(Node(package=package, executable=executable, output='screen',
-                            parameters=files(arg(params_arg)) + [sim_time]))
+                            parameters=([defaults] if defaults else []) + files(arg(params_arg)) + [sim_time]))
     return actions
 
 

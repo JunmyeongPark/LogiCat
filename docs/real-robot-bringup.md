@@ -58,6 +58,7 @@ ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
 
 ⑤ 미션:
 - `maze:=`에는 `logicat_mission/config/maze.example.yaml`을 복사해 미로 지도 위 값(탐색 지점 `viewpoints`, 함 대략 위치 `bin_poses`, 필요하면 `home_pose`)을 채운 파일을 줍니다. 없으면 탐색 지점 없이 frontier 탐색만 합니다.
+- 실행기에는 기본으로 `grip_open` 0.0215, `grip_closed` −0.003, `empty_margin` 0.002를 줍니다(미션 `grip.*`와 맞춤; 실행기 자체 기본 `grip_open` 0.019는 미션 `open_threshold` 0.020보다 작아서 열어도 '쥐고 있음'으로 보임).
 - `logicat_perception`·`logicat_executor`가 설치돼 있지 않으면 그 서버는 건너뛰고 경고만 냅니다. `start_detect:=false`·`start_executor:=false`로 끌 수도 있고, 매개변수 파일은 `detect_params:=`·`executor_params:=`로 줍니다.
 - 미션 상태: `ros2 topic echo /mission/state --field state_line`. 리셋: `ros2 service call /mission/reset std_srvs/srv/Trigger`.
 
@@ -76,4 +77,5 @@ ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
 | `bin_poses` | maze.yaml | 함 3개 중심의 대략 좌표와 놓을 때 바라볼 방향 |
 | `home_pose` | maze.yaml (선택) | 없으면 미션 시작 자세 |
 | AprilTag `tag_size` | logicat_perception 매개변수 | 함 태그 한 변 실측(지금 0.10 m 임시) |
+| 함 입구 높이 `bin_release_z` | logicat_executor 매개변수 | 함 입구 가운데 높이 실측(지금 0.25 m 미확인). x 0.25 m에서 놓을 수 있는 높이는 0.27 m까지이고, 넘으면 실행기가 놓을 점을 로봇 쪽으로 최대 8 cm 당김(함 앞 테두리에 걸릴 수 있음, `logicat_executor/README.md`) |
 | `grip.open_threshold` | mission.yaml | 실제 물체 3종을 쥐었을 때 `gripper_left_joint` 값(지금 0.020은 계산값) |
