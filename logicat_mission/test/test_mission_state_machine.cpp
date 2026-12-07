@@ -72,6 +72,7 @@ struct FakeQueries : MissionQueries
   std::set<int32_t> dropped;
   size_t frontiers{0};
   size_t skipped_frontiers{0};
+  size_t visited_frontiers{0};   // of skipped_frontiers, K4 (the rest P4)
   bool home{false};
   int remembered{0};
   size_t viewpoint_count() const override {return viewpoints;}
@@ -105,9 +106,10 @@ struct FakeQueries : MissionQueries
     t.target_id = -1;
     return t;
   }
-  void skip_frontier(const Task &) override
+  void skip_frontier(const Task &, FrontierSkip why) override
   {
     ++skipped_frontiers;
+    visited_frontiers += why == FrontierSkip::Visited;
     if (frontiers > 0) {
       --frontiers;
     }
@@ -964,6 +966,7 @@ TEST_F(MissionFlow, E1_unreachable_frontier_skipped_then_home)
   expect(search(FaultCode::F10_NOTHING_FOUND), "E1", MS::PATH_PLANNING);
   expect(plan(false), "E2", MS::PATH_PLANNING);
   EXPECT_EQ(q.skipped_frontiers, 1u);
+  EXPECT_EQ(q.visited_frontiers, 0u);   // P4: unreachable
   EXPECT_EQ(sm.context().task.kind, TaskKind::Home);
   EXPECT_EQ(phase(), MS::PHASE_RETURN);
   expect(plan(true), "P1", MS::PATH_TRACKING);
@@ -1297,6 +1300,7 @@ TEST_F(MissionFlow, K4_visited_frontier_is_not_offered_again)
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
   EXPECT_EQ(q.skipped_frontiers, 1u);
+  EXPECT_EQ(q.visited_frontiers, 1u);         // K4: kept apart from unreachable ones (forget_seen clears it)
   EXPECT_EQ(sm.context().frontier_skips, 0);  // visited, not unreachable
 }
 

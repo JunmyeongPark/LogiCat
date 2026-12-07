@@ -54,7 +54,7 @@ public:
   virtual void mark_dropped(int32_t object_id) = 0;
   virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
   virtual Task frontier_task() const = 0;                // SearchViewpoint with target_id -1
-  virtual void skip_frontier(const Task & t) = 0;        // unreachable or visited: do not offer it again
+  virtual void skip_frontier(const Task & t, FrontierSkip why) = 0;  // P4 / K4: do not offer it again
   virtual void remember_home() = 0;                      // start pose, called once at the first start
   virtual bool home_known() const = 0;
   virtual Task home_task() const = 0;

@@ -202,6 +202,14 @@ enum class LostCause : uint8_t
   PutDownFailed,    // L5 / L6 while putting it down on the floor (X1, X4)
 };
 
+// Why a frontier goal is not offered again. Kept apart: forgetting floor (object_lost) clears the visited goals
+// near it, so the forgotten floor can be looked at again; unreachable goals stay out.
+enum class FrontierSkip : uint8_t
+{
+  Unreachable,  // P4: no path to it
+  Visited,      // K4: driven there; the scan from there may not see the frontier (behind a corner)
+};
+
 struct Event
 {
   EventType type{EventType::Error};

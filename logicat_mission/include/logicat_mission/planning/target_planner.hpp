@@ -45,8 +45,8 @@ public:
   virtual ~FrontierSource() = default;
   // Pose to scan from next (nearest frontier), or nothing when no frontier is left.
   virtual std::optional<Pose2D> next_frontier(const Pose2D & robot) const = 0;
-  // The goal could not be reached: do not offer frontiers near it again.
-  virtual void skip(const Pose2D & goal) = 0;
+  // Do not offer frontiers near this goal again: it could not be reached (P4) or it was visited (K4).
+  virtual void skip(const Pose2D & goal, FrontierSkip why) = 0;
   // Path on the SLAM map (walls and boxes only, floor objects ignored) from `from` to `to`, empty if none:
   // the objects lying on it are the ones that block the way (P9, X1).
   virtual std::vector<std::pair<double, double>> path_without_objects(const Pose2D &, const Pose2D &) const
@@ -127,7 +127,7 @@ public:
   void mark_dropped(int32_t object_id) override;
   bool frontier_left() const override;
   Task frontier_task() const override;
-  void skip_frontier(const Task & t) override;
+  void skip_frontier(const Task & t, FrontierSkip why) override;
   void remember_home() override;
   bool home_known() const override {return home_.has_value();}
   Task home_task() const override;

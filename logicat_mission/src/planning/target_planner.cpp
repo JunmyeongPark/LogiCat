@@ -834,10 +834,10 @@ Task TargetPlanner::frontier_task() const
   return t;
 }
 
-void TargetPlanner::skip_frontier(const Task & t)
+void TargetPlanner::skip_frontier(const Task & t, FrontierSkip why)
 {
   if (frontiers_) {
-    frontiers_->skip(t.goal);
+    frontiers_->skip(t.goal, why);
   }
 }
 

@@ -4,7 +4,9 @@
 // inside the measured view polygon and in line of sight from the camera, cut at walls and boxes (occupied or
 // unknown map cells). When an object may have moved (dropped, not found at the pick), the floor around where it may
 // lie is forgotten again (forget_seen). Frontier = free map cells not seen yet that touch seen ones; clusters shorter
-// than min_frontier are dropped as in explore_lite (turtlebot3_manipulation_bringup/config/explore.yaml).
+// than min_frontier are dropped as in explore_lite (turtlebot3_manipulation_bringup/config/explore.yaml), except
+// clusters on forgotten floor: a lost object may lie in a pocket of a few cells (by a wall, behind a box), so any
+// size counts there, and those clusters are chosen before all others.
 // Each frontier cell is scored by what a scan from there would add:
 //   cost = distance to the robot [m] - gain * unseen floor within reach [m^2] / reach [m]
 // (reach = the farthest point of the view polygon).
@@ -50,7 +52,7 @@ struct CoverageParams
   double gain{1.0};              // weight of frontier length in the cost
   double standoff{0.40};         // m: stand up to this far before the frontier, facing it
   double min_standoff{0.15};     // m: not closer (the view starts ~0.06 m ahead of base_link)
-  double skip_radius{0.3};       // m: goals near an unreachable goal are not offered again
+  double skip_radius{0.3};       // m: goals near an unreachable or visited goal are not offered again
   // Robot footprint at a goal (nav2.yaml: x -0.21..0.10, y +-0.158 about base_link) plus a margin: the goal
   // must fit facing the frontier, as /is_path_valid will check it.
   double footprint_back{0.21};
@@ -92,13 +94,19 @@ public:
   void mark_footprint(const Pose2D & robot);
   // A lost object may lie within this circle (map frame): its floor counts as not seen again. Only the camera
   // coverage changes; the SLAM map is not touched, so walls and boxes stay 100 in to_msg(). The area is kept in map
-  // coordinates (also across map updates) until the object is recorded again (object_found).
+  // coordinates (also across map updates) until the object is recorded again (object_found). Visited goals (K4)
+  // from which this floor could be looked at are offered again (within radius + standoff + skip_radius of the
+  // centre); unreachable goals (P4) stay out.
   void forget_seen(double x, double y, double radius, int32_t object_id = -1);
   void object_found(int32_t object_id);
   const std::vector<ForgottenArea> & forgotten() const {return forgotten_;}
-  // Next frontier goal (stand-off pose facing the frontier), or nothing.
+  // Next frontier goal (stand-off pose facing the frontier), or nothing. Goals for forgotten floor come first.
   std::optional<Pose2D> next_frontier(const Pose2D & robot) const;
-  void skip(const Pose2D & goal) {skipped_.push_back(goal);}
+  void skip(const Pose2D & goal, FrontierSkip why = FrontierSkip::Unreachable);
+  size_t skipped(FrontierSkip why) const
+  {
+    return why == FrontierSkip::Visited ? visited_.size() : unreachable_.size();
+  }
   // A* on the map for the robot centre: cells at least `inflation` from walls, boxes and unknown cells, relaxed
   // within `goal_radius` of the goal (the goal stands right at an object or a bin). Empty if no path.
   std::vector<std::pair<double, double>> static_path(
@@ -132,7 +140,10 @@ private:
   CoverageParams p_;
   nav_msgs::msg::OccupancyGrid map_;
   std::vector<uint8_t> seen_;
-  std::vector<Pose2D> skipped_;
+  const ForgottenArea * forgotten_area_at(int cx, int cy) const;   // within one cell of a forgotten circle
+
+  std::vector<Pose2D> unreachable_;   // P4
+  std::vector<Pose2D> visited_;       // K4
   std::vector<ForgottenArea> forgotten_;
 };
 
@@ -149,7 +160,7 @@ public:
   {
     return grid_.static_path(a, b);
   }
-  void skip(const Pose2D & goal) override;
+  void skip(const Pose2D & goal, FrontierSkip why) override;
   bool footprint_clear(const Pose2D & pose) const {return grid_.footprint_clear(pose, footprint_margin_);}
   void forget_seen(double x, double y, double radius, int32_t object_id) override;
   void object_found(int32_t object_id) override {grid_.object_found(object_id);}

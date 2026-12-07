@@ -269,7 +269,7 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
         return to_bin_view(row == "P7" ? row : "P4", why + ", bin front skipped");
       }
       if (t.target_id < 0) {
-        q_.skip_frontier(t);
+        q_.skip_frontier(t, FrontierSkip::Unreachable);
         if (ctx_.frontier_goals > 0) {
           --ctx_.frontier_goals;  // not driven
         }
@@ -532,8 +532,8 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
         }
         if (ctx_.task.target_id < 0) {
           // A frontier is visited once: if the scan from here cannot see it (behind a corner), it would be
-          // chosen again and again.
-          q_.skip_frontier(ctx_.task);
+          // chosen again and again. Forgetting floor near it later (object_lost) offers it again.
+          q_.skip_frontier(ctx_.task, FrontierSkip::Visited);
         }
         if (!limits_.scan_at_stops && ctx_.task.target_id < kBinCheck) {  // seen while driving: decide
           return decide("K4");

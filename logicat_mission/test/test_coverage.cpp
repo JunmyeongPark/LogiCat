@@ -303,6 +303,72 @@ TEST(Coverage, forgotten_floor_gives_a_frontier_goal_facing_it)
   EXPECT_LT(std::abs(std::remainder(f->yaw - to_centre, 2.0 * M_PI)), 1.0);   // looking at it
 }
 
+// Design 7.4: a pocket of 2 x 2 cells (an object pushed against a wall) is shorter than min_frontier (0.20 < 0.35 m):
+// dropped as an ordinary frontier, kept when it is forgotten floor.
+TEST(Coverage, small_forgotten_pocket_by_a_wall_still_gives_a_goal)
+{
+  const Pose2D robot{0.3, 0.5, 0.0};
+  auto plain = all_seen(make_map());
+  plain.forget_seen(1.0, 0.1, 0.06, 7);
+  plain.object_found(7);                       // same unseen cells, no record: an ordinary small frontier
+  EXPECT_EQ(coverage_at(plain, 0.975, 0.075), -1);
+  EXPECT_EQ(coverage_at(plain, 1.025, 0.125), -1);
+  EXPECT_EQ(coverage_at(plain, 0.925, 0.075), 0);   // only 2 x 2 cells
+  EXPECT_FALSE(plain.next_frontier(robot).has_value());
+
+  auto g = all_seen(make_map());
+  g.forget_seen(1.0, 0.1, 0.06, 7);
+  const auto f = g.next_frontier(robot);
+  ASSERT_TRUE(f.has_value());
+  EXPECT_LT(std::hypot(1.0 - f->x, 0.1 - f->y), 0.06 + 0.40 + 0.1);   // stands at the pocket
+}
+
+// Design 5 (cost): forgotten floor is looked at before any other frontier, even a nearer and larger one.
+TEST(Coverage, forgotten_floor_is_chosen_before_nearer_frontiers)
+{
+  const Pose2D robot{0.3, 0.5, 0.0};
+  auto g = all_seen(make_map());
+  g.forget_seen(0.75, 0.5, 0.25, 1);
+  g.object_found(1);                           // an ordinary unseen patch right ahead
+  const auto plain = g.next_frontier(robot);
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_LT(std::hypot(0.75 - plain->x, 0.5 - plain->y), 0.25 + 0.40 + 0.1);
+  g.forget_seen(1.6, 0.5, 0.15, 2);            // a lost object, farther away
+  const auto f = g.next_frontier(robot);
+  ASSERT_TRUE(f.has_value());
+  EXPECT_LT(std::hypot(1.6 - f->x, 0.5 - f->y), 0.15 + 0.40 + 0.1);
+}
+
+// Design 7.5: visited goals (K4) near forgotten floor are offered again, unreachable ones (P4) are not; visited
+// goals far from it stay out.
+TEST(Coverage, forgetting_floor_clears_visited_goals_near_it_only)
+{
+  const Pose2D robot{0.3, 0.5, 0.0};
+  auto g = all_seen(make_map());
+  g.forget_seen(1.0, 0.5, 0.2, 7);
+  const auto first = g.next_frontier(robot);
+  ASSERT_TRUE(first.has_value());
+  g.object_found(7);
+  g.mark_view(1.0, 0.5, 0.0);                  // looked at it again from there: all seen
+  EXPECT_FALSE(g.next_frontier(robot).has_value());
+
+  g.skip(*first, FrontierSkip::Visited);       // K4 at that goal
+  g.skip(Pose2D{0.1, 0.1, 0.0}, FrontierSkip::Visited);   // a visit farther than 0.2 + standoff + skip_radius
+  ASSERT_EQ(g.skipped(FrontierSkip::Visited), 2u);
+  g.forget_seen(1.0, 0.5, 0.2, 8);             // another object lost at the same place
+  EXPECT_EQ(g.skipped(FrontierSkip::Visited), 1u);   // the near visit is cleared, the far one kept
+  const auto again = g.next_frontier(robot);
+  ASSERT_TRUE(again.has_value());              // offered again although it was visited
+  EXPECT_LT(std::hypot(1.0 - again->x, 0.5 - again->y), 0.2 + 0.40 + 0.1);
+
+  g.skip(*again, FrontierSkip::Unreachable);   // P4: no path to that goal
+  g.forget_seen(1.0, 0.5, 0.2, 9);
+  EXPECT_EQ(g.skipped(FrontierSkip::Unreachable), 1u);   // unreachable goals are not forgiven
+  if (const auto other = g.next_frontier(robot)) {
+    EXPECT_GE(std::hypot(other->x - again->x, other->y - again->y), 0.3);   // skip_radius
+  }
+}
+
 TEST(Coverage, view_polygon_follows_the_arm_pose)
 {
   const std::vector<double> observe{0.0, -0.446, -1.072, 1.985};
