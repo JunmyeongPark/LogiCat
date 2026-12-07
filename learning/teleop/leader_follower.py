@@ -6,7 +6,8 @@
              so assembly offsets between the two arms cancel. The gripper is not synced: the VLA only does the
              approach, gripper open/close and the grasp check run outside it, so the follower gripper holds where it
              is at z (open it before). While recording it bundles, at --fps, the wrist camera colour image, the
-             follower joints 1-4 (state) and the target joints 1-4 (action), and writes
+             follower joints 1-4 (state), the target joints 1-4 (action) and the follower arm Present Current
+             [A] (current, kept in data.npz, not a policy input), and writes
              episodes in the format learning/smolvla/to_lerobot.py reads:
                  <out>/episodes/ep_00000/{rgb/00000.jpg..., data.npz, meta.json}
 

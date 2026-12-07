@@ -6,7 +6,7 @@
 
 ## 바꾼 것 (`sim/can_teacher.py`, `sim/can_teacher_ik.py`)
 - **그리퍼:** 명령값은 실물 단위(−0.010~0.019)를 그대로 쓴다. 시뮬 손가락은 캘리퍼스로 잰 실제 폭으로 움직인다(`grip_cmd_to_sim`, `docs/gripper-grasp-test/2026-12-03-jaw-width`). 기록하는 상태도 실물이 보고할 값으로 바꾼다(`grip_sim_to_cmd`).
-- **물체:** `--object cola_can|coke|pokemon_bottle|chocoemon|matchaemon`. 무게는 `sim/assets/weights.txt`의 실측값(캔·종이팩 10 g, 페트 33 g)을 쓴다. USD에 적힌 값(종이팩 210 g, 페트 260 g)은 쓰지 않는다. 코크는 실행마다 6종 중 하나를 쓴다(찌그러진 것 포함).
+- **물체:** `--object cola_can|coke|pokemon_bottle|chocoemon|matchaemon`(2026-12-07: 팀원이 `cola_can` asset을 지워 지금은 `coke|pokemon_bottle|chocoemon|matchaemon`). 무게는 `sim/assets/weights.txt`의 실측값(캔·종이팩 10 g, 페트 33 g)을 쓴다. USD에 적힌 값(종이팩 210 g, 페트 260 g)은 쓰지 않는다. 코크는 실행마다 6종 중 하나를 쓴다(찌그러진 것 포함).
 - **잡는 높이(임시, D8 전):** 몸통 꼭대기에서 25~40 mm 아래. 페트는 어깨 아래 몸통(꼭대기 0.125 m)을 잡는다.
 - **종이팩 방향:** 35 mm 면이 두 손가락 사이에 오도록 놓는다(D7: 차체가 축을 맞춘다).
 - **보기용:** `--gray-floor`(회색 바닥 고정), `--overview`(3인칭 화면 저장), `sim/episode_video.py`(3인칭·손목 화면을 나란히 붙인 MP4).

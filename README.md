@@ -59,12 +59,12 @@ OpenCR에는 **ROS 2용 turtlebot3_manipulation.opencr**이 필요합니다. 드
 ```bash
 # Pi에서 실행
 ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇 (기본 robot:=team)
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (오프셋 0)
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (기본 robot:=mine, 오프셋 0)
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=team \
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇
 ```
 
-D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 관절 영점 오프셋은 로봇마다 다르고, 실기 드라이버의 `joint_position_offsets`로 보정합니다. bringup 인자 `robot`으로 고릅니다. 기본값 `robot:=team`(팀원 로봇)은 joint1 모터가 90° 돌아가 있고 joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있어 `π/2 0 0 −0.733`을 씁니다. `robot:=mine`은 공식대로 조립된 로봇이라 `0 0 0 0`입니다(2026-12-03 확인: 접힌 팔이 차체 앞뒤 방향, 관측 자세 손목 영상이 오프셋 없는 FK와 맞음). 그 밖의 값은 xacro가 에러로 멈춥니다. 조립이 다르면 갈 수 있는 범위도 다르므로 관절 상하한도 같은 인자로 고릅니다(URDF limit과 ros2_control min/max 모두). `team`은 12-02 실측 범위 기준 joint1 ±1.52, joint2 −1.79~1.57, joint3 −1.08~1.57, joint4 −0.567~2.083 rad이고, `mine`은 기존 값(joint3 하한 −0.94라 관측 자세 joint3 −1.072가 범위 밖)입니다. `tools/camera_pose.py`, `tools/calibrate_zero.py`도 같은 `--robot` 인자를 받습니다. 관측 자세 등 관절값은 URDF 기하 기준이라 두 로봇에서 같습니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
+D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 관절 영점 오프셋은 로봇마다 다르고, 실기 드라이버의 `joint_position_offsets`로 보정합니다. bringup 인자 `robot`으로 고릅니다(2026-12-07부터 기본값 `robot:=mine`). `robot:=team`(팀원 로봇)은 joint1 모터가 90° 돌아가 있고 joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있어 `π/2 0 0 −0.733`을 씁니다. `robot:=mine`은 공식대로 조립된 로봇이라 `0 0 0 0`입니다(2026-12-03 확인: 접힌 팔이 차체 앞뒤 방향, 관측 자세 손목 영상이 오프셋 없는 FK와 맞음). 그 밖의 값은 xacro가 에러로 멈춥니다. 조립이 다르면 갈 수 있는 범위도 다르므로 관절 상하한도 같은 인자로 고릅니다(URDF limit과 ros2_control min/max 모두). `team`은 12-02 실측 범위 기준 joint1 ±1.52, joint2 −1.79~1.57, joint3 −1.08~1.57, joint4 −0.567~2.083 rad이고, `mine`은 OMX 기본 범위에 joint3 하한만 −1.08로 넓혀 관측 자세 joint3 −1.072에 갈 수 있습니다. 같은 인자로 `team`만 바퀴 명령·엔코더 부호를 뒤집고(`wheels_reversed`), 손으로 잰 그리퍼 tick(열림 1586, 닫힘 3223)은 `mine`에서만 씁니다. `tools/camera_pose.py`, `tools/calibrate_zero.py`도 같은 `--robot` 인자를 받습니다. 관측 자세 등 관절값은 URDF 기하 기준이라 두 로봇에서 같습니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
 
 ## 주행과 조작
 
@@ -161,9 +161,9 @@ Isaac은 평가용으로 차체(`base_footprint`)의 실제 자세를 `/isaac/gr
 ```bash
 # Pi: bringup (팔이 주행 자세로 움직임. 하드웨어 없이 제어 구성만 볼 때는 mode:=mock)
 ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇 (기본 robot:=team)
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine \
-  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (오프셋 0)
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (기본 robot:=mine, 오프셋 0)
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=team \
+  opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 팀원 로봇
 ```
 
 다른 작업 공간을 같은 터미널에서 함께 source하지 않습니다. 같은 이름의 패키지가 겹칩니다.
