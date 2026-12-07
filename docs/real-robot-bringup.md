@@ -46,7 +46,7 @@ tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && so
   ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0 2>&1 | tee -ia ~/bringup_\$(date +%Y%m%d).log; exec bash"
 ```
-- `camera:=true`: `/detect` 서버가 손목 D435 영상을 씁니다(12-02부터 기본 꺼짐).
+- `camera:=true`: `/detect` 서버(logicat_perception)가 손목 D435 영상을 씁니다. 카메라 이름 `camera` 기준 토픽: `/camera/color/image_raw/compressed`, `/camera/aligned_depth_to_color/image_raw/compressedDepth`, `/camera/color/camera_info`. 함 태그 크기 `tag_size`는 0.10 m 임시값입니다(실측 필요).
 
 ③ Pi Nav2:
 ```bash
@@ -75,4 +75,5 @@ ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
 | `viewpoints` | maze.yaml | 미로 지도, 함까지 가는 길의 스캔 지점(마지막은 함이 보이는 자리) |
 | `bin_poses` | maze.yaml | 함 3개 중심의 대략 좌표와 놓을 때 바라볼 방향 |
 | `home_pose` | maze.yaml (선택) | 없으면 미션 시작 자세 |
+| AprilTag `tag_size` | logicat_perception 매개변수 | 함 태그 한 변 실측(지금 0.10 m 임시) |
 | `grip.open_threshold` | mission.yaml | 실제 물체 3종을 쥐었을 때 `gripper_left_joint` 값(지금 0.020은 계산값) |
