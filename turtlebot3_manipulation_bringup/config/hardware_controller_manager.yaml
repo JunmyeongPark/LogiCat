@@ -1,6 +1,7 @@
 controller_manager:
   ros__parameters:
-    update_rate: 50
+    # update_rate is set by robot.launch.py (50 Hz for mock and Isaac, hardware_update_rate on the robot).
+    # A value here would win over the launch value: node-name keys beat the "/**" keys launch writes.
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
     diff_drive_controller:
@@ -11,6 +12,8 @@ controller_manager:
       type: joint_trajectory_controller/JointTrajectoryController
     gripper_controller:
       type: joint_trajectory_controller/JointTrajectoryController
+    battery_state_broadcaster:  # hardware mode only (robot.launch.py), own spawner
+      type: battery_state_broadcaster/BatteryStateBroadcaster
 
 diff_drive_controller:
   ros__parameters:
@@ -33,6 +36,21 @@ imu_broadcaster:
   ros__parameters:
     frame_id: imu_link
     sensor_name: imu
+battery_state_broadcaster:
+  ros__parameters:
+    # The driver exports the OpenCR battery as sensor "battery" (ros2_control xacro), refreshed every cycle
+    # (read_all reads the whole control table). The interfaces are named battery_voltage etc. because this
+    # broadcaster reads <battery>/battery_voltage; its older sensor_name mode cannot be used in 6.9
+    # ("batteries" is required and may not be combined with sensor_name).
+    batteries: [battery]
+    interfaces:
+      battery:
+        battery_percentage: true    # OpenCR's own estimate
+        # battery_present stays false: the broadcaster wants a bool interface and the driver exports
+        # doubles. Without it, present = voltage is neither NaN nor 0.
+    battery:
+      design_capacity: 1.8          # Ah, TurtleBot3 11.1 V LiPo (same value the driver exports)
+      power_supply_technology: 3    # sensor_msgs/BatteryState LIPO
 arm_controller:
   ros__parameters:
     joints: [joint1, joint2, joint3, joint4]

@@ -26,10 +26,14 @@
   <exec_depend>topic_based_ros2_control</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_common</exec_depend>
+  <exec_depend>turtlebot3_manipulation_cartographer</exec_depend>
+  <exec_depend>explore_lite</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>joy</exec_depend>
+  <exec_depend>teleop_twist_joy</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

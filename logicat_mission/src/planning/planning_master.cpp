@@ -1,0 +1,506 @@
+#include "logicat_mission/planning/planning_master.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <iomanip>
+#include <sstream>
+
+using logicat_interfaces::msg::MissionEvent;
+
+namespace logicat_mission
+{
+
+namespace
+{
+const char * module_name(Module m)
+{
+  switch (m) {
+    case Module::Search: return "search";
+    case Module::Plan: return "plan";
+    case Module::Track: return "track";
+    case Module::Pick: return "pick";
+    case Module::Place: return "place";
+    case Module::Recovery: return "recovery";
+    default: return "-";
+  }
+}
+
+const char * task_name(TaskKind k)
+{
+  switch (k) {
+    case TaskKind::SearchViewpoint: return "viewpoint";
+    case TaskKind::Object: return "object";
+    case TaskKind::Bin: return "bin";
+    case TaskKind::Retreat: return "retreat";
+    case TaskKind::Home: return "home";
+    default: return "none";
+  }
+}
+
+const char * phase_name(Phase p)
+{
+  switch (p) {
+    case Phase::Route: return "route";
+    case Phase::Deliver: return "deliver";
+    case Phase::Explore: return "explore";
+    case Phase::Return: return "return";
+    default: return "?";
+  }
+}
+
+const char * mode_name(uint8_t m)
+{
+  switch (m) {
+    case MissionState::MODE_NORMAL: return "normal";
+    case MissionState::MODE_APPROACH: return "approach";
+    case MissionState::MODE_RETREAT: return "retreat";
+    default: return "none";
+  }
+}
+}  // namespace
+
+PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
+: Node("planning_master", options),
+  last_state_pub_(0, 0, get_clock()->get_clock_type()),
+  deadline_(0, 0, get_clock()->get_clock_type()),
+  grip_empty_since_(0, 0, get_clock()->get_clock_type())
+{
+  const double rate = declare_parameter("rate", 10.0);
+  MissionLimits limits;
+  const auto limit = [this](const char * name, int def) {return static_cast<uint8_t>(declare_parameter(name, def));};
+  limits.plan_attempts = limit("limits.plan_attempts", limits.plan_attempts);
+  limits.track_replans = limit("limits.track_replans", limits.track_replans);
+  limits.reobserve = limit("limits.reobserve", limits.reobserve);
+  limits.grasp_retries = limit("limits.grasp_retries", limits.grasp_retries);
+  limits.fine_approach = limit("limits.fine_approach", limits.fine_approach);
+  limits.faults_per_mission = limit("limits.faults_per_mission", limits.faults_per_mission);
+  limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
+  limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
+  limits.swaps = limit("limits.swaps", limits.swaps);
+  limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
+  limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
+  limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
+  auto & to = timeouts_;
+  to.search = declare_parameter("timeouts.search", to.search);
+  to.plan = declare_parameter("timeouts.plan", to.plan);
+  to.unstick = declare_parameter("timeouts.unstick", to.unstick);
+  to.track_min = declare_parameter("timeouts.track_min", to.track_min);
+  to.track_factor = declare_parameter("timeouts.track_factor", to.track_factor);
+  to.track_speed = declare_parameter("timeouts.track_speed", to.track_speed);
+  to.retreat = declare_parameter("timeouts.retreat", to.retreat);
+  to.pick = declare_parameter("timeouts.pick", to.pick);
+  to.place = declare_parameter("timeouts.place", to.place);
+  to.recovery = declare_parameter("timeouts.recovery", to.recovery);
+  to.turn = declare_parameter("timeouts.turn", to.turn);
+  grip_lost_time_ = declare_parameter("grip.lost_time", grip_lost_time_);
+
+  // Order matters: later modules read parameters declared by earlier ones (grip.*, search.*, perception.*).
+  robot_ = std::make_unique<RobotState>(*this);
+  targets_ = std::make_unique<TargetPlanner>(*this, *robot_);
+  sm_ = std::make_unique<MissionStateMachine>(*targets_, limits);
+  sm_->context().objects_goal = static_cast<uint8_t>(declare_parameter("objects_goal", 3));
+  arm_ = std::make_unique<ArmMotion>(*this, *robot_);
+  auto sink = [this](const Event & e) {post(e);};
+  planner_ = std::make_unique<PathPlanner>(*this, sink, robot_->map_frame());
+  tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_);
+  search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
+  coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
+  targets_->set_frontier_source(coverage_.get());
+  search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
+      coverage_->add_view(tf, v == ViewKind::Drive);
+    });
+  const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
+  if (drive_rate > 0.0) {
+    drive_detect_call_ = std::make_unique<ActionCall<logicat_interfaces::action::Detect>>(
+      *this, get_parameter("perception.detect_action").as_string());
+    drive_detect_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / drive_rate), [this]() {drive_detect();});
+  }
+  pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);
+  place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_);
+
+  // hw.run / hw.not_run are edges of the hardware state (9.2.1).
+  hw_sub_ = create_subscription<HwState>(
+    "/hw/state", rclcpp::QoS(1).reliable().transient_local(), [this](HwState::ConstSharedPtr m) {
+      const bool was_run = hw_seen_ && hw_state_ == HwState::RUN;
+      const bool is_run = m->state == HwState::RUN;
+      hw_state_ = m->state;
+      hw_seen_ = true;
+      if (is_run != was_run) {
+        Event e;
+        e.type = is_run ? EventType::HwRun : EventType::HwNotRun;
+        post(e);
+      }
+    });
+  state_pub_ = create_publisher<MissionState>("/mission/state", rclcpp::QoS(1).reliable().transient_local());
+  event_pub_ = create_publisher<MissionEvent>("/mission/events", 20);
+  reset_srv_ = create_service<std_srvs::srv::Trigger>(
+    "/mission/reset",
+    [this](std_srvs::srv::Trigger::Request::SharedPtr, std_srvs::srv::Trigger::Response::SharedPtr r) {
+      Event e;
+      e.type = EventType::MissionReset;
+      post(e);
+      r->success = true;
+      r->message = "reset queued";
+    });
+  timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this]() {tick();});
+  publish_state(true);
+}
+
+void PlanningMaster::drive_detect()
+{
+  const auto & c = sm_->context();
+  if (drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING || c.task.kind == TaskKind::Retreat ||
+    tracker_->mode() != MissionState::MODE_NORMAL)
+  {
+    return;
+  }
+  logicat_interfaces::action::Detect::Goal g;
+  g.detect_bins = !targets_->bins_confirmed();
+  g.frames = 1;
+  drive_detect_busy_ = true;
+  drive_detect_call_->send(
+    g,
+    [this](const ActionCall<logicat_interfaces::action::Detect>::Result & r) {
+      drive_detect_busy_ = false;
+      if (r.result && !is_hardware_code(r.result->fault.code)) {
+        search_->register_result(*r.result, ViewKind::Drive, !targets_->bins_confirmed());
+      }
+    },
+    [this](const std::string &) {drive_detect_busy_ = false;});
+}
+
+void PlanningMaster::post(const Event & e)
+{
+  std::lock_guard<std::mutex> lock(queue_mutex_);
+  queue_.push_back(e);
+}
+
+void PlanningMaster::tick()
+{
+  check_deadline();
+  watch_grip();
+  std::deque<Event> events;
+  {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    events.swap(queue_);
+  }
+  for (const auto & e : events) {
+    if (auto t = sm_->handle(e)) {
+      apply(*t);
+    } else if (e.module != Module::None && e.request_id == sm_->context().request_id) {
+      RCLCPP_WARN(get_logger(), "%s: %s event ignored in %s (%s)", module_name(e.module),
+        e.type == EventType::Error ? "error" : e.type == EventType::Timeout ? "timeout" : "result",
+        mission_state_name(sm_->state()), e.detail.c_str());
+    }
+  }
+  publish_state(false);
+}
+
+void PlanningMaster::apply(const Transition & t)
+{
+  if (t.cancel_requests) {
+    cancel_all();
+  }
+  if (t.to == MissionState::FAULT && t.from != MissionState::FAULT) {
+    fault_in_ = t.from;
+  }
+  RCLCPP_INFO(
+    get_logger(), "%s -> %s [%s] %s", mission_state_name(t.from), mission_state_name(t.to), t.row.c_str(),
+    t.reason.c_str());
+  if (t.run_entry) {
+    enter(t);
+  }
+  MissionEvent e;
+  e.header.stamp = now();
+  e.machine = MissionEvent::MACHINE_MISSION;
+  e.from_state = t.from;
+  e.to_state = t.to;
+  e.reason = t.row + ": " + t.reason;
+  e.fault = sm_->context().fault;
+  e.state_line = state_line();
+  event_pub_->publish(e);
+  publish_state(true);
+}
+
+// ---- entry actions (9.2.3) ------------------------------------------------------------------------------
+
+void PlanningMaster::enter(const Transition & t)
+{
+  auto & c = sm_->context();
+  const uint64_t id = ++c.request_id;
+  deadline_armed_ = false;
+  targets_->set_active_object(-1);
+
+  switch (t.to) {
+    case MissionState::SEARCH:
+      // Bin tags are read on every scan until all materials are known (route phase).
+      // K1: a few angles in front; in front of a bin (bin check): one look for its tag; else the full scan
+      search_->start(id, c.search_bins || !targets_->bins_confirmed(),
+        t.row == "K1" ? ScanMode::Narrow : c.task.target_id >= kBinCheck && t.row == "K4" ? ScanMode::TagOnly :
+        ScanMode::Full);
+      arm_deadline(Module::Search, timeouts_.search);
+      break;
+
+    case MissionState::PATH_PLANNING: {
+        if (c.task.kind == TaskKind::Object) {
+          targets_->set_active_object(c.task.target_id);
+        }
+        const auto goal = targets_->goal_for(c.task);
+        if (!goal) {
+          Event e;
+          e.type = EventType::Error;
+          e.module = Module::Plan;
+          e.request_id = id;
+          e.detail = std::string("no goal for the ") + task_name(c.task.kind) + " task";
+          post(e);
+          break;
+        }
+        c.task.goal = *goal;
+        auto plan = [this, id, g = *goal]() {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+              return;
+            }
+            const auto kind = sm_->context().task.kind;
+            planner_->start(id, g, kind == TaskKind::Object || kind == TaskKind::Bin);
+            arm_deadline(Module::Plan, timeouts_.plan);
+          };
+        if (c.unstick) {  // K6, P6: rotate free first, plan even if that fails
+          arm_deadline(Module::Plan, timeouts_.unstick);
+          tracker_->unstick(plan);
+        } else {
+          plan();
+        }
+        break;
+      }
+
+    case MissionState::PATH_TRACKING:
+      if (c.task.kind == TaskKind::Retreat) {
+        tracker_->start_retreat(id);
+        arm_deadline(Module::Track, timeouts_.retreat);
+      } else {
+        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin;
+        if (c.task.kind == TaskKind::Object) {
+          targets_->set_active_object(c.task.target_id);
+        }
+        const double len = planner_->path_length();
+        targets_->set_last_path(planner_->path());
+        tracker_->start(id, planner_->path(), len, approach);
+        arm_deadline(Module::Track,
+          std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
+      }
+      break;
+
+    case MissionState::PICK:
+      targets_->set_active_object(c.task.target_id);
+      pick_->start(id, c.task.target_id);
+      arm_deadline(Module::Pick, timeouts_.pick);
+      break;
+
+    case MissionState::PLACE:
+      if (c.dropping) {  // X1: turn around, put the held object down behind
+        arm_deadline(Module::Place, timeouts_.place + timeouts_.turn);
+        tracker_->turn_around([this, id](bool ok, const std::string & why) {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+              return;
+            }
+            if (!ok) {
+              Event e;
+              e.type = EventType::Error;
+              e.module = Module::Place;
+              e.request_id = id;
+              e.detail = "turn around before the put-down: " + why;
+              post(e);
+              return;
+            }
+            place_->start_drop(id, targets_->held_object());
+          });
+      } else {
+        place_->start(id, targets_->held_object(), c.task.target_id);
+        arm_deadline(Module::Place, timeouts_.place);
+      }
+      break;
+
+    case MissionState::FAULT:
+      cancel_all();  // stop the base and every request, also when the row did not ask for it
+      start_recovery(id);
+      arm_deadline(Module::Recovery, timeouts_.recovery);
+      break;
+
+    case MissionState::DONE:
+      arm_->move(arm_->drive_pose(), [this](bool ok, const std::string & why) {
+          if (!ok) {
+            RCLCPP_WARN(get_logger(), "DONE: arm to drive pose failed: %s", why.c_str());
+          }
+        });
+      RCLCPP_INFO(get_logger(), "mission done: placed %d of %d, %zu objects found", c.objects_placed,
+        c.objects_goal, targets_->objects_found());
+      break;
+
+    default:  // WAIT: nothing (G1, G3 cancelled the requests)
+      break;
+  }
+}
+
+// FAULT entry: arm to the carry pose if holding (keep the object), else to the drive pose.
+void PlanningMaster::start_recovery(uint64_t request_id)
+{
+  const bool holding = sm_->context().holding;
+  arm_->move(holding ? arm_->carry_pose() : arm_->drive_pose(),
+    [this, request_id](bool ok, const std::string & why) {
+      Event e;
+      e.type = EventType::RecoveryResult;
+      e.module = Module::Recovery;
+      e.request_id = request_id;
+      e.success = ok;
+      e.detail = why;
+      post(e);
+    });
+}
+
+// ---- time limits and the gripper while carrying ---------------------------------------------------------
+
+void PlanningMaster::arm_deadline(Module m, double seconds)
+{
+  deadline_armed_ = true;
+  deadline_ = now() + rclcpp::Duration::from_seconds(seconds);
+  deadline_module_ = m;
+  deadline_request_ = sm_->context().request_id;
+}
+
+void PlanningMaster::check_deadline()
+{
+  if (!deadline_armed_ || now() < deadline_) {
+    return;
+  }
+  deadline_armed_ = false;
+  if (deadline_request_ != sm_->context().request_id) {
+    return;
+  }
+  RCLCPP_WARN(get_logger(), "%s timeout in %s", module_name(deadline_module_), mission_state_name(sm_->state()));
+  cancel_all();  // "<module>.timeout: request cancelled" (9.2.1)
+  Event e;
+  e.type = EventType::Timeout;
+  e.module = deadline_module_;
+  e.request_id = deadline_request_;
+  post(e);
+}
+
+void PlanningMaster::watch_grip()
+{
+  const auto s = sm_->state();
+  const bool carrying = sm_->context().holding &&
+    (s == MissionState::PATH_PLANNING || s == MissionState::PATH_TRACKING);
+  if (!carrying || !robot_->gripper_empty()) {
+    grip_empty_since_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+    grip_lost_sent_ = false;
+    return;
+  }
+  if (grip_empty_since_.nanoseconds() == 0) {
+    grip_empty_since_ = now();
+  } else if (!grip_lost_sent_ && (now() - grip_empty_since_).seconds() >= grip_lost_time_) {
+    grip_lost_sent_ = true;
+    Event e;
+    e.type = EventType::GripLost;
+    post(e);
+  }
+}
+
+void PlanningMaster::cancel_all()
+{
+  deadline_armed_ = false;
+  planner_->cancel();
+  tracker_->cancel();
+  search_->cancel();
+  pick_->cancel();
+  place_->cancel();
+  arm_->cancel();
+}
+
+// ---- state line (9.5) and /mission/state ------------------------------------------------------------------
+
+std::string PlanningMaster::state_line() const
+{
+  const auto & c = sm_->context();
+  const auto s = sm_->state();
+  std::ostringstream o;
+  o << "State: " << mission_state_name(s) << " | phase: " << phase_name(c.phase);
+  const auto object_class = [this](int32_t id) {
+      const auto ob = targets_->object(id);
+      return ob ? ob->object_class : std::string("?");
+    };
+  switch (s) {
+    case MissionState::WAIT:
+      o << " | hw: " << hw_state_name(hw_state_);
+      break;
+    case MissionState::SEARCH:
+      o << " | step: " << search_->step() << "/" << search_->total_steps();
+      if (!search_->found().empty()) {
+        o << " | found: " << join(search_->found(), ", ");
+      }
+      break;
+    case MissionState::PATH_PLANNING:
+    case MissionState::PATH_TRACKING:
+      o << " | task: " << task_name(c.task.kind);
+      if (c.task.kind == TaskKind::Object) {
+        o << " | object: " << object_class(c.task.target_id);
+      } else if (c.task.kind == TaskKind::Bin) {
+        const auto b = targets_->bin(c.task.target_id);
+        o << " | bin: " << (b ? b->bin_class : "?");
+      }
+      if (s == MissionState::PATH_TRACKING) {
+        o << " | mode: " << mode_name(tracker_->mode());
+      } else {
+        o << " | attempt: " << static_cast<int>(c.task.attempt) + 1;
+      }
+      break;
+    case MissionState::PICK:
+      o << " | object: " << object_class(c.task.target_id) << " | attempt: "
+        << static_cast<int>(c.grasp_attempts.count(c.task.target_id) ? c.grasp_attempts.at(c.task.target_id) : 0) + 1;
+      break;
+    case MissionState::PLACE: {
+        const auto b = targets_->bin(c.task.target_id);
+        o << " | object: " << object_class(targets_->held_object()) << " | bin: " << (b ? b->bin_class : "?");
+        break;
+      }
+    case MissionState::FAULT:
+      o << " | code: " << (c.fault.code.empty() ? "-" : c.fault.code) << " | in: " << mission_state_name(fault_in_);
+      if (!c.recoverable) {
+        o << " | not recoverable";
+      }
+      break;
+    default:
+      break;
+  }
+  o << " | placed: " << static_cast<int>(c.objects_placed) << "/" << static_cast<int>(c.objects_goal);
+  return o.str();
+}
+
+void PlanningMaster::publish_state(bool force)
+{
+  const auto t = now();
+  if (!force && last_state_pub_.nanoseconds() != 0 && (t - last_state_pub_).seconds() < 1.0 &&
+    sm_->state() == last_published_state_)
+  {
+    return;
+  }
+  const auto & c = sm_->context();
+  MissionState s;
+  s.header.stamp = t;
+  s.state = sm_->state();
+  s.task_kind = static_cast<uint8_t>(c.task.kind);
+  s.target_id = c.task.target_id;
+  s.attempt = c.task.attempt;
+  s.tracking_mode = tracker_->mode();
+  s.phase = static_cast<uint8_t>(c.phase);
+  s.objects_found = static_cast<uint8_t>(std::min<size_t>(targets_->objects_found(), 255));
+  s.objects_placed = c.objects_placed;
+  s.objects_goal = c.objects_goal;
+  s.fault = c.fault;
+  s.recoverable = c.recoverable;
+  s.state_line = state_line();
+  state_pub_->publish(s);
+  last_state_pub_ = t;
+  last_published_state_ = s.state;
+}
+
+}  // namespace logicat_mission

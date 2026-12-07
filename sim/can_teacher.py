@@ -35,7 +35,7 @@ parser.add_argument('--depth-every', type=int, default=0, help='also save aligne
 parser.add_argument('--show', action='store_true')
 parser.add_argument('--near-clip', type=float, default=.04, help='m; hides the D435 body/bracket the lens sits in')
 parser.add_argument('--object', help='sim/assets object instead of the drawn can: ' + ', '.join(
-    ['cola_can', 'coke', 'pokemon_bottle', 'chocoemon', 'matchaemon']))
+    ['coke', 'pokemon_bottle', 'chocoemon', 'matchaemon']))
 parser.add_argument('--gray-floor', action='store_true', help='plain mid-grey floor (no colour randomization)')
 parser.add_argument('--overview', action='store_true', help='also save a third-person view per step (for people)')
 args = parser.parse_args()
@@ -44,6 +44,8 @@ args.output = args.output.resolve()
 
 from isaacsim import SimulationApp
 app = SimulationApp({'headless': not args.show, 'width': 640, 'height': 480})
+import carb
+carb.settings.get_settings().set('/rtx/raytracing/fractionalCutoutOpacity', True)  # 반투명 칸막이를 반사가 아니라 비침으로 그린다
 import omni.replicator.core as rep
 import omni.timeline
 import omni.usd

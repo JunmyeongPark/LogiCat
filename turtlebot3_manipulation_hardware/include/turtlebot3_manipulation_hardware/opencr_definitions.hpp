@@ -76,8 +76,6 @@ namespace joints
 {
 constexpr int32_t MIN_TICK = 0;
 constexpr int32_t MAX_TICK = 4096;
-// Profile Velocity for the start-up move to home_pose [0.229 rpm]: 20 = 4.6 rpm = 0.48 rad/s (normal 500 = 12 rad/s).
-constexpr int32_t HOME_PROFILE_VELOCITY = 20;
 
 constexpr double MIN_RADIAN = -M_PI;
 constexpr double MAX_RADIAN = M_PI;

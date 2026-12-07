@@ -80,7 +80,6 @@ def smooth(t):
 # fingers may close on (bottle: below the shoulder, not the cap); None = the asset's own height (crushed cokes differ).
 # The jaws close across the radial direction, so a carton is turned to put its 35 mm side between them.
 OBJECTS = {
-    'cola_can': dict(usd=['cola_can/can.usda'], cls='can', mass=.010, body_top=None, spin='random'),
     'coke': dict(usd=[f'coke/coke_{i}.usda' for i in range(6)], cls='can', mass=.010, body_top=None, spin='random'),
     'pokemon_bottle': dict(usd=['pokemon_bottle/bottle.usda'], cls='bottle', mass=.033, body_top=.125, spin='random'),
     'chocoemon': dict(usd=['chocoemon/carton.usda'], cls='carton', mass=.010, body_top=None, spin='radial'),

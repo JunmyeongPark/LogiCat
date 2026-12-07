@@ -19,14 +19,15 @@ latest = {"jpg": None}
 cond = threading.Condition()
 
 
-def on_image(msg, quality):
+def on_image(msg, quality, crosshair=True):
     img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, -1)
     if msg.encoding == "rgb8":
         img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
     img = img.copy()
     h, w = img.shape[:2]
-    cv2.line(img, (w // 2 - 15, h // 2), (w // 2 + 15, h // 2), (0, 255, 0), 1)
-    cv2.line(img, (w // 2, h // 2 - 15), (w // 2, h // 2 + 15), (0, 255, 0), 1)
+    if crosshair:
+        cv2.line(img, (w // 2 - 15, h // 2), (w // 2 + 15, h // 2), (0, 255, 0), 1)
+        cv2.line(img, (w // 2, h // 2 - 15), (w // 2, h // 2 + 15), (0, 255, 0), 1)
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if ok:
         with cond:
@@ -69,10 +70,11 @@ def main():
     ap.add_argument("--topic", default="/camera/color/image_raw")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--quality", type=int, default=80)
+    ap.add_argument("--no-crosshair", action="store_true", help="clean frames (dataset recording)")
     a = ap.parse_args()
     rclpy.init()
     node = rclpy.create_node("wrist_cam_mjpeg")
-    node.create_subscription(Image, a.topic, lambda m: on_image(m, a.quality), qos_profile_sensor_data)
+    node.create_subscription(Image, a.topic, lambda m: on_image(m, a.quality, not a.no_crosshair), qos_profile_sensor_data)
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever, daemon=True).start()
     print(f"serving {a.topic} on http://0.0.0.0:{a.port}/", flush=True)
     rclpy.spin(node)

@@ -1,0 +1,30 @@
+# explore_lite (vendor/m-explore-ros2 326cf8a) on top of slam_navigation.launch.py (Cartographer + Nav2).
+# Pass this file only to the explore_lite node; `/**` matches whatever name it is launched with.
+# Set use_sim_time on the command line or in the launch file (true for Isaac).
+/**:
+  ros__parameters:
+    robot_base_frame: base_link          # same as Nav2 robot_base_frame
+    # Input map. explore_lite counts only the value 0 as free space:
+    #  - /map from Cartographer: free cells are 1-64, never 0, so no frontier is ever found.
+    #  - /global_costmap/costmap: walls are inflated by 0.7 m, so cells near walls are nonzero and
+    #    corridors narrower than about 1.4 m have no free cells; their frontiers are missed.
+    #  - /global_costmap/static_layer (used): the static layer's own output, i.e. the Cartographer map
+    #    as 0/100/-1 (lethal_cost_threshold 65) without inflation. Full map at the global costmap
+    #    publish_frequency (1 Hz), RELIABLE + TRANSIENT_LOCAL.
+    costmap_topic: /global_costmap/static_layer
+    costmap_updates_topic: /global_costmap/static_layer_updates  # silent while always_send_full_costmap is true
+    visualize: true                      # explore/frontiers markers for RViz
+    planner_frequency: 0.25              # Hz (every 4 s; was 0.5). The input map arrives at 1 Hz. On the slow real
+                                         # robot a 2 s replan kept switching goals while the robot turned.
+    progress_timeout: 30.0               # s without progress toward a frontier -> blacklist it
+    # cost = potential_scale * min_distance[m] * resolution - gain_scale * size[cells] * resolution
+    #      = 1.0 * distance[m] - 1.0 * frontier length[m]: potential_scale = 1.0 / resolution, so 33.3 at
+    #        the 0.03 m map (50.0 at 0.02 m, 20.0 at 0.05 m, validated in Isaac; upstream 3.0 gave 0.15 * distance -
+    #        length: a long frontier anywhere beat a short one nearby; 19.8-30 m paths in the Project 3
+    #        map). Change it together with the map resolution. min_distance is straight-line, not path.
+    potential_scale: 33.3
+    orientation_scale: 0.0               # declared by explore_lite but not used in its cost
+    gain_scale: 1.0                      # weight on frontier size
+    transform_tolerance: 0.3
+    min_frontier_size: 0.35              # m; the robot is 0.32 m wide (upstream example: 0.75)
+    return_to_init: false                # what happens after exploration is the manager's decision

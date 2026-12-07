@@ -26,6 +26,7 @@ from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PathJoinSubstitution
 
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -50,6 +51,9 @@ def generate_launch_description():
             ' ',
             'use_fake_hardware:=',
             'true',
+            ' ',
+            'wrist_d435:=',
+            LaunchConfiguration('wrist_d435'),
         ]
     )
 
@@ -68,6 +72,11 @@ def generate_launch_description():
             description='Prefix of the joint and link names'),
 
         DeclareLaunchArgument(
+            'wrist_d435',
+            default_value='true',
+            description='D435 on the wrist bracket (true) or the old body-front mount (false)'),
+
+        DeclareLaunchArgument(
             'use_gui',
             default_value='true',
             description='Run joint state publisher gui node'),
@@ -75,8 +84,15 @@ def generate_launch_description():
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
-            parameters=[{'robot_description': urdf_file}],
+            parameters=[{'robot_description': ParameterValue(urdf_file, value_type=str)}],
+            remappings=[('joint_states', 'joint_states_full')],
             output='screen'),
+
+        Node(
+            package='turtlebot3_manipulation_description',
+            executable='gripper_linkage_state.py',
+            parameters=[{'prefix': prefix}],
+            respawn=True),
 
         Node(
             package='rviz2',

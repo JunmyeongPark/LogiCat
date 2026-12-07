@@ -1,0 +1,14 @@
+# planning_master search module: arm scan in the observation pose, base standing still.
+# Goal
+float32[] joint1_angles        # scan steps [rad], e.g. -60..+60 deg; empty = module default
+bool detect_bins               # also look for recycle bins (bins not in the config file)
+---
+# Result
+FloorObject[] objects          # new or updated objects, map frame
+RecycleBin[] bins              # detected bins, map frame
+FaultCode fault                # F10 nothing found, F11 class unclear, F12 camera pose invalid, or ""
+---
+# Feedback
+uint8 step                     # 1-based
+uint8 total_steps
+string[] found_classes         # classes seen so far in this scan

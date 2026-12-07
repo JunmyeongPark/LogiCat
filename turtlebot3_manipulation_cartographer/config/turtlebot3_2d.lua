@@ -35,7 +35,9 @@ options = {
   num_point_clouds = 0,
   lookup_transform_timeout_sec = 0.2,
   submap_publish_period_sec = 0.3,
-  pose_publish_period_sec = 5e-3,
+  -- map -> odom rate. 50 Hz (was 200 Hz): on the real robot this TF crosses Wi-Fi to Nav2 on the Pi, and the
+  -- consumers (Nav2 at 20 Hz, collision monitor, explore) do not need more. 2026-12-02 bags carried it at 190 Hz.
+  pose_publish_period_sec = 20e-3,
   trajectory_publish_period_sec = 30e-3,
   rangefinder_sampling_ratio = 1.,
   odometry_sampling_ratio = 1.,
@@ -49,6 +51,10 @@ MAP_BUILDER.use_trajectory_builder_2d = true
 TRAJECTORY_BUILDER_2D.min_range = 0.12
 TRAJECTORY_BUILDER_2D.max_range = 3.5
 TRAJECTORY_BUILDER_2D.missing_data_ray_length = 3.
+-- 3 cm submap cells (default 0.05; 2 cm left thin partitions weak and noisy on the real robot). Keep /map (cartographer.launch.py resolution) and the Nav2 costmaps
+-- (nav2.yaml) at the same value. LDS-03 rays are 0.9 deg apart, so beyond about 1.9 m (3 cm cells) one scan leaves
+-- cells between rays unobserved until the robot moves or turns.
+TRAJECTORY_BUILDER_2D.submaps.grid_options_2d.resolution = 0.03
 TRAJECTORY_BUILDER_2D.use_imu_data = false
 TRAJECTORY_BUILDER_2D.use_online_correlative_scan_matching = true
 TRAJECTORY_BUILDER_2D.motion_filter.max_angle_radians = math.rad(0.1)

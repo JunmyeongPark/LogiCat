@@ -194,7 +194,8 @@ def main():
                 label = f"{a.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
                 print(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
                       + "  (vlm " + " ".join(f"{v:.2f}" for v in vlm[i]) + ", shape " + " ".join(f"{v:.1f}" for v in shape_L[i]) + ")"
-                      + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}")
+                      + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}"
+                      + f"  long_axis_camera {o['long_axis_camera']}")
                 cv2.imwrite(str(a.save_dir / f"{k:03d}_{i}_{a.classes[c]}.jpg"), cv2.cvtColor(crops[i], cv2.COLOR_RGB2BGR))
                 x1, y1, x2, y2 = o["bbox"]
                 cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)

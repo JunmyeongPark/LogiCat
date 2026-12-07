@@ -36,15 +36,18 @@ https://github.com/ROBOTIS-GIT/turtlebot3/blob/kinetic-devel/turtlebot3_descript
       </geometry>
     </collision>
 
+    <!-- 12-02 무게: 로봇 전체 실측 2.55 kg - 팔 650 - 카메라 71 - 브라켓 13 - 바퀴/캐스터/라이다 = 1.707 kg (원래 1.3729).
+         관성은 같은 비율. 무게중심은 안 잰 값이라 그대로 (아래).
+         Mass centre at the middle of the base box (same as the collision box), not on the wheel axle.
+         Upstream put it at the axle (0 0 0); with the arm and front camera the whole-robot centre then
+         sat ahead of the axle and the simulated base tipped about 8.5 deg onto its front edge.
+         Inertials are used only by the simulator (not by the hardware driver or MoveIt). -->
     <inertial>
-      <!-- ROBOTIS upstream puts this COM on the wheel axle (0 0 0), which leaves the
-           whole robot's COM ahead of the wheels with no front support, so it tips forward.
-           Use the base mesh/collision centre instead (estimate, not a measured value). -->
       <origin xyz="-0.064 0 0.047" rpy="0 0 0"/>
-      <mass value="1.3729096e+00"/>
-      <inertia ixx="8.7002718e-03" ixy="-4.7576583e-05" ixz="1.1160499e-04"
-               iyy="8.6195418e-03" iyz="-3.5422299e-06"
-               izz="1.4612727e-02" />
+      <mass value="1.707"/>
+      <inertia ixx="1.0817438e-02" ixy="-5.9154097e-05" ixz="1.3876348e-04"
+               iyy="1.0717062e-02" iyz="-4.4042131e-06"
+               izz="1.8168658e-02" />
     </inertial>
   </link>
 
@@ -169,20 +172,41 @@ https://github.com/ROBOTIS-GIT/turtlebot3/blob/kinetic-devel/turtlebot3_descript
   <joint name="${prefix}scan_joint" type="fixed">
     <parent link="${prefix}base_link"/>
     <child link="${prefix}base_scan"/>
-    <origin xyz="-0.024 0 0.122" rpy="0 0 0"/>
+    <!-- 12-02 자로 잼: 라이다 가운데가 바퀴축 뒤 30 mm (전 24), 윗면이 바닥에서 150 mm (모델 149). 빛이 나가는 높이는
+         검은 렌즈 부분 (136~149 mm) 의 가운데 142.5 mm (전 132). 캔 (134 mm) 은 이 빛보다 낮아서 라이다에 안 보임 -->
+    <origin xyz="-0.030 0 0.1325" rpy="0 0 0"/>
   </joint>
 
   <link name="${prefix}base_scan">
+    <!-- LDS-03 visual (team mesh, origin at the housing bottom); bottom kept where the old 34 mm box sat -->
     <visual>
-      <origin xyz="0 0 0.0" rpy="0 0 0"/>
-      <geometry>
-        <box size="0.0397 0.0547 0.034"/>
-      </geometry>
-      <material name="dark"/>
+      <origin xyz="0 0 -0.0275" rpy="0 0 0"/>
+      <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/lidar/lds03_body.obj"/></geometry>
+      <material name="lds03_body"><color rgba="0.22 0.23 0.25 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0275" rpy="0 0 0"/>
+      <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/lidar/lds03_optics.obj"/></geometry>
+      <material name="lds03_optics"><color rgba="0.08 0.09 0.11 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0275" rpy="0 0 0"/>
+      <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/lidar/lds03_mount_left.obj"/></geometry>
+      <material name="lds03_mount"><color rgba="0.23 0.24 0.26 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0275" rpy="0 0 0"/>
+      <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/lidar/lds03_mount_right.obj"/></geometry>
+      <material name="lds03_mount"><color rgba="0.23 0.24 0.26 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0275" rpy="0 0 0"/>
+      <geometry><mesh filename="package://turtlebot3_manipulation_description/meshes/lidar/lds03_mount_single.obj"/></geometry>
+      <material name="lds03_mount"><color rgba="0.23 0.24 0.26 1"/></material>
     </visual>
 
     <collision>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="0 0 -0.0105" rpy="0 0 0"/>
       <geometry>
         <box size="0.0397 0.0547 0.034"/>
       </geometry>
@@ -190,7 +214,7 @@ https://github.com/ROBOTIS-GIT/turtlebot3/blob/kinetic-devel/turtlebot3_descript
 
     <inertial>
       <mass value="0.042" />
-      <origin xyz="0 0 0" />
+      <origin xyz="0 0 -0.0105" />
       <inertia ixx="0.00001452" ixy="0.0" ixz="0.0"
                iyy="0.00000956" iyz="0.0"
                izz="0.00001599" />

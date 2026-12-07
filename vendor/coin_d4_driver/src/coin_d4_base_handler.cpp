@@ -19,6 +19,7 @@
 #include <string>
 
 #include "coin_d4_driver/coin_d4_base_handler.hpp"
+#include "coin_d4_driver/lidar_sdk/timer.hpp"
 
 namespace
 {
@@ -320,6 +321,38 @@ void CoinD4BaseHandler::activate_publish_thread()
             } else {
               scan_msg->ranges[i] = scan.points[i].range;
               scan_msg->intensities[i] = scan.points[i].intensity;
+            }
+          }
+
+          // LogiCat local change (2026-12-01): publish the returns oldest first, stamped with the time of
+          // the first one. scan.points runs from the newest return to the oldest (parse_lidar_serial_data
+          // walks the node buffer backwards so that the angle grows counter-clockwise), and the header
+          // carried the publish time, after the last return. Consumers such as Cartographer's per-point
+          // motion compensation take header.stamp as the time of ranges[0] and add i * time_increment, so
+          // every return was placed 0.1-0.2 s late and the compensation ran backwards while the robot
+          // turned (doubled walls, bent corners in the real map). Each beam keeps its direction: the angles
+          // now run clockwise (negative angle_increment) from angle_min down to angle_max = 0.
+          // The reverse:=true path is left as it was.
+          const size_t n = scan.points.size();
+          if (!lidar_general_info_.reverse && n > 1) {
+            for (size_t i = 0; i < n; i++) {
+              scan_msg->ranges[i] = scan.points[n - 1 - i].range;
+              scan_msg->intensities[i] = scan.points[n - 1 - i].intensity;
+            }
+            const double inc = scan.config.angle_increment;
+            scan_msg->angle_min = static_cast<float>((n - 1) * inc);
+            scan_msg->angle_max = 0.0f;
+            scan_msg->angle_increment = static_cast<float>(-inc);
+            // scan.stamp is the revolution start from the SDK's getTime(), which (HAS_CLOCK_GETTIME is not
+            // defined) reads CLOCK_MONOTONIC, not ROS time: measure the first return's age on that clock and
+            // subtract it from the node time. The first published return is node 1, one time_increment
+            // after the revolution start.
+            const rclcpp::Time now = get_node_time();
+            const int64_t first_mono_ns = static_cast<int64_t>(scan.stamp) +
+              static_cast<int64_t>(scan.config.time_increment * 1e9);
+            const int64_t age_ns = static_cast<int64_t>(getTime()) - first_mono_ns;
+            if (scan.stamp > 0 && age_ns >= 0 && age_ns < 1000000000LL) {  // else keep the publish time
+              scan_msg->header.stamp = rclcpp::Time(now.nanoseconds() - age_ns, now.get_clock_type());
             }
           }
 

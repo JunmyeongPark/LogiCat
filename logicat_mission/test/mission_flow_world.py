@@ -1,0 +1,1087 @@
+#!/usr/bin/env python3
+"""Whole-mission check of the real mission_node on a virtual maze (docs/mission-flow.md).
+
+Starts mission_node (config/mission.yaml + scenario overrides) and robot_state_publisher (real URDF, robot:=team),
+and plays everything around them, so no ros2_control or Nav2 is needed:
+  - map -> odom -> base_footprint TF and /odom (the robot pose), /map (SLAM map: walls, boxes, bins)
+  - arm / gripper FollowJointTrajectory servers and /joint_states, controller_manager list/switch services
+  - Nav2: compute_path_to_pose (A* around walls, boxes and /floor_objects/obstacles), is_path_valid,
+    follow_path (with the collision monitor's stop: /cmd_vel_nav moves, /cmd_vel zero), backup, spin
+  - /detect: objects and bin AprilTags projected with the real camera TF (colour 69 x 42 deg, closed-jaw corner
+    hidden, walls hide), floor plane from the TF
+  - /execute_pick, /execute_place (bins and the floor put-down)
+Floor objects are not in /map (below the LiDAR); driving over one that was never recorded is counted as a bump.
+
+    python3 mission_flow_world.py --scenario normal|corridor|hidden|swap|dynamic|miss|all [--timeout 600]
+
+Exits 0 when every scenario ends DONE with 3 placed and back home, 1 otherwise. Domain 88, localhost only.
+"""
+import argparse
+import heapq
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import rclpy
+import yaml
+from builtin_interfaces.msg import Duration
+from control_msgs.action import FollowJointTrajectory
+from controller_manager_msgs.msg import ControllerState
+from controller_manager_msgs.srv import ListControllers, SwitchController
+from geometry_msgs.msg import Point, PoseStamped, TransformStamped
+from logicat_interfaces.action import Detect, ExecutePick, ExecutePlace
+from logicat_interfaces.msg import Detection, FaultCode, HwState, MissionEvent, MissionState
+from nav2_msgs.action import BackUp, ComputePathToPose, FollowPath, Spin
+from nav2_msgs.srv import IsPathValid
+from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import JointState, PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformListener
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+STATES = {0: 'WAIT', 1: 'SEARCH', 2: 'PATH_PLANNING', 3: 'PATH_TRACKING', 4: 'PICK', 5: 'PLACE', 6: 'FAULT', 7: 'DONE'}
+BIN_OF = {'can': 'can', 'bottle': 'plastic', 'carton': 'paper'}
+RES = 0.03
+INSCRIBED = 0.158
+FOOT = (-0.21, 0.10, 0.158)        # nav2.yaml footprint: x back, x front, half width
+OBJ_R = 0.05
+SPEED, TURN = 0.20, 1.0            # m/s, rad/s (follow_path: 0.20 m/s, Approach 0.06 m/s)
+HFOV, VFOV = math.radians(34.5), math.radians(21.0)
+TAG_Z, TAG_RANGE = 0.083, 0.6     # AprilTag: front face centre height; read only from the front, this close
+
+# ---- worlds (2.0 x 2.3 m maze, start bottom left, bins along the top wall) ---------------------------------------
+# (material, tag id, x, y, yaw the robot faces to place [deg]); bins are 0.2 x 0.2 m unless the world says bin_size
+BINS = [('can', 0, 0.45, 2.15, 90.0), ('plastic', 1, 1.0, 2.15, 90.0), ('paper', 2, 1.55, 2.15, 90.0)]
+WORLDS = {
+    'normal': dict(walls=[(0.0, 1.05, 1.35, 1.10), (0.80, 0.30, 1.005, 0.37), (0.30, 1.50, 0.37, 1.705)],
+                   objects=[('can', 1.40, 0.55, 0.13), ('bottle', 1.75, 1.40, 0.18), ('carton', 0.80, 1.55, 0.12)],
+                   route=[(1.10, 0.60, 0.0), (1.65, 0.90, 90.0), (1.00, 1.55, 90.0)]),
+    'corridor': dict(walls=[(0.0, 1.05, 1.50, 1.10), (1.95, 1.05, 2.0, 1.10), (0.80, 0.30, 1.005, 0.37)],
+                     objects=[('can', 1.30, 0.55, 0.13), ('carton', 1.725, 1.075, 0.12), ('bottle', 0.60, 1.70, 0.18)],
+                     route=[(1.30, 0.75, 90.0), (1.72, 0.70, 90.0), (1.72, 1.45, 90.0), (1.00, 1.70, 90.0)]),
+    'hidden': dict(walls=[(0.0, 1.05, 1.35, 1.10), (0.80, 0.0, 0.85, 0.55), (0.05, 0.55, 0.255, 0.62)],
+                   objects=[('can', 1.40, 0.45, 0.13), ('carton', 1.70, 1.50, 0.12), ('bottle', 0.25, 0.30, 0.18)],
+                   route=[(1.10, 0.60, 0.0), (1.65, 0.90, 90.0), (1.00, 1.55, 90.0)], start=(1.20, 0.25, 90.0)),
+    'swap': dict(walls=[(0.0, 1.05, 1.50, 1.10), (1.95, 1.05, 2.0, 1.10), (0.80, 0.30, 1.005, 0.37)],
+                 objects=[('can', 0.70, 0.75, 0.13), ('bottle', 1.25, 0.80, 0.18), ('carton', 1.725, 1.075, 0.12)],
+                 route=[(0.75, 0.50, 0.0), (1.40, 0.55, 34.0), (1.72, 1.45, 90.0), (1.00, 1.70, 90.0)],
+                 start=(0.30, 0.30, 17.0)),
+}
+# The scanned arena (sim/assets/arena_clean/layout.yaml, maps/arena_clean) shifted by ARENA_OFFSET into this grid:
+# outer fence 1.888 x 2.2 m, two wall stubs, bins along the north fence, two standing 20.5 x 7 cm boxes.
+ARENA_OFFSET = (1.30, 1.68)
+
+
+def _arena():
+    ox, oy = ARENA_OFFSET
+    seg = [((-1.225, -1.605), (0.663, -1.605)), ((0.663, -1.605), (0.663, 0.595)), ((0.663, 0.595), (-1.225, 0.595)),
+           ((-1.225, 0.595), (-1.225, -1.605)), ((-1.225, -0.865), (-0.81, -0.865)), ((0.663, -0.115), (0.227, -0.115))]
+    walls = [(min(a[0], b[0]) + ox - 0.015, min(a[1], b[1]) + oy - 0.015, max(a[0], b[0]) + ox + 0.015,
+              max(a[1], b[1]) + oy + 0.015) for a, b in seg]
+    boxes = [(1.05 - 0.1025, 0.93 - 0.035, 1.05 + 0.1025, 0.93 + 0.035), (0.65 - 0.035, 1.73 - 0.1025, 0.65 + 0.035, 1.73 + 0.1025)]
+    return dict(walls=walls + boxes, boxes=boxes, arena=True,
+                bins=[('can', 0, 0.45, 2.10, 90.0), ('plastic', 1, 1.00, 2.10, 90.0), ('paper', 2, 1.55, 2.10, 90.0)],
+                objects=[('can', 1.60, 0.48, 0.13), ('bottle', 0.70, 1.28, 0.18), ('carton', 1.70, 1.73, 0.12)],
+                route=[(1.00, 0.45, 30.0), (1.20, 1.25, 90.0), (1.00, 1.65, 90.0)], start=(0.35, 0.33, 0.0))
+
+
+WORLDS['arena'] = _arena()
+
+# Project 3 maze drawn from the plan (branch claude/map-239457, sim/assets/arena_p3/layout.yaml, maps/arena_p3):
+# 2.25 x 1.9 m, stubs I1 (south) and I2 (north), bins on the east wall with the opening to the west, the three
+# pickup spots of the plan for the objects, two standing 20.5 x 7 cm boxes. Same frame as the layout (offset 0).
+P3_DIR = REPO / '.claude/worktrees/map-239457/sim/assets/arena_p3'
+
+
+def place_boxes(walls, size, keep_clear, reach, start, n, seed):
+    """n standing 20.5 x 7 cm boxes at random (fixed seed): off walls, keep_clear points and each other, and only
+    where the robot (inscribed radius + 2 cm) can still get from the start to every point of `reach`."""
+    import random
+    rng = random.Random(seed)
+    nx, ny = int(math.ceil(size[0] / RES)), int(math.ceil(size[1] / RES))
+
+    def connected(rects):
+        r = INSCRIBED + 0.02
+        n_ = int(math.ceil(r / RES))
+        blocked = bytearray(nx * ny)
+        for cy in range(ny):
+            for cx in range(nx):
+                x, y = (cx + 0.5) * RES, (cy + 0.5) * RES
+                if cx in (0, nx - 1) or cy in (0, ny - 1) or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in rects):
+                    for ddy in range(-n_, n_ + 1):
+                        for ddx in range(-n_, n_ + 1):
+                            ax, ay = cx + ddx, cy + ddy
+                            if 0 <= ax < nx and 0 <= ay < ny and math.hypot(ddx, ddy) * RES <= r:
+                                blocked[ay * nx + ax] = 1
+        s0 = (int(start[0] // RES), int(start[1] // RES))
+        seen, todo = {s0}, [s0]
+        while todo:
+            cx, cy = todo.pop()
+            for ddx, ddy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                c = (cx + ddx, cy + ddy)
+                if 0 <= c[0] < nx and 0 <= c[1] < ny and c not in seen and not blocked[c[1] * nx + c[0]]:
+                    seen.add(c)
+                    todo.append(c)
+        return all(any((int((px + ddx * RES) // RES), int((py + ddy * RES) // RES)) in seen
+                       for ddx in range(-8, 9) for ddy in range(-8, 9)) for px, py in reach)
+    boxes = []
+    for _ in range(2000):
+        if len(boxes) == n:
+            break
+        cx, cy = rng.uniform(0.25, size[0] - 0.35), rng.uniform(0.25, size[1] - 0.25)
+        hx, hy = (0.1025, 0.035) if rng.random() < 0.5 else (0.035, 0.1025)
+        b = (cx - hx, cy - hy, cx + hx, cy + hy)
+
+        def gap(r, x, y):   # distance from a point to a rectangle
+            return math.hypot(max(r[0] - x, 0, x - r[2]), max(r[1] - y, 0, y - r[3]))
+        if any(gap(b, px, py) < d for px, py, d in keep_clear):
+            continue
+        if any(not (b[2] + 0.05 < w[0] or w[2] + 0.05 < b[0] or b[3] + 0.05 < w[1] or w[3] + 0.05 < b[1])
+               for w in walls + boxes):
+            continue
+        if connected(walls + boxes + [b]):
+            boxes.append(b)
+    return boxes
+
+
+def _p3(seed, objects=None):
+    seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
+           ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
+    walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
+             for a, b in seg]
+    bins = [('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)]
+    objects = objects or [('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)]
+    route = [(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)]
+    start = (0.55, 0.55, 0.0)
+    fronts = [(b[2] - 0.40, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
+    keep = ([(o[1], o[2], 0.30) for o in objects] + [(x, y, 0.30) for x, y in fronts] +
+            [(b[2], b[3], 0.35) for b in bins] + [(start[0], start[1], 0.40)] + [(r[0], r[1], 0.30) for r in route])
+    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, 5, seed)
+    return dict(walls=walls + boxes, boxes=boxes, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
+                draw_bins=False, bin_size=(0.196, 0.246), bins=bins, objects=objects, route=route, start=start)
+
+
+WORLDS['p3'] = _p3('p3')
+WORLDS['p3_dynamic'] = dict(_p3('p3_dynamic'), dynamic='ahead')   # a box appears across the path while driving (K14)
+WORLDS['p3_miss'] = dict(_p3('p3_miss'), miss=True)              # the first grasp of each object misses (C8)
+# the bottle in the north-west corner behind I2: not seen from the start or the route, found by exploring (E1)
+WORLDS['p3_hidden'] = _p3('p3_hidden', [('can', 0.80, 0.95, 0.13), ('bottle', 0.35, 1.75, 0.18),
+                                         ('carton', 1.35, 0.79, 0.12)])
+WORLDS['dynamic'] = dict(WORLDS['normal'], dynamic=(1.30, 0.72, 1.505, 0.79, 1.2))  # box appears on the 2nd drive, 0.3 s in
+WORLDS['miss'] = dict(WORLDS['normal'], miss=True)
+
+
+def yaw_q(yaw):
+    return (0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
+
+
+def q_yaw(q):
+    return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+
+def rot(q, v, inverse=False):
+    w, x, y, z = q.w, (-q.x if inverse else q.x), (-q.y if inverse else q.y), (-q.z if inverse else q.z)
+    tx, ty, tz = 2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])
+    return (v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx))
+
+
+class World(Node):
+    def __init__(self, name, spec):
+        super().__init__('mission_flow_world')
+        self.name, self.spec = name, spec
+        self.lock = threading.RLock()
+        sx, sy, syaw = spec.get('start', (0.30, 0.30, 0.0))
+        self.pose = [sx, sy, math.radians(syaw)]
+        self.twist = (0.0, 0.0)
+        self.objects = {f'o{i}': dict(cls=c, x=x, y=y, h=h, state='floor')
+                        for i, (c, x, y, h) in enumerate(spec['objects'])}
+        self.walls = list(spec['walls'])
+        self.dynamic = None              # (x0, y0, x1, y1) once the box has appeared (LiDAR sees it, map does not)
+        self.held, self.bumped, self.missed = None, set(), set()
+        self.floor_obstacles = []        # /floor_objects/obstacles points (map)
+        self.joints = {'joint1': 0.0, 'joint2': -1.0, 'joint3': 0.7, 'joint4': 0.3, 'gripper_left_joint': -0.010}
+        self.follow_goal = 0
+        self.drives = 0
+        self.events, self.mission, self.hw = [], None, None
+        cb = ReentrantCallbackGroup()
+        w, h = spec.get('size', (2.0, 2.3))
+        self.nx, self.ny = int(math.ceil(w / RES)), int(math.ceil(h / RES))
+        self.bins = spec.get('bins', BINS)
+        self.static_occ = self.rasterize(self.walls, bins=True)
+
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.tf_pub = self.create_publisher(TFMessage, '/tf', 50)
+        self.tf_static_pub = self.create_publisher(TFMessage, '/tf_static', latched)
+        self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
+        self.js_pub = self.create_publisher(JointState, '/joint_states', 10)
+        self.map_pub = self.create_publisher(OccupancyGrid, '/map', latched)
+        self.cmd_nav = self.create_publisher(__import__('geometry_msgs.msg', fromlist=['TwistStamped']).TwistStamped,
+                                             '/cmd_vel_nav', 10)
+        self.cmd_out = self.create_publisher(__import__('geometry_msgs.msg', fromlist=['TwistStamped']).TwistStamped,
+                                             '/cmd_vel', 10)
+        self.create_timer(0.05, self.publish_state)
+        self.world_pub = self.create_publisher(String, '/world/objects', 10)   # for sim/view_mission.py
+        self.create_timer(0.2, self.publish_world)
+        self.tf = Buffer()
+        self.tf_listener = TransformListener(self.tf, self)
+        self.publish_static()
+        self.publish_map()
+
+        ActionServer(self, ComputePathToPose, '/compute_path_to_pose', self.compute_path, callback_group=cb)
+        self.create_service(IsPathValid, '/is_path_valid', self.is_path_valid, callback_group=cb)
+        ActionServer(self, FollowPath, '/follow_path', self.follow_path, callback_group=cb,
+                     goal_callback=self.accept_follow, cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, BackUp, '/backup', self.backup, callback_group=cb,
+                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, Spin, '/spin', self.spin, callback_group=cb, cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, Detect, '/detect', self.detect, callback_group=cb,
+                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, ExecutePick, '/execute_pick', self.execute_pick, callback_group=cb,
+                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, ExecutePlace, '/execute_place', self.execute_place, callback_group=cb,
+                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        for ctrl, names in (('arm_controller', ['joint1', 'joint2', 'joint3', 'joint4']),
+                            ('gripper_controller', ['gripper_left_joint'])):
+            ActionServer(self, FollowJointTrajectory, f'/{ctrl}/follow_joint_trajectory',
+                         lambda gh, n=names: self.trajectory(gh, n), callback_group=cb,
+                         cancel_callback=lambda g: CancelResponse.ACCEPT)
+        self.create_service(ListControllers, '/controller_manager/list_controllers', self.list_controllers,
+                            callback_group=cb)
+        self.create_service(SwitchController, '/controller_manager/switch_controller',
+                            lambda req, res: setattr(res, 'ok', True) or res, callback_group=cb)
+        self.create_subscription(PointCloud2, '/floor_objects/obstacles', self.on_obstacles, 1, callback_group=cb)
+        self.create_subscription(MissionEvent, '/mission/events', self.on_event, 50, callback_group=cb)
+        self.create_subscription(MissionState, '/mission/state', lambda m: setattr(self, 'mission', m), latched,
+                                 callback_group=cb)
+        self.create_subscription(HwState, '/hw/state', lambda m: setattr(self, 'hw', m), latched, callback_group=cb)
+        self.hw_start = self.create_client(Trigger, '/hw/start', callback_group=cb)
+
+    # ---- grid ------------------------------------------------------------------------------------------------
+    def rasterize(self, walls, bins):
+        occ = bytearray(self.nx * self.ny)
+        for cy in range(self.ny):
+            for cx in range(self.nx):
+                x, y = (cx + 0.5) * RES, (cy + 0.5) * RES
+                o = cx in (0, self.nx - 1) or cy in (0, self.ny - 1)
+                o = o or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in walls)
+                o = o or (bins and any(self.in_bin(x, y, b) for b in self.bins))
+                occ[cy * self.nx + cx] = o
+        return occ
+
+    def in_bin(self, x, y, b):
+        sx, sy = self.spec.get('bin_size', (0.2, 0.2))   # depth along the facing direction, width across it
+        c, s_ = math.cos(math.radians(b[4])), math.sin(math.radians(b[4]))
+        f, l = c * (x - b[2]) + s_ * (y - b[3]), -s_ * (x - b[2]) + c * (y - b[3])
+        return abs(f) <= sx / 2 and abs(l) <= sy / 2
+
+    def tag_point(self, b):   # front face centre, toward the robot
+        d = self.spec.get('bin_size', (0.2, 0.2))[0] / 2 + 0.002
+        return b[2] - d * math.cos(math.radians(b[4])), b[3] - d * math.sin(math.radians(b[4]))
+
+    def occupied(self, x, y, lidar=True):
+        cx, cy = int(x // RES), int(y // RES)
+        if cx < 0 or cy < 0 or cx >= self.nx or cy >= self.ny or self.static_occ[cy * self.nx + cx]:
+            return True
+        d = self.dynamic
+        return bool(lidar and d and d[0] <= x <= d[2] and d[1] <= y <= d[3])
+
+    def footprint_hits(self, x, y, yaw, objects=True, margin=0.0):
+        c, s = math.cos(yaw), math.sin(yaw)
+        fx = FOOT[0] - margin
+        while fx <= FOOT[1] + margin + 1e-9:
+            fy = -FOOT[2] - margin
+            while fy <= FOOT[2] + margin + 1e-9:
+                px, py = x + c * fx - s * fy, y + s * fx + c * fy
+                if self.occupied(px, py):
+                    return True
+                if objects and any(math.hypot(ox - px, oy - py) < 0.02 for ox, oy in self.floor_obstacles):
+                    return True
+                fy += RES / 2
+            fx += RES / 2
+        return False
+
+    def publish_map(self):
+        m = OccupancyGrid()
+        m.header.frame_id = 'map'
+        m.info.resolution = RES
+        m.info.width, m.info.height = self.nx, self.ny
+        m.info.origin.orientation.w = 1.0
+        m.data = [100 if v else 0 for v in self.static_occ]
+        self.map_pub.publish(m)
+
+    def on_obstacles(self, msg):
+        self.floor_obstacles = [(p[0], p[1]) for p in point_cloud2.read_points(msg, field_names=('x', 'y'), skip_nans=True)]
+
+    # ---- robot state ----------------------------------------------------------------------------------------
+    def publish_static(self):
+        t = TransformStamped()   # the RealSense driver publishes this on the robot (catalog colour lens offset)
+        t.header.frame_id = 'camera_link'
+        t.child_frame_id = 'camera_color_optical_frame'
+        t.transform.translation.y = 0.015
+        t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w = -0.5, 0.5, -0.5, 0.5
+        self.tf_static_pub.publish(TFMessage(transforms=[t]))
+
+    def publish_state(self):
+        now = self.get_clock().now().to_msg()
+        with self.lock:
+            x, y, yaw = self.pose
+            v, w = self.twist
+            joints = dict(self.joints)
+        a = TransformStamped()
+        a.header.stamp, a.header.frame_id, a.child_frame_id = now, 'map', 'odom'
+        a.transform.translation.x, a.transform.translation.y = x, y
+        a.transform.rotation.x, a.transform.rotation.y, a.transform.rotation.z, a.transform.rotation.w = yaw_q(yaw)
+        b = TransformStamped()
+        b.header.stamp, b.header.frame_id, b.child_frame_id = now, 'odom', 'base_footprint'
+        b.transform.rotation.w = 1.0
+        self.tf_pub.publish(TFMessage(transforms=[a, b]))
+        o = Odometry()
+        o.header.stamp, o.header.frame_id, o.child_frame_id = now, 'odom', 'base_footprint'
+        o.pose.pose.orientation.w = 1.0
+        o.twist.twist.linear.x, o.twist.twist.angular.z = v, w
+        self.odom_pub.publish(o)
+        js = JointState()
+        js.header.stamp = now
+        js.name = list(joints)
+        js.position = [float(joints[k]) for k in js.name]
+        js.velocity = [0.0] * len(js.name)
+        self.js_pub.publish(js)
+
+    def publish_world(self):
+        with self.lock:
+            msg = dict(scenario=self.name, arena=bool(self.spec.get('arena') or self.spec.get('arena_usd')),
+                       offset=list(ARENA_OFFSET) if self.spec.get('arena') else [0.0, 0.0],
+                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], h=o['h'], state=o['state'])
+                                for o in self.objects.values()],
+                       bins=[dict(cls=b[0], tag=b[1], x=b[2], y=b[3], yaw=b[4], tag_xy=list(self.tag_point(b)))
+                             for b in self.bins],
+                       bin_size=list(self.spec.get('bin_size', (0.2, 0.2))), draw_bins=self.spec.get('draw_bins', True),
+                       arena_usd=self.spec.get('arena_usd', ''), size=list(self.spec.get('size', (2.0, 2.3))),
+                       walls=[list(w) for w in self.walls if w not in self.spec.get('boxes', [])],
+                       boxes=[list(b) for b in self.spec.get('boxes', [])],
+                       dynamic=list(self.dynamic) if self.dynamic else None,
+                       mission=(self.mission.state_line if self.mission else ''))
+        self.world_pub.publish(String(data=json.dumps(msg)))
+
+    def list_controllers(self, req, res):
+        res.controller = [ControllerState(name=n, state='active') for n in
+                          ('joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller')]
+        return res
+
+    def trajectory(self, gh, names):
+        traj = gh.request.trajectory
+        if not traj.points:
+            gh.succeed()
+            return FollowJointTrajectory.Result()
+        last = traj.points[-1]
+        dur = last.time_from_start.sec + last.time_from_start.nanosec * 1e-9
+        with self.lock:
+            start = {n: self.joints[n] for n in traj.joint_names}
+        t0 = time.time()
+        while True:
+            if gh.is_cancel_requested:
+                gh.canceled()
+                return FollowJointTrajectory.Result()
+            k = min(1.0, (time.time() - t0) / max(dur, 1e-3))
+            with self.lock:
+                for n, p in zip(traj.joint_names, last.positions):
+                    self.joints[n] = start[n] + (p - start[n]) * k
+            if k >= 1.0:
+                break
+            time.sleep(0.02)
+        gh.succeed()
+        return FollowJointTrajectory.Result()
+
+    # ---- driving ---------------------------------------------------------------------------------------------
+    def check_bumps(self):
+        x, y, yaw = self.pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        for k, o in self.objects.items():
+            if o['state'] != 'floor' or k in self.bumped:
+                continue
+            dx, dy = o['x'] - x, o['y'] - y
+            fx, fy = c * dx + s * dy, -s * dx + c * dy
+            if FOOT[0] - 0.02 < fx < FOOT[1] + 0.02 and abs(fy) < FOOT[2] + 0.02:   # object centre 3 cm inside
+                self.bumped.add(k)
+                print(f'  !! drove into {o["cls"]} at ({o["x"]:.2f}, {o["y"]:.2f}) before it was recorded'
+                      if not self.recorded(o) else f'  !! drove into recorded {o["cls"]}', flush=True)
+
+    def recorded(self, o):
+        return any(math.hypot(px - o['x'], py - o['y']) < 0.08 for px, py in self.floor_obstacles)
+
+    def drive_to(self, x, y, yaw, should_stop, check_lidar=True, speed=SPEED):
+        """Move the pose there; False if should_stop() or the LiDAR-seen box blocks the next step."""
+        while True:
+            if should_stop():
+                self.twist = (0.0, 0.0)
+                return False
+            with self.lock:
+                px, py, pyaw = self.pose
+                dx, dy = x - px, y - py
+                dist = math.hypot(dx, dy)
+                dyaw = math.atan2(math.sin(yaw - pyaw), math.cos(yaw - pyaw))
+                if dist < 1e-3 and abs(dyaw) < 1e-3:
+                    self.pose = [x, y, yaw]
+                    self.twist = (0.0, 0.0)
+                    return True
+                step = speed * 0.05
+                nx_, ny_ = (px + dx / dist * step, py + dy / dist * step) if dist > step else (x, y)
+                nyaw = pyaw + max(-TURN * 0.05, min(TURN * 0.05, dyaw))
+                if check_lidar and self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
+                    self.twist = (0.0, 0.0)
+                    return None                  # collision monitor: hold
+                self.pose = [nx_, ny_, nyaw]
+                self.twist = (SPEED if dist > 1e-3 else 0.0, TURN if abs(dyaw) > 1e-3 else 0.0)
+                self.check_bumps()
+            time.sleep(0.05)
+
+    def maybe_spawn_dynamic(self, poses=None, approach=False):
+        d = self.spec.get('dynamic')
+        if d == 'ahead':   # on the first long drive from the 2nd on: a box across the path 0.45 m ahead
+            if self.dynamic is not None or self.drives < 2 or approach or not poses:
+                return
+            along = [0.0]
+            for a, b in zip(poses, poses[1:]):
+                along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+            if along[-1] < 0.9:
+                return
+            k = next(i for i, s_ in enumerate(along) if s_ >= 0.45)
+            cx, cy = poses[k][0], poses[k][1]
+            nxt = poses[min(k + 1, len(poses) - 1)]
+            hx, hy = (0.035, 0.1025) if abs(nxt[0] - cx) >= abs(nxt[1] - cy) else (0.1025, 0.035)
+            with self.lock:
+                self.dynamic = (cx - hx, cy - hy, cx + hx, cy + hy)
+            self.spec = dict(self.spec, dynamic=None)
+            print(f'  !! a box appeared across the path at ({cx:.2f}, {cy:.2f}), 0.45 m ahead', flush=True)
+            return
+        if d and self.dynamic is None and self.drives >= 2:
+            def appear():
+                time.sleep(d[4] * 0.25)
+                with self.lock:
+                    self.dynamic = d[:4]
+                print(f'  !! a box appeared at ({d[0]:.2f}..{d[2]:.2f}, {d[1]:.2f}..{d[3]:.2f}) during a drive', flush=True)
+            threading.Thread(target=appear, daemon=True).start()
+            self.spec = dict(self.spec, dynamic=None)
+
+    # ---- Nav2 ------------------------------------------------------------------------------------------------
+    def clearance(self):
+        """Distance [m] from every cell to the nearest wall, box (LiDAR) or recorded floor object (brushfire)."""
+        INF = 1e9
+        dist = [INF] * (self.nx * self.ny)
+        heap = []
+        for cy in range(self.ny):
+            for cx in range(self.nx):
+                if self.occupied((cx + 0.5) * RES, (cy + 0.5) * RES):
+                    dist[cy * self.nx + cx] = 0.0
+                    heap.append((0.0, cx, cy))
+        for ox, oy in self.floor_obstacles:
+            cx, cy = int(ox // RES), int(oy // RES)
+            if 0 <= cx < self.nx and 0 <= cy < self.ny:
+                dist[cy * self.nx + cx] = 0.0
+                heap.append((0.0, cx, cy))
+        heapq.heapify(heap)
+        while heap:
+            d, cx, cy = heapq.heappop(heap)
+            if d > dist[cy * self.nx + cx] or d > 0.5:
+                continue
+            for ddx in (-1, 0, 1):
+                for ddy in (-1, 0, 1):
+                    nx_, ny_ = cx + ddx, cy + ddy
+                    if (ddx or ddy) and 0 <= nx_ < self.nx and 0 <= ny_ < self.ny:
+                        nd = d + math.hypot(ddx, ddy) * RES
+                        if nd < dist[ny_ * self.nx + nx_]:
+                            dist[ny_ * self.nx + nx_] = nd
+                            heapq.heappush(heap, (nd, nx_, ny_))
+        return dist
+
+    def astar(self, start, goal):
+        """Footprint-aware first (centre 0.21 m off obstacles, the footprint's rear reach), the inscribed radius
+        only if that finds nothing, like a lattice planner that checks the footprint."""
+        return self.astar_with(start, goal, 0.21) or self.astar_with(start, goal, INSCRIBED)
+
+    def astar_with(self, start, goal, need):
+        """NavFn-like: the centre keeps the inscribed radius from walls, boxes and recorded objects (the object being
+        approached too) and pays for cells inside the 0.35 m inflation, so paths stay off the walls. Goals at an
+        object or a bin come with mission_node's straight-in segment, so the planned goal is outside the inflation."""
+        gx, gy, gyaw = goal
+        if self.footprint_hits(gx, gy, gyaw):
+            return None
+        dist = self.clearance()
+        s = (int(start[0] // RES), int(start[1] // RES))
+        t = (int(gx // RES), int(gy // RES))
+
+        def ok(c):
+            if not (0 <= c[0] < self.nx and 0 <= c[1] < self.ny):
+                return False
+            x, y = (c[0] + 0.5) * RES, (c[1] + 0.5) * RES
+            near_end = min(math.hypot(x - start[0], y - start[1]), math.hypot(x - gx, y - gy)) <= 0.15
+            return (dist[c[1] * self.nx + c[0]] >= (INSCRIBED if near_end else need)
+                    or math.hypot(c[0] - s[0], c[1] - s[1]) * RES <= 0.12)
+
+        if not ok(t):
+            return None
+
+        def cost(c):
+            d = dist[c[1] * self.nx + c[0]]
+            return 1.0 + 4.0 * max(0.0, (0.35 - d) / (0.35 - INSCRIBED))
+        g, parent, openq = {s: 0.0}, {s: None}, [(0.0, s)]
+        while openq:
+            _, c = heapq.heappop(openq)
+            if c == t:
+                break
+            for ddx in (-1, 0, 1):
+                for ddy in (-1, 0, 1):
+                    n = (c[0] + ddx, c[1] + ddy)
+                    if (not ddx and not ddy) or not ok(n):
+                        continue
+                    ng = g[c] + math.hypot(ddx, ddy) * RES * cost(n)
+                    if ng < g.get(n, 1e9):
+                        g[n], parent[n] = ng, c
+                        heapq.heappush(openq, (ng + math.hypot(n[0] - t[0], n[1] - t[1]) * RES, n))
+        if t not in parent:
+            return None
+        cells, c = [], t
+        while c is not None:
+            cells.append(c)
+            c = parent[c]
+        cells.reverse()
+        pts = [((cx + 0.5) * RES, (cy + 0.5) * RES) for cx, cy in cells]
+
+        def clear_line(a, b):   # keeps the inscribed clearance all along (like Nav2's smoother on the costmap)
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / (RES / 2)))
+            for k in range(n + 1):
+                x, y = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
+                cx, cy = int(x // RES), int(y // RES)
+                if not (0 <= cx < self.nx and 0 <= cy < self.ny) or dist[cy * self.nx + cx] < need:
+                    if math.hypot(x - start[0], y - start[1]) > 0.12:
+                        return False
+            return True
+        keep, i = [pts[0]], 0
+        while i < len(pts) - 1:
+            j = len(pts) - 1
+            while j > i + 1 and not clear_line(pts[i], pts[j]):
+                j -= 1
+            keep.append(pts[j])
+            i = j
+        dense = [keep[0]]
+        for a, b in zip(keep, keep[1:]):
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.03))
+            dense += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1)]
+        return dense
+
+    def compute_path(self, gh):
+        g = gh.request.goal.pose
+        with self.lock:
+            sx, sy, _ = self.pose
+        cells = self.astar((sx, sy), (g.position.x, g.position.y, q_yaw(g.orientation)))
+        res = ComputePathToPose.Result()
+        if not cells:
+            res.error_code = 304   # NO_VALID_PATH
+            gh.abort()
+            return res
+        cells[-1] = (g.position.x, g.position.y)
+        path = NavPath()
+        path.header.frame_id = 'map'
+        for i, (x, y) in enumerate(cells):
+            p = PoseStamped()
+            p.header.frame_id = 'map'
+            p.pose.position.x, p.pose.position.y = x, y
+            nxt = cells[min(i + 1, len(cells) - 1)]
+            yaw = q_yaw(g.orientation) if i == len(cells) - 1 else math.atan2(nxt[1] - y, nxt[0] - x)
+            (p.pose.orientation.x, p.pose.orientation.y, p.pose.orientation.z, p.pose.orientation.w) = yaw_q(yaw)
+            path.poses.append(p)
+        res.path = path
+        gh.succeed()
+        return res
+
+    def is_path_valid(self, req, res):
+        res.success, res.is_valid = True, True
+        poses = req.path.poses
+        with self.lock:
+            x, y, _ = self.pose
+        start = min(range(len(poses)), key=lambda i: math.hypot(poses[i].pose.position.x - x,
+                                                                 poses[i].pose.position.y - y)) if poses else 0
+        for i in range(start, len(poses)):
+            p = poses[i].pose
+            if self.footprint_hits(p.position.x, p.position.y, q_yaw(p.orientation), objects=True):
+                res.is_valid = False
+                res.invalid_pose_indices = [i]
+                if os.environ.get('WORLD_DEBUG'):
+                    print(f'  .. path invalid at pose {i}/{len(poses)} ({p.position.x:.2f}, {p.position.y:.2f}, '
+                          f'{math.degrees(q_yaw(p.orientation)):.0f} deg)', flush=True)
+                break
+        return res
+
+    def accept_follow(self, goal):
+        self.follow_goal += 1
+        return GoalResponse.ACCEPT
+
+    def twist_msg(self, v):
+        from geometry_msgs.msg import TwistStamped
+        t = TwistStamped()
+        t.header.stamp = self.get_clock().now().to_msg()
+        t.twist.linear.x = v
+        return t
+
+    def follow_path(self, gh):
+        """Differential drive, pure pursuit (0.15 m lookahead): 0.20 m/s, 0.06 m/s in the Approach controller; turns
+        in place when the path points more than 45 deg away; ends on the last pose and turns to its heading. Stops
+        and holds (collision monitor: /cmd_vel_nav moves, /cmd_vel zero) when the LiDAR-seen box is in the way."""
+        me = self.follow_goal
+        self.drives += 1
+        poses = [(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation)) for p in gh.request.path.poses]
+        approach = gh.request.controller_id == 'Approach'
+        self.maybe_spawn_dynamic(poses, approach)
+        vmax, look, dt = (0.06 if approach else 0.20), 0.15, 0.05
+        superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
+        near = 0
+        while True:
+            if superseded():
+                self.twist = (0.0, 0.0)
+                return self.finish(gh, FollowPath.Result())
+            with self.lock:
+                x, y, yaw = self.pose
+            while near + 1 < len(poses) and (math.hypot(poses[near + 1][0] - x, poses[near + 1][1] - y)
+                                             <= math.hypot(poses[near][0] - x, poses[near][1] - y) + 0.005):
+                near += 1
+            remaining = math.hypot(poses[near][0] - x, poses[near][1] - y) + sum(
+                math.hypot(poses[k + 1][0] - poses[k][0], poses[k + 1][1] - poses[k][1]) for k in range(near, len(poses) - 1))
+            fb = FollowPath.Feedback()
+            fb.tracking_feedback.remaining_path_length = float(remaining)
+            fb.tracking_feedback.distance_to_goal = float(remaining)
+            gh.publish_feedback(fb)
+            gx, gy, gyaw = poses[-1]
+            dgoal = math.hypot(gx - x, gy - y)
+            if dgoal < 0.02:
+                remaining = 0.0
+            behind = math.cos(math.atan2(gy - y, gx - x) - yaw) < 0.0
+            if 0.0 < remaining and dgoal < 0.15 and behind:   # goal just behind: back straight onto it, like the
+                ok = self.drive_to(gx, gy, yaw, superseded, check_lidar=False, speed=0.05)   # precise approach
+                if not ok:
+                    return self.finish(gh, FollowPath.Result())
+                continue
+            if remaining < 0.01:   # on the goal: turn to its heading, done
+                if self.drive_to(gx, gy, gyaw, superseded, check_lidar=False):
+                    gh.succeed()
+                    return FollowPath.Result()
+                return self.finish(gh, FollowPath.Result())
+            tgt = next(((px, py) for px, py, _ in poses[near:] if math.hypot(px - x, py - y) >= look), (gx, gy))
+            alpha = math.atan2(math.sin(math.atan2(tgt[1] - y, tgt[0] - x) - yaw), math.cos(math.atan2(tgt[1] - y, tgt[0] - x) - yaw))
+            if abs(alpha) > math.radians(45):
+                v, w = 0.0, math.copysign(TURN, alpha)
+            else:
+                v = min(vmax, 0.02 + remaining)
+                w = max(-TURN, min(TURN, 2.0 * v * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
+            nyaw = yaw + w * dt
+            nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
+            if math.hypot(gx - nx_, gy - ny_) < v * dt and near >= len(poses) - 3:
+                nx_, ny_ = gx, gy
+            if self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
+                self.twist = (0.0, 0.0)          # collision monitor holds the robot until the goal is cancelled
+                self.cmd_nav.publish(self.twist_msg(max(v, 0.08)))
+                self.cmd_out.publish(self.twist_msg(0.0))
+                time.sleep(dt)
+                continue
+            with self.lock:
+                self.pose = [nx_, ny_, nyaw]
+                self.twist = (v, w)
+                self.check_bumps()
+            time.sleep(dt)
+
+    def finish(self, gh, result):
+        if gh.is_cancel_requested:
+            gh.canceled()
+        else:
+            gh.abort()
+        return result
+
+    def backup(self, gh):
+        d = abs(gh.request.target.x)
+        with self.lock:
+            x, y, yaw = self.pose
+        tx, ty = x - d * math.cos(yaw), y - d * math.sin(yaw)
+        if self.footprint_hits(tx, ty, yaw, objects=True):
+            return self.finish(gh, BackUp.Result())
+        ok = self.drive_to(tx, ty, yaw, lambda: gh.is_cancel_requested, speed=max(gh.request.speed, 0.03))
+        return self.finish(gh, BackUp.Result()) if not ok else (gh.succeed() or BackUp.Result())
+
+    def spin(self, gh):
+        with self.lock:
+            x, y, yaw = self.pose
+        target = yaw + gh.request.target_yaw
+        for k in range(1, 9):   # the footprint sweeps: check a few intermediate yaws
+            if self.footprint_hits(x, y, yaw + gh.request.target_yaw * k / 8, objects=False):
+                return self.finish(gh, Spin.Result())
+        ok = self.drive_to(x, y, target, lambda: gh.is_cancel_requested)
+        return self.finish(gh, Spin.Result()) if not ok else (gh.succeed() or Spin.Result())
+
+    # ---- perception ------------------------------------------------------------------------------------------
+    def visible(self, q, t, x, y, z):
+        """Camera optical coordinates of (x, y, z) if in the colour image, not under the jaw, not behind a wall."""
+        p = rot(q, (x - t.x, y - t.y, z - t.z), inverse=True)
+        if p[2] <= 0.05 or abs(math.atan2(p[0], p[2])) > HFOV or abs(math.atan2(p[1], p[2])) > VFOV:
+            return None
+        if p[0] / p[2] > math.tan(math.radians(8.6)) and p[1] / p[2] > math.tan(math.radians(0.9)):
+            return None   # closed jaw: lower right of the image (u > 400, v > 250 px)
+        d = math.hypot(x - t.x, y - t.y)
+        steps = max(1, int(d / (RES / 2)))
+        for k in range(steps - 1):
+            if self.occupied(t.x + (x - t.x) * k / steps, t.y + (y - t.y) * k / steps):
+                return None
+        return p
+
+    def detect(self, gh):
+        res = Detect.Result()
+        time.sleep(0.15)
+        try:
+            tf = self.tf.lookup_transform('map', 'camera_color_optical_frame', rclpy.time.Time())
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warn(f'detect: no camera TF ({e})')
+            res.floor_valid = False
+            gh.succeed()
+            return res
+        q, t = tf.transform.rotation, tf.transform.translation
+        res.header.frame_id = 'camera_color_optical_frame'
+        res.header.stamp = tf.header.stamp
+        n = rot(q, (0.0, 0.0, 1.0), inverse=True)
+        res.floor_plane = [float(n[0]), float(n[1]), float(n[2]), float(t.z)]
+        res.floor_valid = True
+        for o in self.objects.values():
+            if o['state'] != 'floor':
+                continue
+            p = self.visible(q, t, o['x'], o['y'], 0.0)
+            if p is not None:
+                res.detections.append(Detection(object_class=o['cls'], position=Point(x=p[0], y=p[1], z=p[2]),
+                                                height=float(o['h']), confidence=0.9))
+        if gh.request.detect_bins:
+            for b in self.bins:
+                cls, tag = b[0], b[1]
+                tx, ty = self.tag_point(b)
+                fc, fs = math.cos(math.radians(b[4])), math.sin(math.radians(b[4]))
+                p = self.visible(q, t, tx, ty, TAG_Z)
+                # Read only from the front, facing it: within TAG_RANGE, the tag within 15 deg of the camera heading,
+                # the camera within 25 deg of the bin's facing direction.
+                fwd = rot(q, (0.0, 0.0, 1.0))
+                heading = math.atan2(fwd[1], fwd[0])
+                to_tag = math.atan2(ty - t.y, tx - t.x)
+                off_axis = abs(math.atan2(math.sin(to_tag - heading), math.cos(to_tag - heading)))
+                off_face = abs(math.atan2(math.sin(to_tag - math.radians(b[4])), math.cos(to_tag - math.radians(b[4]))))
+                if (p is not None and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE and (t.x - tx) * fc + (t.y - ty) * fs < 0
+                        and off_axis <= math.radians(15) and off_face <= math.radians(25)):
+                    pf = rot(q, (tx - t.x, ty - t.y, -t.z), inverse=True)   # floor point below the tag
+                    res.detections.append(Detection(object_class='bin_tag', tag_id=tag,
+                                                    position=Point(x=pf[0], y=pf[1], z=pf[2]), confidence=0.9))
+        gh.succeed()
+        return res
+
+    # ---- executors -------------------------------------------------------------------------------------------
+    def to_map(self, pose):
+        with self.lock:
+            x, y, yaw = self.pose
+        px, py = pose.position.x, pose.position.y
+        return x + math.cos(yaw) * px - math.sin(yaw) * py, y + math.sin(yaw) * px + math.cos(yaw) * py
+
+    def set_gripper(self, v):
+        with self.lock:
+            self.joints['gripper_left_joint'] = v
+
+    # ---- arm motion of the executors (OpenMANIPULATOR-X planar IK on the URDF chain) --------------------------
+    # base_link is 0.01 m above the floor; joint2 (shoulder) is above joint1's axis, 0.080 m behind base_link and
+    # 0.1775 m above the floor. Planar chain after joint2 (x forward, z up; +angle tips it down): (0.024, 0.128),
+    # after joint3 (0.124, 0), after joint4 to the grasp point between the fingers (0.135, -0.0016).
+    SHOULDER_X, SHOULDER_Z = -0.080, 0.1775
+    ARM_LIMITS = {'joint2': (-1.79, 1.57), 'joint3': (-1.08, 1.571), 'joint4': (-0.567, 2.083)}   # robot:=team
+
+    @staticmethod
+    def _rot(theta, v):
+        return (v[0] * math.cos(theta) + v[1] * math.sin(theta), -v[0] * math.sin(theta) + v[1] * math.cos(theta))
+
+    def ik(self, x, y, z):
+        """Joint angles that put the grasp point at (x, y, z) (base_link x, y; z above the floor), the gripper as
+        steep as the limits allow (90 deg down first, then less). None if out of reach."""
+        q1 = math.atan2(y, x - self.SHOULDER_X)
+        r = math.hypot(x - self.SHOULDER_X, y)
+        tz = z - self.SHOULDER_Z
+        a = math.hypot(0.024, 0.128)          # shoulder -> elbow
+        a0 = math.atan2(0.024, 0.128)         # elbow offset from straight up at q2 = 0
+        b = 0.124                             # elbow -> wrist
+        for pitch_deg in range(90, -1, -5):   # gripper angle below horizontal
+            th4 = math.radians(pitch_deg)
+            ex, ez = self._rot(th4, (0.135, -0.0016))
+            wx, wz = r - ex, tz - ez          # wrist (joint4) position
+            d = math.hypot(wx, wz)
+            if d > a + b - 1e-4 or d < abs(a - b) + 1e-4:
+                continue
+            # elbow: angle between the links; try both elbow configurations
+            cos_g = (a * a + b * b - d * d) / (2 * a * b)
+            for sign in (1, -1):
+                g = math.acos(max(-1.0, min(1.0, cos_g)))
+                # direction of the shoulder link in the plane, from the law of cosines
+                alpha = math.atan2(wz, wx)
+                beta = math.acos(max(-1.0, min(1.0, (a * a + d * d - b * b) / (2 * a * d))))
+                phi1 = alpha + sign * beta                 # angle of link a above horizontal
+                # link a at q2 = 0 points up and slightly forward: angle above horizontal = pi/2 - a0; +q2 tips down
+                q2 = (math.pi / 2 - a0) - phi1
+                phi2 = phi1 - sign * (math.pi - g)         # angle of link b above horizontal
+                th3 = -phi2                                # cumulative pitch down of link b
+                q3 = th3 - q2
+                q4 = th4 - th3
+                q = {'joint1': q1, 'joint2': q2, 'joint3': q3, 'joint4': q4}
+                if not all(lo <= q[n] <= hi for n, (lo, hi) in self.ARM_LIMITS.items()):
+                    continue
+                # check by FK
+                px, pz = (0.0, 0.0)
+                for v, th in (((0.024, 0.128), q2), ((0.124, 0.0), q2 + q3), ((0.135, -0.0016), q2 + q3 + q4)):
+                    dx_, dz_ = self._rot(th, v)
+                    px, pz = px + dx_, pz + dz_
+                if math.hypot(px - r, pz - tz) < 0.005:
+                    return q
+        return None
+
+    def move_arm(self, target, seconds, cancelled):
+        with self.lock:
+            start = {n: self.joints[n] for n in target}
+        t0 = time.time()
+        while True:
+            if cancelled():
+                return False
+            k = min(1.0, (time.time() - t0) / seconds)
+            k = k * k * (3 - 2 * k)   # smooth start and stop
+            with self.lock:
+                for n, v in target.items():
+                    self.joints[n] = start[n] + (v - start[n]) * k
+            if k >= 1.0:
+                return True
+            time.sleep(0.02)
+
+    def reach(self, x, y, z, seconds, cancelled):
+        q = self.ik(x, y, z)
+        if q is None:
+            print(f'  .. arm cannot reach ({x:.2f}, {y:.2f}, {z:.2f}) in base_link', flush=True)
+            return False
+        return self.move_arm(q, seconds, cancelled)
+
+    def execute_pick(self, gh):
+        res = ExecutePick.Result()
+        cancelled = lambda: gh.is_cancel_requested  # noqa: E731
+        pose = gh.request.object_pose.pose
+        mx, my = self.to_map(pose)
+        cand = [k for k, o in self.objects.items() if o['state'] == 'floor']
+        k = min(cand, key=lambda k: math.hypot(self.objects[k]['x'] - mx, self.objects[k]['y'] - my), default=None)
+        if k is None or math.hypot(self.objects[k]['x'] - mx, self.objects[k]['y'] - my) > 0.05:
+            res.fault = FaultCode(code='F20', detail='nothing there')
+            gh.succeed()
+            return res
+        o = self.objects[k]
+        gz = float(gh.request.grasp_height) or 0.7 * o['h']
+        bx, by = pose.position.x, pose.position.y
+        ok = (self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled) and
+              self.reach(bx, by, gz + 0.06, 1.6, cancelled) and self.reach(bx, by, gz, 1.0, cancelled))
+        if not ok:
+            res.fault = FaultCode(code='F20', detail='cannot reach the grasp pose')
+            gh.succeed()
+            return res
+        if self.spec.get('miss') and k not in self.missed:
+            self.missed.add(k)
+            self.move_arm({'gripper_left_joint': -0.010}, 0.5, cancelled)   # closes on nothing
+            self.reach(bx, by, gz + 0.06, 0.8, cancelled)
+            res.fault = FaultCode(code='F21', detail='missed (scenario)')
+        else:
+            self.move_arm({'gripper_left_joint': 0.0}, 0.5, cancelled)     # the jaws stop on the object
+            o['state'] = 'held'
+            self.held = k
+            self.reach(bx, by, gz + 0.08, 1.0, cancelled)                    # lift
+            res.success = True
+        gh.succeed()
+        return res
+
+    def execute_place(self, gh):
+        res = ExecutePlace.Result()
+        cancelled = lambda: gh.is_cancel_requested  # noqa: E731
+        k = self.held
+        if not k:
+            res.fault = FaultCode(code='F22', detail='nothing held')
+            gh.succeed()
+            return res
+        o = self.objects[k]
+        pose = gh.request.place_pose.pose
+        px, py = pose.position.x, pose.position.y
+        if gh.request.bin_class == 'floor':   # set it down on the floor, open, lift
+            gz = 0.7 * o['h']
+            self.reach(px, py, gz + 0.06, 1.4, cancelled) and self.reach(px, py, gz, 0.8, cancelled)
+            self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+            x, y = self.to_map(pose)
+            o.update(x=x, y=y, state='floor')
+            self.held = None
+            self.reach(px, py, gz + 0.08, 0.8, cancelled)
+            res.success = True
+            print(f'  .. put {o["cls"]} down on the floor at ({x:.2f}, {y:.2f})', flush=True)
+            gh.succeed()
+            return res
+        with self.lock:
+            x, y, _ = self.pose
+        near = min(self.bins, key=lambda b: math.hypot(b[2] - x, b[3] - y))
+        if BIN_OF[o['cls']] != gh.request.bin_class or gh.request.bin_class != near[0]:
+            res.fault = FaultCode(code='F31', detail=f'{o["cls"]} not into the {near[0]} bin')
+            gh.succeed()
+            return res
+        # over the bin opening (bin 0.16 m high): reach toward the bin centre as far as the arm goes, 0.26 m up
+        reach_to = None
+        for frac in (1.0, 0.9, 0.8, 0.7, 0.6):
+            if self.ik(px * frac, py * frac, 0.26) is not None:
+                reach_to = (px * frac, py * frac)
+                break
+        if reach_to:
+            self.reach(reach_to[0], reach_to[1], 0.26, 1.6, cancelled)
+        self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+        o.update(x=near[2], y=near[3], state='placed')   # it drops into the bin
+        self.held = None
+        res.success = True
+        gh.succeed()
+        return res
+
+    def on_event(self, m):
+        if m.machine == MissionEvent.MACHINE_HARDWARE:
+            return
+        line = f'{STATES.get(m.from_state, "?")} -> {STATES.get(m.to_state, "?")}  {m.reason}'
+        self.events.append(m.reason.split(':')[0])
+        print(f'  {line}', flush=True)
+
+
+def mission_overrides(spec, path):
+    vp = [v for x, y, a in spec['route'] for v in (float(x), float(y), float(a))]
+    bins = [v for b in spec.get('bins', BINS) for v in (b[2] + 0.06, b[3] - 0.05, b[4])]   # approximate, 8 cm off
+    o = {
+        'hardware_state_machine': {'ros__parameters': {
+            'watch': ['/odom:nav_msgs/msg/Odometry', '/joint_states:sensor_msgs/msg/JointState'],
+            'battery': {'enabled': False},
+            'cancel_actions': ['/follow_path', '/compute_path_to_pose', '/backup', '/spin', '/detect',
+                               '/execute_pick', '/execute_place', '/arm_controller/follow_joint_trajectory',
+                               '/gripper_controller/follow_joint_trajectory']}},
+        'planning_master': {'ros__parameters': {
+            'arm': {'speed': 4.0, 'min_duration': 0.3},
+            'search': {'settle': 0.1},
+            'target_planner': {'viewpoints': vp, 'bin_poses': bins, 'bin_tag_ids': [0, 1, 2],
+                               'bin_tag_classes': ['can', 'plastic', 'paper']},
+        }},
+    }
+    path.write_text(yaml.safe_dump(o))
+
+
+def run(name, timeout, ws_env):
+    spec = WORLDS[name]
+    tmp = Path(tempfile.mkdtemp(prefix=f'mission_flow_{name}_'))
+    mission_overrides(spec, tmp / 'overrides.yaml')
+    urdf = subprocess.run(['xacro', str(REPO / 'turtlebot3_manipulation_description/urdf/turtlebot3_manipulation.urdf.xacro'),
+                           'robot:=team', 'use_fake_hardware:=true'], capture_output=True, text=True, env=ws_env, check=True).stdout
+    (tmp / 'rsp.yaml').write_text(yaml.safe_dump({'robot_state_publisher': {'ros__parameters': {'robot_description': urdf}}}))
+    procs = [subprocess.Popen(['ros2', 'run', 'robot_state_publisher', 'robot_state_publisher', '--ros-args',
+                               '--params-file', str(tmp / 'rsp.yaml')], env=ws_env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, start_new_session=True)]
+    rclpy.init()
+    w = World(name, spec)
+    ex = MultiThreadedExecutor(num_threads=12)
+    ex.add_node(w)
+    threading.Thread(target=ex.spin, daemon=True).start()
+    time.sleep(1.0)
+    procs.append(subprocess.Popen(['ros2', 'run', 'logicat_mission', 'mission_node', '--ros-args', '--params-file',
+                                   str(REPO / 'logicat_mission/config/mission.yaml'), '--params-file',
+                                   str(tmp / 'overrides.yaml')], env=ws_env, stdout=open(tmp / 'mission.log', 'w'),
+                                  stderr=subprocess.STDOUT, start_new_session=True))
+    print(f'\n===== {name} (log {tmp}/mission.log)', flush=True)
+    result = dict(name=name, ok=False)
+    try:
+        end = time.time() + 30
+        while (w.hw is None or w.hw.state != HwState.IDLE) and time.time() < end:
+            time.sleep(0.2)
+        time.sleep(1.0)
+        if not w.hw_start.wait_for_service(timeout_sec=10.0):
+            print('[FAIL] /hw/start not available')
+            return result
+        f = w.hw_start.call_async(Trigger.Request())
+        while not f.done():
+            time.sleep(0.05)
+        print(f'  /hw/start: {f.result().success} {f.result().message}', flush=True)
+        end = time.time() + timeout
+        while time.time() < end:
+            m = w.mission
+            if m and (m.state == MissionState.DONE or (m.state == MissionState.FAULT and not m.recoverable)):
+                break
+            time.sleep(0.2)
+        m = w.mission
+        placed = sum(o['state'] == 'placed' for o in w.objects.values())
+        with w.lock:
+            x, y, _ = w.pose
+        home = spec.get('start', (0.30, 0.30, 0.0))
+        at_home = math.hypot(x - home[0], y - home[1]) < 0.1
+        unrecorded_bumps = len(w.bumped)
+        result.update(ok=bool(m and m.state == MissionState.DONE and placed == 3 and at_home), placed=placed,
+                      state=STATES.get(m.state, '?') if m else '?', home=at_home, bumps=unrecorded_bumps,
+                      rows=list(w.events))
+        print(f'  rows: {" ".join(w.events)}')
+        print(f'  final {result["state"]}, placed {placed}/3, back home {at_home}, drove into {unrecorded_bumps} '
+              f'object(s), line "{m.state_line if m else ""}"', flush=True)
+        return result
+    finally:
+        for p in procs:
+            try:
+                os.killpg(p.pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+        for p in procs:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+        ex.shutdown()
+        w.destroy_node()
+        rclpy.try_shutdown()
+
+
+# An object wedged in the only corridor to the bins: the mission ends in F42 (route blocked, no countermeasure yet).
+# Such layouts will not be given; kept to reproduce F42.
+NOT_PROVIDED = ('corridor', 'swap', 'dynamic', 'p3_dynamic')   # + no box appears while driving (2026-12-04)
+# 'all' runs the team maze only (arena_p3); the rectangle mazes and the scanned arena stay for debugging.
+DEFAULT = ('p3', 'p3_hidden', 'p3_miss')
+EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--scenario', default='all', choices=['all', *WORLDS])   # 'all' leaves out NOT_PROVIDED
+    ap.add_argument('--timeout', type=float, default=600.0)
+    a = ap.parse_args()
+    env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
+    os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
+    names = list(DEFAULT) if a.scenario == 'all' else [a.scenario]
+    results = [run(n, a.timeout, env) for n in names]
+    print('\n===== summary')
+    fails = 0
+    for r in results:
+        want = EXPECT.get(r['name'])
+        rows_ok = not want or any(x in r.get('rows', []) for x in want)
+        ok = r['ok'] and rows_ok
+        fails += not ok
+        print(f'{"PASS" if ok else "FAIL"} {r["name"]}: {r.get("state")}, placed {r.get("placed")}/3, home {r.get("home")}, '
+              f'drove into {r.get("bumps")}' + ('' if rows_ok else f', expected one of rows {want}'))
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

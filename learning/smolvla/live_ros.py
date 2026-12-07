@@ -18,6 +18,7 @@ fine-tuned checkpoint must get the wrist image under observation.images.camera1 
 """
 import argparse
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 import time
@@ -62,9 +63,11 @@ def gripper_ticks(meters, lower, upper, span):
 
 def driver_gripper_span(xacro=HERE.parents[1] / "turtlebot3_manipulation_description/ros2_control/"
                         "turtlebot3_manipulation_system.ros2_control.xacro"):
-    """|closed - open| gripper ticks set for the driver (measured on this robot, docs/gripper-grasp-test)."""
+    """|closed - open| gripper ticks set for the driver on the mine robot (docs/gripper-grasp-test)."""
     text = Path(xacro).read_text()
-    tick = {k: int(text.split(f'name="dxl_gripper_{k}_tick">')[1].split("<")[0]) for k in ("open", "closed")}
+    # The value is a xacro expression whose first number is the mine robot's tick.
+    tick = {k: int(re.search(r"\d+", text.split(f'name="dxl_gripper_{k}_tick">')[1].split("<")[0]).group())
+            for k in ("open", "closed")}
     return abs(tick["closed"] - tick["open"])
 
 

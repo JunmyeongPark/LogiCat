@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Read-only check of LiDAR, odometry freshness, and timestamp offset."""
+import math
+import time
+
+import rclpy
+import rclpy.time
+from nav_msgs.msg import Odometry
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
+
+FRONT, REAR, HALF_WIDTH, SCAN_X = 0.125, -0.205, 0.16, -0.024
+
+
+class Diagnostics:
+    def __init__(self, node):
+        self.node = node
+        self.odom_age = None
+        self.pose = None
+        self.points = []
+        self.scan_time = None
+        node.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        node.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+
+    def on_odom(self, msg):
+        self.odom_age = (self.node.get_clock().now() -
+                         rclpy.time.Time.from_msg(msg.header.stamp)).nanoseconds / 1e9
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        self.pose = (p.x, p.y, yaw)
+
+    def on_scan(self, msg):
+        points = []
+        for i, distance in enumerate(msg.ranges):
+            if not (math.isfinite(distance) and msg.range_min < distance < msg.range_max):
+                continue
+            angle = msg.angle_min + i * msg.angle_increment
+            x, y = SCAN_X + distance * math.cos(angle), distance * math.sin(angle)
+            if REAR - 0.01 <= x <= FRONT + 0.01 and abs(y) <= HALF_WIDTH + 0.01:
+                continue
+            points.append((x, y))
+        self.points = points
+        self.scan_time = time.monotonic()
+
+    def clearances(self):
+        lane = [(x, y) for x, y in self.points if abs(y) <= HALF_WIDTH + 0.02]
+        front = min((x - FRONT for x, _ in lane if x > FRONT), default=math.inf)
+        rear = min((REAR - x for x, _ in lane if x < REAR), default=math.inf)
+        nearest = min((math.hypot(x, y) for x, y in self.points), default=math.inf)
+        return front, rear, nearest
+
+
+def main():
+    rclpy.init()
+    node = rclpy.create_node('robot_diagnostics')
+    diag = Diagnostics(node)
+    deadline = time.monotonic() + 12.0
+    while (diag.pose is None or diag.scan_time is None) and time.monotonic() < deadline:
+        rclpy.spin_once(node, timeout_sec=0.1)
+
+    if diag.pose is None:
+        print('ERROR: /odom 수신 없음')
+    else:
+        x, y, yaw = diag.pose
+        print(f'/odom: x={x:.3f} m, y={y:.3f} m, yaw={math.degrees(yaw):.2f} deg, '
+              f'시각 차이(이 컴퓨터 - 발행기, 전송 지연 포함)={diag.odom_age * 1000:+.0f} ms')
+        if abs(diag.odom_age) > 0.3:
+            print('WARNING: 시각 차이가 0.3 s를 넘습니다. 이 컴퓨터에서 보낸 TwistStamped 명령은 거부될 수 있습니다.')
+
+    if diag.scan_time is None:
+        print('ERROR: /scan 수신 없음')
+    elif time.monotonic() - diag.scan_time > 0.5:
+        print('ERROR: 마지막 /scan이 0.5 s보다 오래됐습니다')
+    else:
+        front, rear, nearest = diag.clearances()
+        print(f'/scan: 앞 여유 {front:.2f} m, 뒤 여유 {rear:.2f} m, 최근접 점 {nearest:.2f} m')
+
+    ok = diag.pose is not None and diag.scan_time is not None and time.monotonic() - diag.scan_time <= 0.5
+    node.destroy_node()
+    rclpy.try_shutdown()
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

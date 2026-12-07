@@ -1,6 +1,8 @@
 # Source in Bash at build time or when opening a ROS terminal.
 source /opt/ros/lyrical/setup.bash
-_mpx_ws="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The repository is the colcon workspace's src/ directory (e.g. ~/waffle_mpx/src), so the workspace is its
+# parent. Set LOGICAT_WS to use another workspace.
+_mpx_ws="${LOGICAT_WS:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 _mpx_root="$_mpx_ws/.cartographer"
 if [[ -d "$_mpx_root/opt/ros/lyrical" ]]; then
   _mpx_arch="$(gcc -print-multiarch)"

@@ -1,5 +1,7 @@
 # LogiCat 텔레옵 시연 수집
 
+> **2026-12-07: 더 키우지 않는다.** 시연 수집은 팀원 경로 `learning/teleop/leader_follower.py`로 한다([통합 보고서](../../docs/vla-control/2026-12-07-teleop-merge/report.md)). 이 폴더는 기록으로 둔다.
+
 **현재 상태** · 팔로워 위치 제어 릴레이와 반복 녹화 도구가 있습니다. 팔로워 Pi 설치와 단독 bringup부터 진행할 수 있습니다. 리더 상태 발행 명령도 제공하며, 두 번째 팔에서의 연결 검증, `observe` 자동 진입과 실물 추종 검증이 남아 있습니다. [구현 TODO](TODO.md)
 
 - **팔로워 Pi**에서 Waffle ROS bringup, 기존 팔·그리퍼 위치 컨트롤러, 손목 카메라를 실행합니다.
