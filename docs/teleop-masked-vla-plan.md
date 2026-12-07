@@ -40,19 +40,18 @@
 > 리더는 토크를 끄고 관절값만 UDP로 보내고, 팔로워는 **같은 자세에서 시작한다는 가정하에 변화량만** 따라갑니다
 > (목표 = 팔로워 시작값 + (리더 현재값 − 리더 시작값)). 조립 오프셋 차이가 상쇄되고 action은 팔로워 좌표계 값입니다.
 > 마스킹은 하지 않고 원본 영상만 저장합니다. pa10(리더)은 `--robot mine` 조립으로 읽힙니다(접힌 자세 확인).
-> 2026-12-07(`control/vla`): `--robot` 기본값은 `mine`, 팀원 로봇은 `--robot team`. usb_to_dxl 경로의 모터 속도는 `--baud`(기본 3 Mbps, 기본 펌웨어 로봇은 `--baud 1000000`). 외부 카메라는 쓰지 않습니다.
 
 - 리더 관절각 → 팔로워 관절 목표로 보내고, 같은 주기로 다음을 저장합니다.
 - 저장 형식은 `learning/smolvla/to_lerobot.py`가 읽는 형식을 따릅니다.
   ```
   <run>/episodes/ep_00000/
-  ├─ rgb/00000.jpg ...    손목 D435 컬러 원본, 매 프레임 (마스킹은 아직 안 함)
-  ├─ data.npz             state(N,4), action(N,4), timestamp(N,), current(N,4)  float32
-  └─ meta.json            success, task, fps, can_start, label, joints
+  ├─ rgb/000.jpg ...      손목 D435 컬러, 매 프레임 (마스킹 영상)
+  ├─ rgb_raw/000.jpg ...  원본 영상 (마스크 방식을 바꿀 때를 위한 보험)
+  ├─ data.npz             state(N,5), action(N,5), timestamp(N,)  float32
+  └─ meta.json            success, task, fps, can_start, label
   ```
-  - state: 팔로워 joint1~4 (rad). 그리퍼는 넣지 않습니다(2026-12-05 접근 전용).
-  - action: 팔로워에 보낸 목표 joint1~4 (rad).
-  - current: 팔로워 joint1~4 Present Current (A, 2026-12-07 추가). 정책 입력이 아니고 `to_lerobot.py`는 읽지 않습니다.
+  - state: 팔로워 joint1~4 (rad), gripper_left_joint (m)
+  - action: 리더 관절각, 같은 순서·단위. 리더 그리퍼는 팔로워 단위(m)로 바꿉니다.
   - rgb 장 수와 state 줄 수가 같아야 합니다.
   - `can_start`, `label`은 실물에서 `null`로 둡니다.
 - fps는 기존 시뮬 데이터와 같은 **10 fps**로 맞춥니다(합칠 경우 필수).
