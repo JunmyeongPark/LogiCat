@@ -59,6 +59,9 @@ from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
+# Gripper (gripper_left_joint, m) as on the robot: command range -0.003 .. 0.0225 (ros2_control xacro), closed = lower
+# limit, open = the IK executor's grip_open that real.launch.py gives (0.0215, above mission grip.open_threshold 0.020).
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
 REPO = HERE.parents[1]
 STATES = {0: 'WAIT', 1: 'SEARCH', 2: 'PATH_PLANNING', 3: 'PATH_TRACKING', 4: 'PICK', 5: 'PLACE', 6: 'FAULT', 7: 'DONE'}
 BIN_OF = {'can': 'can', 'bottle': 'plastic', 'carton': 'paper'}
@@ -278,7 +281,7 @@ class World(Node):
         self.floor_obstacles = []        # /floor_objects/obstacles points (map)
         drive = yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').read_text())[
             'planning_master']['ros__parameters']['arm']['drive_pose']   # where the real arm is after bringup
-        self.joints = dict(zip(('joint1', 'joint2', 'joint3', 'joint4'), map(float, drive)), gripper_left_joint=-0.010)
+        self.joints = dict(zip(('joint1', 'joint2', 'joint3', 'joint4'), map(float, drive)), gripper_left_joint=GRIP_CLOSED)
         self.follow_goal = 0
         self.drives = 0
         self.motion = 'idle'   # WORLD_DEBUG: what moves the robot now
@@ -1040,7 +1043,7 @@ class World(Node):
         o = self.objects[k]
         gz = float(gh.request.grasp_height) or 0.7 * o['h']
         bx, by = pose.position.x, pose.position.y
-        ok = (self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled) and
+        ok = (self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled) and
               self.reach(bx, by, gz + 0.06, 1.6, cancelled) and self.reach(bx, by, gz, 1.0, cancelled))
         if not ok and self.spec.get('assume_grasp') and not cancelled():
             print(f'  .. grasp pose out of IK reach, picked anyway (assume_grasp)', flush=True)
@@ -1051,7 +1054,7 @@ class World(Node):
             return res
         if self.spec.get('miss') and k not in self.missed:
             self.missed.add(k)
-            self.move_arm({'gripper_left_joint': -0.010}, 0.5, cancelled)   # closes on nothing
+            self.move_arm({'gripper_left_joint': GRIP_CLOSED}, 0.5, cancelled)   # closes on nothing
             self.reach(bx, by, gz + 0.06, 0.8, cancelled)
             res.fault = FaultCode(code='F21', detail='missed (scenario)')
         else:
@@ -1078,7 +1081,7 @@ class World(Node):
         if gh.request.bin_class == 'floor':   # set it down on the floor, open, lift
             gz = 0.7 * o['h']
             self.reach(px, py, gz + 0.06, 1.4, cancelled) and self.reach(px, py, gz, 0.8, cancelled)
-            self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+            self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled)
             x, y = self.to_map(pose)
             o.update(x=x, y=y, state='floor')
             self.held = None
@@ -1102,7 +1105,7 @@ class World(Node):
                 break
         if reach_to:
             self.reach(reach_to[0], reach_to[1], 0.26, 1.6, cancelled)
-        self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+        self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled)
         o.update(x=near[2], y=near[3], state='placed')   # it drops into the bin
         self.held = None
         res.success = True

@@ -47,6 +47,9 @@ TURN = 1.5         # rad/s
 HFOV = math.radians(35)
 RANGE = 1.6
 
+# Gripper as on the robot (command range -0.003 .. 0.0225); open = grip_open from real.launch.py (12-07).
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
+
 
 def yaw_q(yaw):
     return 0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)
@@ -299,7 +302,7 @@ class World(Node):
             res.fault = FaultCode(code='F20', detail='nothing there')
         elif self.scenario == 'miss' and name not in self.misses:
             self.misses.add(name)
-            self.move_gripper(-0.010)
+            self.move_gripper(GRIP_CLOSED)
             res.fault = FaultCode(code='F21', detail='missed (scenario)')
         else:
             self.objects[name][4] = 'held'
@@ -313,7 +316,7 @@ class World(Node):
         res = ExecutePlace.Result()
         name = self.held
         if name and BIN_OF[self.objects[name][0]] == gh.request.bin_class:
-            self.move_gripper(0.019)
+            self.move_gripper(GRIP_OPEN)
             self.objects[name][4] = 'placed'
             self.held = None
             res.success = True
@@ -352,7 +355,7 @@ def main():
     ok = False
     try:
         print(f'scenario {args.scenario}: closing the gripper, waiting for the hardware state machine', flush=True)
-        w.move_gripper(-0.010)
+        w.move_gripper(GRIP_CLOSED)
         end = time.time() + 30
         while (w.hw is None or w.hw.state != HwState.IDLE) and time.time() < end:
             time.sleep(0.2)
