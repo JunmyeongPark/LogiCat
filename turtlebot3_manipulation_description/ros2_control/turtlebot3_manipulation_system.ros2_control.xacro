@@ -23,6 +23,10 @@
             <param name="dxl_joints_profile_velocity">80</param>  <!-- about 1.9 rad/s; low acceleration keeps it smooth like the parking move -->
             <param name="dxl_gripper_profile_acceleration">20</param>
             <param name="dxl_gripper_profile_velocity">200</param>
+            <!-- Gripper Goal Current [raw, 1 = 2.69 mA]; used only in Operating Mode 5. Plugin clamps to 0..300.
+                 Override at launch time: LOGICAT_GRIPPER_GOAL_CURRENT=60 ros2 launch ...
+                 or while running: ros2 param set /turtlebot3manipulationsystem gripper_goal_current 60 -->
+            <param name="dxl_gripper_goal_current">$(optenv LOGICAT_GRIPPER_GOAL_CURRENT 80)</param>
             <!-- Motor angle (rad, 2048 tick = 0) at each URDF joint zero, per robot (launch argument robot):
                  team (default): joint1 motor mounted 90 deg turned (front = 270 deg), joint4 horn one 8-bolt
                    hole (42 deg) off (tools/calibrate_zero.py, 2026-12-03): pi/2 0 0 -0.733.

@@ -1,0 +1,25 @@
+{
+  "objects": [
+    "can"
+  ],
+  "levels_raw": [
+    30,
+    60,
+    90,
+    120,
+    160,
+    200,
+    250,
+    300
+  ],
+  "kind": "practice",
+  "unit_A": 0.00269,
+  "open": 0.019,
+  "closed": -0.01,
+  "steady_window_s": [
+    2.0,
+    3.0
+  ],
+  "max_hold_s": 20.0,
+  "started": "2026-12-03T14:31:07"
+}

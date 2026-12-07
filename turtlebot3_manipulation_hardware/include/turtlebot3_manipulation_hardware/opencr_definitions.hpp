@@ -91,7 +91,14 @@ constexpr double RPM_TO_RAD_PER_SEC = 0.104719755;
 namespace grippers
 {
 constexpr double RAD_TO_METER = -0.015;
+// Default Goal Current [raw]. Only applied when the gripper DYNAMIXEL is in
+// Operating Mode 5 (Current-based Position). Ignored in mode 3/4.
 constexpr int16_t GOAL_CURRENT = 80;
+// Hard ceiling for the configurable goal current [raw] (300 * 2.69 mA = 0.807 A,
+// about 35 % of the XM430-W350 12 V stall current 2.3 A). Raise only on purpose.
+constexpr int16_t MAX_GOAL_CURRENT = 300;
+// XM430-W350 current unit: 1 raw = 2.69 mA.
+constexpr double CURRENT_UNIT_AMPERE = 0.00269;
 }  // namespace grippers
 
 enum SOUND

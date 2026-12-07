@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -82,6 +83,27 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
 
   gripper_acceleration_ = stoi(info_.hardware_parameters["dxl_gripper_profile_acceleration"]);
   gripper_velocity_ = stoi(info_.hardware_parameters["dxl_gripper_profile_velocity"]);
+
+  // Optional: gripper Goal Current [raw, 1 = 2.69 mA]. Clamped to [0, MAX_GOAL_CURRENT].
+  const auto goal_current_param = info_.hardware_parameters.find("dxl_gripper_goal_current");
+  if (goal_current_param != info_.hardware_parameters.end()) {
+    int requested = 0;
+    try {
+      requested = std::stoi(goal_current_param->second);
+    } catch (const std::exception &) {
+      RCLCPP_ERROR(
+        logger, "dxl_gripper_goal_current is not an integer: '%s'",
+        goal_current_param->second.c_str());
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+    const int clamped = std::clamp<int>(requested, 0, opencr::grippers::MAX_GOAL_CURRENT);
+    if (clamped != requested) {
+      RCLCPP_WARN(
+        logger, "dxl_gripper_goal_current %d clamped to %d (allowed 0..%d)",
+        requested, clamped, opencr::grippers::MAX_GOAL_CURRENT);
+    }
+    gripper_goal_current_ = static_cast<int16_t>(clamped);
+  }
 
   arm_ready_positions_ = arm_pose_parameter(info_, "arm_ready_positions");
   arm_rest_positions_ = arm_pose_parameter(info_, "arm_rest_positions");
@@ -205,6 +227,12 @@ TurtleBot3ManipulationSystemHardware::export_state_interfaces()
         info_.joints[i].name, hardware_interface::HW_IF_VELOCITY, &dxl_velocities_[i]));
   }
 
+  // Gripper motor Present Current [A] as "effort" of the driven gripper joint (index 6).
+  // Unit is ampere, not N or N*m. Not declared in the URDF; exported by this plugin only.
+  state_interfaces.emplace_back(
+    hardware_interface::StateInterface(
+      info_.joints[6].name, hardware_interface::HW_IF_EFFORT, &gripper_current_));
+
   for (uint8_t i = 0, k = 0; i < info_.sensors.size(); i++) {
     for (uint8_t j = 0; j < info_.sensors[i].state_interfaces.size(); j++) {
       state_interfaces.emplace_back(
@@ -303,8 +331,40 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   opencr_->set_gripper_profile_acceleration(gripper_acceleration_);
   opencr_->set_gripper_profile_velocity(gripper_velocity_);
 
-  RCLCPP_INFO(logger, "Set goal current value to gripper");
-  opencr_->set_gripper_current();
+  RCLCPP_INFO(
+    logger, "Set gripper goal current: %d raw (%.3f A). Effective only in Operating Mode 5",
+    gripper_goal_current_,
+    gripper_goal_current_ * opencr::grippers::CURRENT_UNIT_AMPERE);
+  if (!opencr_->set_gripper_current(gripper_goal_current_)) {
+    RCLCPP_ERROR(logger, "Failed to write gripper goal current");
+  }
+
+  // Runtime change: ros2 param set /turtlebot3manipulationsystem gripper_goal_current <raw>
+  auto node = get_node();
+  if (node && !goal_current_cb_) {
+    if (!node->has_parameter("gripper_goal_current")) {
+      node->declare_parameter<int>("gripper_goal_current", gripper_goal_current_);
+    }
+    goal_current_cb_ = node->add_on_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & params) {
+        rcl_interfaces::msg::SetParametersResult result;
+        result.successful = true;
+        for (const auto & p : params) {
+          if (p.get_name() != "gripper_goal_current") {
+            continue;
+          }
+          const auto v = p.as_int();
+          if (v < 0 || v > opencr::grippers::MAX_GOAL_CURRENT) {
+            result.successful = false;
+            result.reason = "gripper_goal_current must be 0.." +
+              std::to_string(opencr::grippers::MAX_GOAL_CURRENT);
+          } else {
+            pending_goal_current_ = static_cast<int>(v);
+          }
+        }
+        return result;
+      });
+  }
 
   // Controllers start from dxl_joint_commands_, so they hold the ready pose after this move.
   if (!arm_ready_positions_.empty()) {
@@ -458,6 +518,8 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::read(
   dxl_positions_[7] = opencr_->get_gripper_position();
   dxl_velocities_[7] = opencr_->get_gripper_velocity();
 
+  gripper_current_ = opencr_->get_gripper_current();
+
   opencr_sensor_states_[0] = opencr_->get_imu().orientation.x;
   opencr_sensor_states_[1] = opencr_->get_imu().orientation.y;
   opencr_sensor_states_[2] = opencr_->get_imu().orientation.z;
@@ -533,6 +595,18 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
     sent_gripper_command_ = dxl_gripper_commands_[0];
     gripper_sent_ = true;
     last_gripper_write_ = now;
+  }
+
+  const int pending = pending_goal_current_.exchange(-1);
+  if (pending >= 0) {
+    gripper_goal_current_ = static_cast<int16_t>(pending);
+    if (opencr_->set_gripper_current(gripper_goal_current_)) {
+      RCLCPP_INFO(
+        logger, "Set gripper goal current: %d raw (%.3f A)", pending,
+        pending * opencr::grippers::CURRENT_UNIT_AMPERE);
+    } else {
+      RCLCPP_ERROR(logger, "Failed to write gripper goal current %d", pending);
+    }
   }
 
   return hardware_interface::return_type::OK;
