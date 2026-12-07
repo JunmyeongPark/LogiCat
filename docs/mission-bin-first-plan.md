@@ -4,7 +4,7 @@
 
 - 1–4절은 팀에서 정한 새 미션 운영안입니다.
 - 5–7절은 지금 코드를 기준으로 정리한 작업 계획입니다(Codex 분석을 바탕으로 사실 확인 후 고침).
-- 지금 상태 기계(계획 대비 구현)는 [state-machine-changes.html](state-machine-changes.html), 전이 조건은 [state-machine-design.md](state-machine-design.md) 9절에 있습니다.
+- 지금 상태 기계(계획 대비 구현)는 [state-machine-changes.html](html/state-machine-changes.html), 전이 조건은 [state-machine-design.md](state-machine-design.md) 9절에 있습니다.
 
 ## 1. 미션 흐름 요약
 
@@ -98,7 +98,7 @@
 
 ### 1단계 — 미션 규칙과 인터페이스 확정
 
-> 확정안(12-04): `docs/state-machine-changes.html`의 **Mission Flow** 탭(`#flow`). 결정은 탭 10절(D9–D22), 메시지·action은 `logicat_interfaces`에 반영했습니다(빌드, `logicat_mission` gtest 62개 통과: 상태 기계 58 + 바닥 기하 4. 집계는 `colcon test-result --test-result-base build/logicat_mission/test_results`). 남은 것: D16 주행 중 팔 자세(2단계 전), D20 태그 ID·크기 값.
+> 확정안(12-04): `docs/html/state-machine-changes.html`의 **Mission Flow** 탭(`#flow`). 결정은 탭 10절(D9–D22), 메시지·action은 `logicat_interfaces`에 반영했습니다(빌드, `logicat_mission` gtest 62개 통과: 상태 기계 58 + 바닥 기하 4. 집계는 `colcon test-result --test-result-base build/logicat_mission/test_results`). 남은 것: D16 주행 중 팔 자세(2단계 전), D20 태그 ID·크기 값.
 
 - [x] 상태 전이 흐름을 **함 방향 경로 확보 → 함 도착·재질 확인 → 기록 물체 수거 → 출발점 복귀** 순서로 재정의합니다.
   → 미션 단계 5개(ADVANCE · BINS · COLLECT · EXPLORE · RETURN), 새 상태 CLEAR_PATH · BIN_CHECK · EXPLORE, 새 task BIN_VIEW · HOME, 전이 N1–N19(탭 3·5절).
