@@ -20,7 +20,7 @@
 
 - 그리퍼 XM430-W350 (ID 15), Operating Mode 5 (Current-based Position). 1 raw = 2.69 mA.
 - Goal Current는 하드웨어 플러그인 파라미터로 바꾼다: 시작 시 `LOGICAT_GRIPPER_GOAL_CURRENT=<raw>`, 실행 중 `ros2 param set /turtlebot3manipulationsystem gripper_goal_current <raw>` (0~300 허용).
-- 그리퍼 위치는 손으로 잰 tick(열림 1586, 닫힘 범위 1637)을 0.019(열림)~−0.010(닫힘)에 선형으로 매핑한 명령 단위이며 실제 폭(mm)이 아니다. 그리퍼를 다시 조립하면 다시 잰다.
+- 2026-12-03 시험은 이 로봇에서 잰 그리퍼 tick(열림 1586, 닫힘 범위 1637)을 0.019(열림)~−0.010(닫힘)에 직선으로 대응시킨 시험용 드라이버로 했다. 이 대응은 main에 넣지 않았다. main의 `gripper_left_joint`는 범위 −0.003~0.0225 m(열림 0.0215)라서 **원본 데이터의 위치 값은 main 단위가 아니다.** 전류 값과 결론(쓸 값)은 위치 단위와 관계없다.
 
 ## 다시 하기
 

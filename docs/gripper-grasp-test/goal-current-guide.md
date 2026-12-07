@@ -3,9 +3,9 @@
 > **3줄 요약**
 > 1. 그리퍼 모터를 **"Current-based Position Control Mode"**로 바꾸면, Goal Current 값이 **쥐는 힘의 상한**이 된다.
 > 2. 이 값은 bringup 중에 `ros2 param set`으로 바꿀 수 있다. 시험 결과 **종이팩 60 raw, 페트·캔 90 raw**를 쓰기로 했다. 이 로봇에서는 90 raw가 실제 최대다.
-> 3. 다른 로봇에 적용하려면 **모드를 바꾸고, 그리퍼 열림·닫힘 tick을 그 로봇에서 직접 재야 한다.**
+> 3. 다른 로봇에 적용하려면 **그리퍼 모터 모드를 바꿔야 한다.** 모드 4 그대로면 Goal Current가 아무 효과도 없다.
 
-대상 로봇은 TurtleBot3 Waffle + OpenMANIPULATOR-X이다. 그리퍼 모터는 XM430-W350(ID 15)이고, Pi에서 OpenCR(`/dev/ttyACM0`)을 거쳐 제어한다. 코드는 브랜치 `feat/gripper-current`에 있다.
+대상 로봇은 TurtleBot3 Waffle + OpenMANIPULATOR-X이다. 그리퍼 모터는 XM430-W350(ID 15)이고, Pi에서 OpenCR(`/dev/ttyACM0`)을 거쳐 제어한다. 코드는 main에 있다(브랜치 `feat/gripper-goal-current`에서 합침).
 
 ---
 
@@ -58,15 +58,8 @@ Wizard는 모드를 번호가 아니라 **이름**으로 보여 준다. 절차�
 |---|---|
 | 전류 읽기 | 그리퍼 모터의 현재 전류를 `gripper_left_joint/effort`로 내보낸다. 단위는 **A**(N이 아님). `/joint_states`의 effort로 볼 수 있다 |
 | Goal Current 설정 | 시작할 때: 환경 변수 `LOGICAT_GRIPPER_GOAL_CURRENT=<raw>`(기본 80). 실행 중: `ros2 param set /turtlebot3manipulationsystem gripper_goal_current <raw>`. 허용 범위는 0~300이다. 환경 변수 값이 범위를 벗어나면 경고와 함께 잘려서 적용되고, `ros2 param set` 값이 벗어나면 거부된다. 적용되면 bringup 로그에 `Set gripper goal current: N raw (x.xxx A)`가 찍힌다 |
-| 그리퍼 tick 매핑 | 손으로 잰 tick(열림 **1586**, 닫힘까지 범위 **1637**)을 명령값 **0.019(완전 열림) ~ −0.010(완전 닫힘)**에 맞췄다. 예전 변환에서는 −0.010을 줘도 실제 범위의 **55%**만 닫혀서 종이팩을 잡지 못했다 |
 
-이 그리퍼는 열린 위치에서 **어느 방향으로 돌려도 닫히는** 구조다. 그래서 드라이버는 bringup이 시작될 때 jaw가 있던 쪽으로 계속 닫는다. 재부팅 뒤 tick이 한 바퀴(0~4095) 안으로 다시 읽히는 경우도 처리한다.
-
-### 3-3. 함께 바뀐 것 (힘과는 무관, 주의만)
-
-- **bringup을 켜면 팔이 움직인다.** 컨트롤러가 켜지기 전에 팔이 시작 자세(`-1.5708 -1 0.7 0.3`, MoveIt SRDF home에서 joint1만 −90°)로 천천히 이동한다. `LOGICAT_HOME_POSE=""`로 끌 수 있다.
-- 손목 카메라 구성에서 joint1 한계를 ±1.52에서 **±1.62**로 넓혔다. 시작 자세가 한계 안에 들어가게 하기 위해서다.
-- **bringup을 끄면 팔 토크가 꺼져서 팔이 처진다.** 끄기 전에 팔을 받쳐야 한다.
+> **시험 때와 main의 차이:** 2026-12-03 시험은 이 로봇에서 잰 그리퍼 tick을 0.019(열림)~−0.010(닫힘)에 직선으로 대응시킨 시험용 드라이버로 했다(원래 변환으로는 −0.010을 줘도 55%만 닫혀 종이팩을 잡지 못했다). 이 대응과 시험 때의 시작 자세 이동은 main에 넣지 않았다. main은 그리퍼를 `gripper_left_joint` −0.003~0.0225 m(열림 0.0215)로 다룬다(`turtlebot3_manipulation_description/README.md`). 전류(힘)는 위치 단위와 관계없으므로 4장 결론은 그대로 쓴다. **내 로봇에서 그리퍼가 끝까지 닫히는지는 따로 확인한다.**
 
 ## 4. 실험과 결과 (2026-12-03, 연습 회차)
 
@@ -111,8 +104,6 @@ Wizard는 모드를 번호가 아니라 **이름**으로 보여 준다. 절차�
 
 ## 5. 내 로봇에 적용하는 순서
 
-> ⚠️ **그리퍼 tick(열림 1586, 범위 1637)은 이 문서의 로봇에서만 맞는 값이다.** 다른 로봇에 그대로 쓰면 그리퍼가 덜 닫히거나 엉뚱한 방향으로 움직인다. 반드시 2단계에서 직접 재야 한다.
-
 ### 1단계: 그리퍼 모드를 "Current-based Position Control Mode"로 바꾸기
 
 준비물은 DYNAMIXEL Wizard 2.0이 깔린 x86 PC다. U2D2가 없으면 OpenCR을 USB 변환기로 쓴다. 이 작업 중에는 ROS bringup을 쓸 수 없다.
@@ -135,44 +126,12 @@ Wizard는 모드를 번호가 아니라 **이름**으로 보여 준다. 절차�
 
 > Wizard 매뉴얼에는 Operating Mode를 바꾸는 화면 절차가 따로 나와 있지 않다. 6번의 화면 모양은 Wizard 버전에 따라 다를 수 있다.
 
-### 2단계: 내 그리퍼의 열림·닫힘 tick 재기
-
-bringup이 꺼진 상태(그리퍼 토크 꺼짐)에서 한다.
-
-아래 스크립트는 OpenCR 제어 테이블의 그리퍼 현재 위치(주소 240)만 읽는다(쓰기 없음). `dynamixel_sdk` 파이썬 모듈이 필요하므로, LogiCat 워크스페이스를 빌드하고 source한 뒤 실행한다.
-
-```bash
-source ~/LogiCat_ws/install/setup.bash
-cat > /tmp/gripper_tick.py <<'PY'
-from dynamixel_sdk import PacketHandler, PortHandler
-port = PortHandler('/dev/ttyACM0')
-assert port.openPort() and port.setBaudRate(1000000)
-tick, res, err = PacketHandler(2.0).read4ByteTxRx(port, 200, 240)  # OpenCR ID 200, gripper present position
-print('gripper tick =', tick - 2**32 if tick >= 2**31 else tick, '' if res == 0 else f'(comm error {res})')
-port.closePort()
-PY
-# 그리퍼를 손으로 끝까지 연 상태에서
-python3 /tmp/gripper_tick.py     # → 열림 tick
-# 손으로 끝까지 닫은 상태에서
-python3 /tmp/gripper_tick.py     # → 닫힘 tick
-```
-
-- 위 스크립트는 음수도 바로 보여 준다. 다른 도구로 읽어서 `4294967245`처럼 아주 큰 값이 나오면 음수다. 2³²(4294967296)를 빼서 읽는다. 예: 4294967245 → **−51**.
-- 범위 = |닫힘 − 열림|. 이 문서의 로봇은 열림 1586, 닫힘 −51이라 범위가 1637이었다.
-- `turtlebot3_manipulation_description/ros2_control/turtlebot3_manipulation_system.ros2_control.xacro`에서 두 값을 바꾼다.
-  ```xml
-  <param name="dxl_gripper_open_tick">열림 tick</param>
-  <param name="dxl_gripper_closed_tick">열림 tick + 범위</param>
-  ```
-  드라이버는 두 값의 **차이(범위)만** 쓴다. 닫는 방향은 시작할 때 jaw 위치로 정한다.
-- 그리퍼를 다시 조립하면 다시 잰다.
-
-### 3단계: 빌드하고 확인하기
+### 2단계: 빌드하고 확인하기
 
 Pi에서 팔 관련 패키지 5개만 빌드하는 예다. 이 문서의 로봇은 `~/LogiCat_ws/src/LogiCat`에 clone했다. 시뮬레이터용 `vendor/topic_based_ros2_control`과 `turtlebot3_manipulation_moveit_config`는 Pi에서 쓰지 않으므로 각 폴더에 `COLCON_IGNORE` 파일을 만들어 빌드에서 뺐다.
 
 ```bash
-cd ~/LogiCat_ws/src/LogiCat && git fetch origin && git switch feat/gripper-current
+cd ~/LogiCat_ws/src/LogiCat && git fetch origin && git switch main && git pull
 touch vendor/topic_based_ros2_control/COLCON_IGNORE turtlebot3_manipulation_moveit_config/COLCON_IGNORE
 cd ~/LogiCat_ws && source /opt/ros/lyrical/setup.bash
 colcon build --symlink-install --parallel-workers 1 \
@@ -180,19 +139,18 @@ colcon build --symlink-install --parallel-workers 1 \
                     turtlebot3_manipulation_description turtlebot3_manipulation_bringup \
   --cmake-args -DBUILD_TESTING=OFF
 source ~/LogiCat_ws/install/setup.bash
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=team   # 공식 조립 로봇은 robot:=mine
 ```
 
 - 새 터미널마다 `source ~/LogiCat_ws/install/setup.bash`를 먼저 한다. 안 하면 패키지를 찾지 못한다.
 - 같은 `ROS_DOMAIN_ID`를 쓰는 터미널끼리만 토픽이 보인다.
 
-로그에서 다음 두 줄을 확인한다.
-- `Gripper ticks: open <열림> -> 0.019 m, closed <닫힘> -> -0.010 m`
+로그에서 다음 줄을 확인한다.
 - `Set gripper goal current: 80 raw (0.215 A). Effective only in Operating Mode 5`
 
 다른 터미널에서 `ros2 topic echo /joint_states`를 보면 `gripper_left_joint`의 effort 값이 그리퍼 전류(A)다. 다른 관절의 effort는 비어 있거나 NaN이다.
 
-### 4단계(선택): 내 로봇에서 같은 시험 하기
+### 3단계(선택): 내 로봇에서 같은 시험 하기
 
 ```bash
 python3 ~/LogiCat_ws/src/LogiCat/tools/gripper_sweep.py --objects carton_up carton_side pet can --kind practice
@@ -216,7 +174,8 @@ python3 ~/LogiCat_ws/src/LogiCat/tools/gripper_sweep.py --objects carton_up cart
 import subprocess
 
 # 4장 시험 결과 (raw, 1 raw = 2.69 mA). 이 로봇의 실효 최대는 90.
-GOAL_CURRENT_BY_MATERIAL = {'paper': 60, 'plastic': 90, 'can': 90}
+# 분류기(learning/smolvla/floor_classify.py)의 can/bottle/carton 이름도 함께 둔다.
+GOAL_CURRENT_BY_MATERIAL = {'paper': 60, 'plastic': 90, 'can': 90, 'carton': 60, 'bottle': 90}
 
 def set_grip_for(material: str) -> None:
     raw = GOAL_CURRENT_BY_MATERIAL[material]
@@ -231,10 +190,10 @@ def set_grip_for(material: str) -> None:
 ## 7. 한계와 주의
 
 - **실효 최대는 90 raw(0.242 A)다.** 원인은 조사하지 않았다. 90을 넘는 값은 효과가 없다.
-- 그리퍼 **위치 값은 명령 단위**(0.019~−0.010)다. 실제 jaw 폭(mm)이 아니다.
+- 시험 원본 데이터의 그리퍼 **위치 값은 시험용 단위**(0.019~−0.010)라 main 단위(−0.003~0.0225 m)와 다르다. 전류 값은 그대로 비교할 수 있다.
 - 판정은 사람이 손으로 당겨 보고 매긴 **연습 회차**다. 평가용 시험(`--kind eval`)은 아직 하지 않았다. 판정 기준을 먼저 글로 정하고 해야 한다.
 - 같은 자세로 오래 꽉 쥐면 모터가 뜨거워질 수 있다(XM430 온도 한계 80 °C).
-- bringup을 켜면 팔과 그리퍼에 토크가 들어가고 팔이 시작 자세로 움직인다. 주변을 비운다.
+- bringup을 켜면 팔과 그리퍼에 토크가 들어가고 팔이 준비 자세로 움직인다. 주변을 비운다.
 - bringup을 끄면 팔 토크가 꺼져서 팔이 처진다. 받친다.
 - usb_to_dxl을 올린 상태에서는 ROS가 동작하지 않는다. Wizard 작업 후에는 반드시 펌웨어를 복구한다.
 
@@ -255,4 +214,4 @@ def set_grip_for(material: str) -> None:
 - DYNAMIXEL Wizard 2.0 매뉴얼: https://emanual.robotis.com/docs/en/software/dynamixel/dynamixel_wizard2/
 - XM430-W350 매뉴얼(Operating Mode 이름, EEPROM 쓰기 조건, 모드 변경 시 초기화): https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/
 - 시험 결과: [2026-12-03/report.md](2026-12-03/report.md), 원본 데이터 `2026-12-03/data/`
-- 코드: 커밋 `2d30dbc`(드라이버·xacro), `3fa113c`(시험 도구·결과)
+- 코드: 브랜치 `feat/gripper-goal-current`. 시험 당시 코드는 `feat/gripper-current`의 `2d30dbc`(드라이버·xacro), `3fa113c`(시험 도구·결과)
