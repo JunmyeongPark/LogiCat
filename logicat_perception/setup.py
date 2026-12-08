@@ -20,5 +20,6 @@ setup(
     description="/detect action server: floor objects, floor plane, bin AprilTags",
     license="Apache-2.0",
     tests_require=["pytest"],
-    entry_points={"console_scripts": ["detect_server = logicat_perception.detect_server:main"]},
+    entry_points={"console_scripts": ["detect_server = logicat_perception.detect_server:main",
+                                  "detect_check = logicat_perception.detect_check:main"]},
 )
