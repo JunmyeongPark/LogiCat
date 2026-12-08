@@ -141,6 +141,7 @@ tr.fault td.tr{color:var(--crit);font-weight:700}
   <h1>LogiCat 상태기계 시험</h1>
   <span id="b-conn" class="badge"><span class="dot"></span>연결 중…</span>
   <span id="b-domain" class="badge">ROS_DOMAIN_ID ?</span>
+  <span id="b-net" class="badge" title="로봇(ROS_STATIC_PEERS 첫 주소)까지 ping 왕복 시간, 1초마다">로봇 왕복 ?</span>
   <span id="b-hw" class="badge">상위 ?</span>
   <span id="b-ms" class="badge">하위 ?</span>
   <span class="spacer"></span>
@@ -439,6 +440,11 @@ function renderHeader() {
   const bad = catalog.expect_domain != null && String(catalog.expect_domain) !== String(s.domain);
   d.className = 'badge' + (bad ? ' bad' : '');
   d.textContent = `ROS_DOMAIN_ID ${s.domain}${bad ? ` (예상 ${catalog.expect_domain})` : ''}`;
+  const n = s.net || {}, nb = $('#b-net');
+  const lost = n.rtt_ms == null;
+  nb.className = 'badge ' + (!n.host ? '' : lost ? 'bad' : n.rtt_ms > 200 ? 'bad' : n.rtt_ms > 50 ? 'warn' : 'ok');
+  nb.textContent = !n.host ? '로봇 왕복: ROS_STATIC_PEERS 없음'
+    : lost ? `로봇 왕복: 응답 없음 (${n.host})` : `로봇 왕복 ${n.rtt_ms.toFixed(0)} ms`;
   const hb = $('#b-hw'), mb = $('#b-ms');
   hb.textContent = `상위 ${s.hw ? s.hw.state : '?'}`;
   hb.className = 'badge' + (s.hw ? (s.hw.state === 'FAULT' ? ' bad' : s.hw.state === 'RUN' ? ' ok' : '') : '');
@@ -671,18 +677,22 @@ function renderCalls() {
 
 function renderConn() {
   const s = snap;
-  const topics = ['/hw/state', '/mission/state', '/mission/events', '/rosout'];
+  const topics = ['/hw/state', '/mission/state', '/mission/events', '/rosout', '/scan'];
   $('#cn-topics').innerHTML = topics.map(t => {
     const a = s.ages[t];
     const hb = t === '/hw/state' || t === '/mission/state';
     const bad = hb && (a === undefined || a > 3);
     const pubs = s.publishers[t];
-    return `<tr><td class="code">${t}</td><td class="age ${bad ? 'st-crit' : ''}">${a === undefined ? '아직 없음' : a.toFixed(1) + ' s 전'}${bad && a !== undefined ? ' ⚠' : ''}</td>
+    return `<tr><td class="code">${t}</td><td class="age ${bad ? 'st-crit' : ''}">${a === undefined ? '아직 없음' : Math.round(a * 1000) + ' ms 전'}${bad && a !== undefined ? ' ⚠' : ''}</td>
       <td>${pubs === undefined ? (hb ? '' : '–') : pubs}</td></tr>`;
   }).join('');
   $('#cn-svc').innerHTML = Object.entries(s.services).map(([k, v]) =>
     `<tr><td class="code">${k}</td><td class="${v ? 'st-good' : 'st-crit'}">${v ? '✓ 있음' : '✗ 없음'}</td></tr>`).join('');
-  const env = [['ROS_DOMAIN_ID', s.domain], ['ROS_AUTOMATIC_DISCOVERY_RANGE', s.discovery || '(기본)'],
+  const n = s.net || {};
+  const env = [['로봇 왕복 (ping)', !n.host ? '(ROS_STATIC_PEERS 없음)' : n.rtt_ms == null
+      ? `응답 없음 (${n.host}${n.rtt_age != null ? ', 마지막 성공 ' + n.rtt_age + ' s 전' : ''})` : `${n.rtt_ms.toFixed(1)} ms (${n.host})`],
+    ['/scan 지연 (시계 차 포함)', n.scan_ms == null ? '아직 없음' : `${n.scan_ms.toFixed(0)} ms`],
+    ['ROS_DOMAIN_ID', s.domain], ['ROS_AUTOMATIC_DISCOVERY_RANGE', s.discovery || '(기본)'],
     ['ROS_STATIC_PEERS', s.static_peers || '(없음)'], ['이벤트 저장', s.log_path], ['서버 실행 id', s.boot],
     ['예상 도메인', catalog.expect_domain ?? '(지정 안 함)'], ['버튼', catalog.read_only ? '꺼짐(--read-only, 비상 정지는 켜짐)' : '켜짐'],
     ['비상 정지 토픽', catalog.estop_topic || '/estop']];
