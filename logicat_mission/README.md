@@ -27,13 +27,16 @@ Planning Master                planning_master 노드
 | `include/logicat_mission/planning/`, `src/planning/` | planning_master, target·path planner, path tracker | [src/planning/README.md](src/planning/README.md) |
 | `include/logicat_mission/tasks/`, `src/tasks/` | search, pick, place | [src/tasks/README.md](src/tasks/README.md) |
 | `src/main.cpp` | 실행 파일 `mission_node`. 노드 두 개(`hardware_state_machine`, `planning_master`)를 한 프로세스에서 돌림 | |
-| `config/mission.yaml` | 실물 로봇(Pi) 파라미터 | |
+| `config/mission.yaml` | 실물 미션 파라미터(미션은 PC에서 돈다) | |
+| `config/maze.example.yaml` | 미로 값 틀(`viewpoints`, `bin_poses`, `home_pose`). 사본을 채워 `maze:=`로 준다 | |
+| `config/real_detect.example.yaml`, `config/real_executor.example.yaml` | `/detect` 서버·집기/놓기 실행기 매개변수 틀(`tag_size`, `bin_release_z` 등 실측할 값). 사본을 `detect_params:=`·`executor_params:=`로 준다 | |
 | `launch/mission.launch.py` | `mission_node` 실행. `mock:=true`면 `test/mission_mock.yaml` | |
-| `test/` | mock 통합 시험과 시험용 설정 | 아래 "시험" |
+| `launch/real.launch.py` | 실물 PC: `mission_node` + `/detect`(logicat_perception) + `/execute_pick`·`/execute_place`(logicat_executor) | [docs/real-robot-bringup.md](../docs/real-robot-bringup.md) |
+| `test/` | mock 통합 시험, 가짜 세계 미션 시험(`mission_flow_world.py`), 시험용 설정 | 아래 "시험" |
 
 메시지·action 정의는 [logicat_interfaces](../logicat_interfaces/README.md)에 있습니다.
 
-## 구현 상태 (2026-12-03)
+## 구현 상태 (2026-12-03, 실물 줄은 2026-12-08)
 
 | 부분 | 상태 |
 |---|---|
@@ -41,18 +44,38 @@ Planning Master                planning_master 노드
 | 미션 상태 기계 | **완료.** 전이표(설계 9.2.3) 전부, 정책 D1–D8은 제안대로. 단위 시험 58개 통과 |
 | planning_master | **완료.** 상태 진입 동작, 상태별 시간 제한, 운반 중 그리퍼 감시(`grip.lost`), FAULT 복구(팔 자세), 상태 줄 |
 | target_planner, path_planner, path_tracker, search, pick, place | **완료.** mock 미션 전체 시험(`test/mission_mock_world.py`) 세 경우 통과: 정상, 빈손 재시도, 막힘 |
-| 실물에서 남은 것 | PC 쪽 action 서버(`/detect`, `/execute_pick`, `/execute_place`)가 아직 없음. Nav2 APPROACH 모드(`planning/path-planner` 브랜치). 하드웨어 상태 기계 실물 시험. 탐색 지점·재활용함 좌표 |
+| PC 쪽 action 서버 | **있음.** `/detect`는 `logicat_perception`, `/execute_pick`·`/execute_place`는 `logicat_executor`(IK 최소판). `launch/real.launch.py`가 미션과 같이 띄운다. 둘 다 실물 미시험 |
+| 실물에서 남은 것 | 실물 시험 전부(하드웨어 상태 기계 H1–H7 포함, [docs/real-robot-test-guide.md](../docs/real-robot-test-guide.md)). 로봇·미로마다 정할 값: 탐색 지점·재활용함 좌표(`maze.yaml`), 태그 크기 `tag_size`, 함 입구 높이 `bin_release_z`. Nav2 APPROACH 모드(`planning/path-planner` 브랜치) |
 
 ## 빌드와 실행
 
 ```bash
-cd ~/GIT/LogiCat                      # 작업 공간 (저장소는 src/)
-colcon build --symlink-install --packages-select logicat_interfaces logicat_mission
+cd <작업공간>                          # colcon 작업 공간 (저장소는 그 아래 src/)
+colcon build --symlink-install --packages-select logicat_interfaces logicat_mission logicat_perception logicat_executor
 source src/tools/lyrical_env.bash
 
-ros2 launch logicat_mission mission.launch.py               # 실물 (config/mission.yaml)
-ros2 launch logicat_mission mission.launch.py mock:=true    # robot.launch.py mode:=mock 과 함께
+ros2 launch logicat_mission mission.launch.py mock:=true    # robot.launch.py mode:=mock 과 함께 (아래 "시험")
 ```
+
+실물(PC). Pi bringup·Nav2와 PC Cartographer가 먼저 떠 있어야 한다. 순서·터미널 설정은 [docs/real-robot-bringup.md](../docs/real-robot-bringup.md)에 있고, 처음이면 [docs/real-robot-test-guide.md](../docs/real-robot-test-guide.md)(팀원 로봇용 단계·통과 기준)를 따른다.
+
+```bash
+ros2 launch logicat_mission real.launch.py hardware_only:=true     # H1–H7 하드웨어 감시만, 아무것도 안 움직임
+ros2 launch logicat_mission real.launch.py maze:=$HOME/maze.yaml \
+  detect_params:=$HOME/real_detect.yaml executor_params:=$HOME/real_executor.yaml   # 미션 + 두 서버
+```
+- `maze.yaml`, `real_detect.yaml`, `real_executor.yaml`은 `config/*.example.yaml`을 저장소 밖에 복사해 자기 로봇·미로 값으로 채운 것이다. 매개변수 파일은 빼도 된다(예시와 같은 기본값).
+- `mission.launch.py`(config/mission.yaml만)도 실물에서 뜨지만 `/detect`·실행기 서버를 띄우지 않는다.
+
+가짜 세계(로봇 없이 실제 `mission_node`로 미션 전체, 로컬 전용, 기본 도메인 88):
+
+```bash
+python3 src/logicat_mission/test/mission_flow_world.py --scenario p3              # 팀 미로, 물체 3개
+python3 src/logicat_mission/test/mission_flow_world.py --scenario all             # 시나리오 전부
+python3 src/logicat_mission/test/mission_flow_world.py --scenario p3_random --seed 7   # 무작위 배치
+```
+- DONE(3개 넣고 복귀)이면 종료 코드 0이다. 다른 작업과 겹치지 않게 `ROS_DOMAIN_ID`를 바꿔 줄 수 있다.
+- 무작위 시나리오와 Isaac Sim 화면은 [docs/sm-scenario-random.md](../docs/sm-scenario-random.md)에 있다.
 
 운영 명령:
 

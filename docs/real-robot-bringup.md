@@ -1,33 +1,34 @@
 # 실물 미션 띄우는 순서 (짧은 판)
 
-작성 2026-12-07 (S1). 자세한 설명은 `~/Desktop/LogiCat_docs/docs/자율주행_실행가이드.md`에 있습니다. 이 문서는 미션을 실물에서 돌리는 데 필요한 순서만 모았습니다. **아직 실물에서 이 순서대로 돌려 보지 않았습니다.**
+작성 2026-12-07 (S1), 2026-12-08 팀원 로봇용으로 고침. 미션을 실물에서 돌리는 데 필요한 순서만 모았습니다. **아직 실물에서 이 순서대로 돌려 보지 않았습니다.**
 
-역할: Pi = bringup·Nav2, PC = Cartographer·RViz·미션·`/detect`·집기/놓기 실행기.
-
-2026-12-08 실물 시험 체크리스트(단계별 통과 기준·잴 값·위험): [real-robot-test-guide-2026-12-08.md](real-robot-test-guide-2026-12-08.md). 실행기 IK 관절 한계는 473cce0에서 team·mine이 겹치는 구간으로 맞췄습니다(joint4 상한 2.042).
+- 처음 하는 팀원은 [real-robot-test-guide.md](real-robot-test-guide.md)부터 보세요. 거기에 robot 값 고르기, Pi에 코드 올리기, 단계별 통과 기준, 잴 값, 비상 정지가 있습니다.
+- 역할: Pi = bringup·Nav2, PC = Cartographer·RViz·미션·`/detect`·집기/놓기 실행기.
+- `<...>`는 자기 값으로 바꿉니다(가이드 0절 표). `<도메인>`은 로봇마다 다른 ROS 도메인 번호입니다.
 
 ## 0. 시작 전
 
-- ROS 도메인은 **31만** 씁니다. PC에서 31을 쓰는 다른 프로세스가 없는지 봅니다.
+- 그 도메인을 PC에서 다른 프로세스가 쓰지 않는지 봅니다.
   ```bash
-  grep -l "ROS_DOMAIN_ID=31" /proc/[0-9]*/environ 2>/dev/null
+  grep -l "ROS_DOMAIN_ID=<도메인>" /proc/[0-9]*/environ 2>/dev/null
   ```
-- 시계: PC와 Pi 차이가 0.1 s를 넘으면 Cartographer·Nav2가 실패합니다. 양쪽에서 `chronyc tracking | grep "System time"`.
-- Pi `~/LogiCat/src`는 git이 아닌 복사본입니다. 덮기 전에 Pi에만 있는 변경이 없는지 비교하고(`rsync -n -c -i`), rsync로 맞춘 뒤 바뀐 패키지만 빌드합니다.
-  - 12-07 기준 Pi `turtlebot3_manipulation_bringup/config/nav2.yaml` footprint가 옛 값 `[-0.205..0.125, ±0.16]`입니다. PC 값 `[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]`로 맞춥니다(local·global 둘 다).
+- 시계: PC와 Pi 차이가 0.1 s를 넘으면 Cartographer·Nav2가 실패합니다. 양쪽에서 `chronyc tracking | grep "System time"`(또는 가이드 3절의 한 줄 명령).
+- Pi에는 bringup·description·hardware 패키지와 `tools/`가 이 브랜치 판이어야 합니다. 올리고 빌드하는 법은 가이드 2절에 있습니다. Pi `<Pi 작업공간>/src`가 git이 아닌 복사본이면, 덮기 전에 Pi에만 있는 변경이 없는지 `rsync -n -c -i`로 비교합니다.
+- Pi `turtlebot3_manipulation_bringup/config/nav2.yaml` footprint는 local·global 둘 다 `[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]`이어야 합니다.
 
 ## 1. 터미널 설정
 
-Pi 터미널(`.bashrc`가 옛 `~/waffle_mpx`를 먼저 불러오므로 LogiCat을 직접 불러옴):
+Pi 터미널. `.bashrc`가 다른 작업 공간을 먼저 불러올 수 있으므로 LogiCat을 직접 불러옵니다.
 ```bash
-source /opt/ros/lyrical/setup.bash && source ~/LogiCat/install/setup.bash
-export ROS_DOMAIN_ID=31 ROS_STATIC_PEERS=<PC 주소>
+export PI_WS=<Pi 작업공간> DOMAIN=<도메인> PC_IP=<PC 주소>
+source /opt/ros/lyrical/setup.bash && source $PI_WS/install/setup.bash
+export ROS_DOMAIN_ID=$DOMAIN ROS_STATIC_PEERS=$PC_IP
 ```
-PC 터미널(`~/GIT/LogiCat`):
+PC 터미널(`<PC 작업공간>`에서. 저장소는 그 아래 `src/`):
 ```bash
 source src/tools/lyrical_env.bash && source install/setup.bash
-export ROS_DOMAIN_ID=31 ROS_STATIC_PEERS=$(getent hosts windforce08-rbp4.local | awk '{print $1}')
-export FASTDDS_DEFAULT_PROFILES_FILE=~/GIT/LogiCat/src/tools/dev/fastdds_peers.xml
+export ROS_DOMAIN_ID=<도메인> ROS_STATIC_PEERS=<Pi 주소>    # mDNS가 되면 $(getent hosts <Pi 호스트>.local | awk '{print $1}')
+export FASTDDS_DEFAULT_PROFILES_FILE=$PWD/src/tools/dev/fastdds_peers.xml
 ```
 정적 피어는 양쪽 다 필요합니다(Wi-Fi에서 멀티캐스트 탐색이 끊김).
 
@@ -35,50 +36,69 @@ export FASTDDS_DEFAULT_PROFILES_FILE=~/GIT/LogiCat/src/tools/dev/fastdds_peers.x
 
 | # | 어디 | 명령 | 확인 |
 |---|---|---|---|
-| ① | Pi | **새 tmux 세션에서** bringup (아래) | `ros2 control list_controllers`에 6개 active. 팔이 주행 자세(= 관측 자세)로 감 |
+| ① | Pi | **새 tmux 세션에서** bringup (아래) | `ros2 control list_controllers`에 6개 active. 팔이 준비 자세(= 관측 자세)로 감 |
 | ② | PC | `ros2 launch turtlebot3_manipulation_cartographer cartographer.launch.py start_rviz:=false` | 지도 원점 = 지금 로봇 자세. 미로 좌표(`maze.yaml`)도 이 원점 기준 |
 | ③ | Pi | Nav2 (아래) | "Managed nodes are active" (20–45 s) |
 | ④ | PC | `ros2 launch logicat_mission real.launch.py hardware_only:=true` | H1–H7 하드웨어 감시만. 아무것도 움직이지 않음 |
 | ⑤ | PC | `ros2 launch logicat_mission real.launch.py maze:=<maze.yaml>` | **로봇이 움직임: 시작마다 승인.** `/detect`·`/execute_pick`·`/execute_place` 서버가 같이 뜸 |
 
-① Pi bringup — 기존 셸이 아니라 새 tmux 세션에서 `bash -c`로 띄웁니다:
+① Pi bringup. 기존 셸이 아니라 새 tmux 세션에서 `bash -c`로 띄웁니다(1절 Pi 설정을 한 셸에서):
 ```bash
-tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && source ~/LogiCat/install/setup.bash && \
-  export ROS_DOMAIN_ID=31 ROS_STATIC_PEERS=<PC 주소> && \
-  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot:=mine camera:=true \
+tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && source $PI_WS/install/setup.bash && \
+  export ROS_DOMAIN_ID=$DOMAIN ROS_STATIC_PEERS=$PC_IP && \
+  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0 2>&1 | tee -ia ~/bringup_\$(date +%Y%m%d).log; exec bash"
 ```
-- `robot:=mine`: 이 로봇(windforce08-rbp4)은 공식 조립이라 관절 영점 보정이 0입니다. 빼면 기본값 `team`(팀원 로봇)의 보정 joint1 +π/2·joint4 −0.733이 들어가서 팔이 90° 틀어진 자세로 갑니다. mine의 joint3 하한은 2026-12-07부터 −1.08입니다(주행·관측 자세 −1.072가 들어감).
-- `camera:=true`: `/detect` 서버(logicat_perception)가 손목 D435 영상을 씁니다. 카메라 이름 `camera` 기준 토픽: `/camera/color/image_raw/compressed`, `/camera/aligned_depth_to_color/image_raw/compressedDepth`, `/camera/color/camera_info`. 함 태그 크기 `tag_size`는 0.10 m 임시값입니다(실측 필요).
+- **`robot` 인자: 팀원 로봇은 위 명령 그대로 씁니다(생략 = `robot:=team`). 우리 로봇(windforce08-rbp4)만 `mode:=hardware` 뒤에 `robot:=mine`을 붙입니다.** 틀리면 팔이 켜지자마자 옆으로 약 90° 돕니다.
+  - `team`: joint1 모터가 90° 돌아가 조립되었고 joint4 혼이 한 칸 어긋난 로봇입니다. 보정은 joint1 +π/2, joint4 −0.733입니다.
+  - `mine`: 공식 조립이라 보정이 0입니다. joint3 하한은 2026-12-07부터 두 값 모두 −1.08입니다(주행·관측 자세 −1.072가 들어감).
+  - `/joint_states`로는 틀린 것을 알 수 없습니다(보정이 같이 빠져서 목표값 근처로 나옴). 확인은 눈으로 합니다. 가이드 1절을 보세요.
+- `camera:=true`: `/detect` 서버(logicat_perception)가 손목 D435 영상을 씁니다. 카메라 이름 `camera` 기준 토픽은 `/camera/color/image_raw/compressed`, `/camera/aligned_depth_to_color/image_raw/compressedDepth`, `/camera/color/camera_info`입니다. 함 태그 크기 `tag_size`는 0.10 m 임시값입니다(실측 필요).
 
-③ Pi Nav2:
+③ Pi Nav2(새 tmux 세션):
 ```bash
-ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py \
-  start_cartographer:=false start_nav2:=true start_explore:=false \
-  max_speed:=0.08 max_turn:=0.4 reverse:=false backup:=false
+tmux new-session -d -s nav2 bash -c "source /opt/ros/lyrical/setup.bash && source $PI_WS/install/setup.bash && \
+  export ROS_DOMAIN_ID=$DOMAIN ROS_STATIC_PEERS=$PC_IP && \
+  ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py start_cartographer:=false start_nav2:=true \
+  start_explore:=false max_speed:=0.08 max_turn:=0.4 reverse:=false backup:=false 2>&1 | tee -ia ~/nav2_\$(date +%Y%m%d).log; exec bash"
 ```
-- 미션은 후진에 Nav2 `/backup`(후진 RETREAT, 회전 여유)과 `/drive_on_heading`, `/spin`을 직접 부릅니다. `backup:=false`는 행동 트리의 BackUp 복구만 빼는 것인지 실물 시험 전에 확인합니다(미확인).
+- 미션은 후진에 Nav2 `/backup`(후진 RETREAT, 회전 여유)과 `/drive_on_heading`, `/spin`을 직접 부릅니다. `backup:=false`는 NavigateToPose 행동 트리에서 BackUp 복구만 뺍니다(`slam_navigation.launch.py`). behavior_server의 `/backup`은 남고, `reverse:=false`여도 velocity smoother가 후진 0.05 m/s(`retreat_speed`)를 통과시킵니다. 코드로만 확인했고 실물은 미확인입니다.
 
 ⑤ 미션:
-- `maze:=`에는 `logicat_mission/config/maze.example.yaml`을 복사해 미로 지도 위 값(탐색 지점 `viewpoints`, 함 대략 위치 `bin_poses`, 필요하면 `home_pose`)을 채운 파일을 줍니다. 없으면 탐색 지점 없이 frontier 탐색만 합니다.
-- 실행기에는 기본으로 `grip_open` 0.0215, `grip_closed` −0.003, `empty_margin` 0.002를 줍니다(미션 `grip.*`와 맞춤; 실행기 자체 기본 `grip_open` 0.019는 미션 `open_threshold` 0.020보다 작아서 열어도 '쥐고 있음'으로 보임).
-- `logicat_perception`·`logicat_executor`가 설치돼 있지 않으면 그 서버는 건너뛰고 경고만 냅니다. `start_detect:=false`·`start_executor:=false`로 끌 수도 있고, 매개변수 파일은 `detect_params:=`·`executor_params:=`로 줍니다.
+- `maze:=`에는 `logicat_mission/config/maze.example.yaml`의 사본에 미로 지도 위 값을 채워서 줍니다: 탐색 지점 `viewpoints`, 함 대략 위치 `bin_poses`, 필요하면 `home_pose`. 없으면 탐색 지점 없이 frontier 탐색만 합니다.
+- `/detect`·실행기 매개변수는 `detect_params:=`·`executor_params:=`로 줍니다. 틀은 `logicat_mission/config/real_detect.example.yaml`(`tag_size` 등)과 `real_executor.example.yaml`(`bin_release_z` 등)입니다. 저장소 밖에 복사해서 고칩니다.
+- 실행기에는 기본으로 `grip_open` 0.0215, `grip_closed` −0.003, `empty_margin` 0.002를 줍니다(미션 `grip.*`와 맞춤). 실행기 자체 기본 `grip_open` 0.019는 미션 `open_threshold` 0.020보다 작습니다. 그러면 열어도 '쥐고 있음'으로 보입니다.
+- `logicat_perception`·`logicat_executor`가 설치돼 있지 않으면 그 서버는 건너뛰고 경고만 냅니다. `start_detect:=false`·`start_executor:=false`로 끌 수도 있습니다.
+- 시작 전에 그리퍼가 닫혀 있어야 합니다(`/detect` jaw 마스크 기준). 미션은 관측 전에 그리퍼를 닫지 않습니다.
 - 미션 상태: `ros2 topic echo /mission/state --field state_line`. 리셋: `ros2 service call /mission/reset std_srvs/srv/Trigger`.
 
-## 3. 끄기
+## 3. 멈추기와 끄기
 
+비상 정지:
+1. PC `ros2 topic pub --once /estop std_msgs/msg/Empty`: FAULT(H07). 모든 액션 목표를 취소하고 바퀴 컨트롤러를 끕니다. 풀 때는 `/hw/reset`입니다.
+2. PC가 안 되면 Pi `LOGICAT_DOMAIN=$DOMAIN PC_IP=$PC_IP LOGICAT_WS=$PI_WS bash $PI_WS/src/tools/dev/real_estop.sh`. Nav2 목표를 모두 취소합니다(`follow_path`·`backup`·`spin`·`drive_on_heading` 포함). 세 변수를 빼면 우리 로봇 값(도메인 31)이 들어갑니다.
+
+끄는 순서:
 1. PC 미션: Ctrl+C.
-2. Pi Nav2: Ctrl+C. 급할 때는 Pi에서 `bash ~/LogiCat/src/tools/dev/real_estop.sh`(Nav2 목표 취소, 바퀴 정지).
+2. Pi Nav2: `tmux attach -t nav2` 뒤 Ctrl+C.
 3. Pi bringup: `tmux attach -t bringup` 뒤 **Ctrl+C만** 씁니다. SIGTERM·kill이면 팔 토크가 남습니다. 팔이 접힌 자세로 접히는지 봅니다.
 4. PC Cartographer: Ctrl+C. Pi OS 종료는 sudo 암호가 필요하므로 사람이 직접 합니다.
 
-## 4. 아직 정하지 않은 값 (미로가 있어야 정함)
+## 4. 로봇마다 정할 값 (미로·실물이 있어야 정함)
 
 | 값 | 파일 | 필요한 것 |
 |---|---|---|
 | `viewpoints` | maze.yaml | 미로 지도, 함까지 가는 길의 스캔 지점(마지막은 함이 보이는 자리) |
 | `bin_poses` | maze.yaml | 함 3개 중심의 대략 좌표와 놓을 때 바라볼 방향 |
 | `home_pose` | maze.yaml (선택) | 없으면 미션 시작 자세 |
-| AprilTag `tag_size` | logicat_perception 매개변수 | 함 태그 한 변 실측(지금 0.10 m 임시) |
-| 함 입구 높이 `bin_release_z` | logicat_executor 매개변수 | 함 입구 가운데 높이 실측(지금 0.25 m 미확인). x 0.25 m에서 놓을 수 있는 높이는 0.27 m까지이고, 넘으면 실행기가 놓을 점을 로봇 쪽으로 최대 8 cm 당김(함 앞 테두리에 걸릴 수 있음, `logicat_executor/README.md`) |
+| AprilTag `tag_size` | real_detect.yaml | 함 태그 한 변 실측(지금 0.10 m 임시) |
+| jaw 마스크 `jaw_mask` | real_detect.yaml | 손목 카메라 조립이 우리 로봇과 다르면 자기 마스크(`tools/make_jaw_mask.py`) |
+| 함 입구 높이 `bin_release_z` | real_executor.yaml | 함 입구 가운데 높이 실측(지금 0.25 m 미확인). x 0.25 m에서 놓을 수 있는 높이는 0.27 m까지입니다. 넘으면 실행기가 놓을 점을 로봇 쪽으로 최대 8 cm 당깁니다(함 앞 테두리에 걸릴 수 있음, `logicat_executor/README.md`) |
 | `grip.open_threshold` | mission.yaml | 실제 물체 3종을 쥐었을 때 `gripper_left_joint` 값(지금 0.020은 계산값) |
+
+## 우리 로봇 메모 (windforce08-rbp4, 팀원은 읽지 않아도 됨)
+
+- 값: `robot:=mine`, 도메인 31, Pi `windforce08@windforce08-rbp4.local`(12-07 10.2.150.253), PC 10.2.150.180. Pi 작업 공간 `~/LogiCat`, PC 작업 공간 `~/GIT/LogiCat`.
+- Pi `~/LogiCat/src`는 git이 아닌 복사본입니다. 12-07 21:50에 07e77e4 판의 bringup·description·hardware·tools를 rsync하고 빌드했습니다. 그 전에는 nav2 footprint가 옛 값 `[-0.205..0.125, ±0.16]`이었습니다. 백업은 Pi `~/LogiCat_src_backup_20261207_2058.tar.gz`입니다.
+- Pi `~/.bashrc` 118행이 `~/waffle_mpx`를 먼저 불러옵니다. 그래서 bringup은 새 tmux 세션에서 `bash -c`로 띄웁니다.
+- 더 자세한 설명은 저장소 밖 문서 `~/Desktop/LogiCat_docs/docs/자율주행_실행가이드.md`(우리 PC에만 있음)에 있습니다.

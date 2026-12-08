@@ -97,6 +97,8 @@ class DetectServer(Node):
         self.tag_size = p("tag_size", 0.10).value  # m, black square edge. TEMPORARY default: measure the printed tags
         self.tag_ids = list(p("tag_ids", [30, 31, 32]).value)  # empty = any id
         self.fit_args = {k: p(k, v).value for k, v in DEFAULTS.items()}
+        self.save_dir = p("save_dir", "").value  # "" = off; else each goal's color/median depth/K go here (tests)
+        self.mask_warned = False
 
         path = self.jaw_mask_path or str(Path(get_package_share_directory("logicat_perception")) / "config" / "wrist_jaw_mask.png")
         self.mask = None
@@ -145,6 +147,10 @@ class DetectServer(Node):
             return
         if color is None or depth is None:
             return
+        if self.mask is not None and self.mask.shape != depth.shape and not self.mask_warned:
+            self.mask_warned = True
+            self.get_logger().warning(f"jaw mask {self.mask.shape[1]}x{self.mask.shape[0]} does not match depth "
+                                      f"{depth.shape[1]}x{depth.shape[0]}: mask not used")
         if self.mask is not None and self.mask.shape == depth.shape:
             depth = depth.copy()
             depth[self.mask] = 0
@@ -193,6 +199,7 @@ class DetectServer(Node):
         fb.phase = "plane"
         gh.publish_feedback(fb)
         a = _args(self.fit_args)
+        save = self._save(color, depth, K, header) if self.save_dir else None
         try:
             objs, (nrm, d, ratio), _ = find_objects(color, depth, K, a, self.mask)
         except Exception as e:  # noqa: BLE001  (too few depth points, degenerate plane)
@@ -200,6 +207,12 @@ class DetectServer(Node):
             self.get_logger().warning(f"detect: {res.fault.detail}")
             gh.succeed()
             return res
+        for i, o in enumerate(objs):  # one line per fitted cluster, also those dropped as too tall
+            x, y, z = o["xyz"]
+            self.get_logger().info(
+                f"  obj {i}: {o['shape']}, xyz ({x:.3f}, {y:.3f}, {z:.3f}) m, height {o['height']:.3f} m, "
+                f"{o['pixels']} px, edge {o['touches_edge']}"
+                + (" -> dropped (> max_object_height)" if o["height"] > self.max_object_height else ""))
         if ratio < self.min_plane_inliers or d < self.min_camera_height:
             res.fault = fault("F12", f"floor plane inliers {ratio:.0%}, camera {d:.3f} m above it")
             self.get_logger().warning(f"detect: {res.fault.detail}")
@@ -238,9 +251,23 @@ class DetectServer(Node):
                 res.detections.append(det)
         self.get_logger().info(
             f"detect: {len(res.detections)} ({', '.join(x.object_class for x in res.detections) or '-'}), "
-            f"camera {d:.3f} m, inliers {ratio:.0%}, {1000 * (time.perf_counter() - t0):.0f} ms")
+            f"camera {d:.3f} m, inliers {ratio:.0%}, {1000 * (time.perf_counter() - t0):.0f} ms"
+            + (f", saved {save}" if save else ""))
         gh.succeed()
         return res
+
+    def _save(self, color, depth, K, header):
+        """color.jpg (masked), depth.png (16-bit median, mm), K.txt in save_dir/<stamp>/ for offline regression."""
+        try:
+            out = Path(self.save_dir).expanduser() / f"{header.stamp.sec}_{header.stamp.nanosec // 1000000:03d}"
+            out.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(out / "color.jpg"), color)
+            cv2.imwrite(str(out / "depth.png"), depth)
+            np.savetxt(out / "K.txt", np.asarray(K, float).reshape(3, 3))
+            return str(out)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f"save failed: {e}")
+            return None
 
 
 def _args(d):
