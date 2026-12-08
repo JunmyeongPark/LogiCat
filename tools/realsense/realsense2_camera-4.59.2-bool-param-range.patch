@@ -1,0 +1,16 @@
+diff --git a/realsense2_camera/src/sensor_params.cpp b/realsense2_camera/src/sensor_params.cpp
+index 13d5309..a27f8a8 100644
+--- a/realsense2_camera/src/sensor_params.cpp
++++ b/realsense2_camera/src/sensor_params.cpp
+@@ -141,6 +141,10 @@ rcl_interfaces::msg::ParameterDescriptor SensorParams::get_parameter_descriptor(
+         range.from_value = static_cast<int64_t>(option_range.min);
+         range.to_value = static_cast<int64_t>(option_range.max);
+         range.step = static_cast<uint64_t>(option_range.step);
+-        parameter_descriptor.integer_range.push_back(range);
++        // Newer rclcpp rejects an integer range on a bool parameter (the declare then fails); ints only.
++        if (!std::is_same<T, bool>::value)
++        {
++            parameter_descriptor.integer_range.push_back(range);
++        }
+         if (std::is_same<T, bool>::value)
+         {
