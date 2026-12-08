@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LogiCat 상태기계 시험 대시보드</title>
+<!-- Served by tools/dev/mission_dashboard.py (127.0.0.1 only). No external files: works offline. -->
+<style>
+:root{
+  --page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink2:#666666;--line:#e7e7e7;--axis:#c2c2c2;
+  --ring:rgba(11,11,11,.10);--accent:#2a6fdb;--accent-soft:#e8f0fd;
+  --good:#0aac23;--good-ink:#006c10;--good-soft:#e7f6ea;--warn:#fbb315;--warn-soft:#fff6de;
+  --crit:#dc3c3d;--crit-soft:#fdeaea;--key:#c25e00;--key-soft:#fff1e3;--mono:ui-monospace,"DejaVu Sans Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#303030;--axis:#474747;
+  --ring:rgba(255,255,255,.10);--accent:#6ea0f5;--accent-soft:#1d2a40;
+  --good:#0aac23;--good-ink:#53c556;--good-soft:#16301b;--warn:#fbb315;--warn-soft:#3a2f12;
+  --crit:#dc3c3d;--crit-soft:#3d1a1a;--key:#ff9a45;--key-soft:#3a2614;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 "Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif}
+header.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 8px 0 0}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--ring);
+  font-size:12.5px;white-space:nowrap}
+.badge.ok{background:var(--good-soft)}.badge.bad{background:var(--crit-soft)}.badge.warn{background:var(--warn-soft)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--axis)}
+.dot.ok{background:var(--good)}.dot.bad{background:var(--crit)}.dot.warn{background:var(--warn)}
+.spacer{flex:1}
+.estop-note{font-size:12.5px;color:var(--ink2)}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--axis);background:var(--surface);color:var(--ink);padding:6px 12px}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.stop{background:var(--crit);border-color:var(--crit);color:#fff;font-size:17px;font-weight:700;padding:10px 26px;
+  box-shadow:0 0 0 3px var(--crit-soft)}
+button.stop:hover:not(:disabled){filter:brightness(1.08);border-color:var(--crit)}
+button.estop{background:var(--crit);border-color:#8f1d1e;color:#fff;font-size:20px;font-weight:800;padding:12px 30px;
+  box-shadow:0 0 0 4px var(--crit-soft),0 2px 0 #8f1d1e}
+button.estop:hover{filter:brightness(1.1)}
+button.mstop{font-weight:700;border-color:var(--crit);color:var(--crit)}
+.stopnote{font-size:12px;color:var(--ink2);line-height:1.35;max-width:430px}
+button.go{background:var(--good-soft);border-color:var(--good)}
+button.small{padding:2px 8px;font-size:12px}
+#banners>div{padding:8px 16px;border-bottom:1px solid var(--line);font-weight:600}
+#banners .bad{background:var(--crit-soft)}#banners .warn{background:var(--warn-soft)}#banners .info{background:var(--accent-soft)}
+main{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;padding:12px 16px 40px}
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:12px 14px;min-width:0}
+.card h2{font-size:14px;margin:0 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2 .sub{font-weight:400;color:var(--ink2);font-size:12.5px}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}.c6{grid-column:span 6}
+@media (max-width:1200px){.c4,.c5,.c6,.c7,.c8{grid-column:span 12}}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 16px;border-radius:10px;font-size:22px;font-weight:700;
+  border:2px solid var(--axis);font-family:var(--mono)}
+.pill .icon{font-size:18px}
+.pill.IDLE,.pill.WAIT{background:var(--surface)}
+.pill.RUN,.pill.DONE{background:var(--good-soft);border-color:var(--good)}
+.pill.FAULT{background:var(--crit-soft);border-color:var(--crit)}
+.pill.active{background:var(--accent-soft);border-color:var(--accent)}
+.pill.none{color:var(--ink2);font-size:16px}
+.hwrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.hwstates{display:flex;gap:6px;font-family:var(--mono);font-size:12px}
+.hwstates span{padding:2px 8px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)}
+.hwstates span.on{color:var(--ink);font-weight:700;border-color:var(--ink)}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 12px;margin:8px 0}
+dl.kv dt{color:var(--ink2)}dl.kv dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+ul.list{margin:4px 0;padding-left:18px}ul.list li{margin:2px 0}
+.muted{color:var(--ink2)}
+.code{font-family:var(--mono);font-weight:700}
+.st-crit{color:var(--crit)}.st-good{color:var(--good-ink)}
+.stateline{font-family:var(--mono);font-size:13px;padding:8px 10px;border-radius:8px;background:var(--page);border:1px solid var(--line);
+  overflow-wrap:anywhere;margin:6px 0}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.result{font-size:12.5px;font-family:var(--mono);overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:7px;border:1px solid var(--line);
+  font-family:var(--mono);font-size:12.5px;cursor:pointer;background:var(--surface);color:var(--ink2);user-select:none}
+.chip .n{font-size:11px;padding:0 4px;border-radius:5px;background:var(--line);color:var(--ink)}
+.chip.seen{background:var(--good-soft);border-color:var(--good);color:var(--ink)}
+.chip.seen .n{background:var(--good);color:#fff}
+.chip.key{box-shadow:inset 0 -3px 0 var(--key)}
+.chip.sel{outline:2px solid var(--accent);outline-offset:1px}
+.chip.hide{display:none}
+.group{display:grid;grid-template-columns:150px 1fr;gap:6px 10px;align-items:start;padding:5px 0;border-top:1px solid var(--line)}
+.group:first-of-type{border-top:0}
+.group .gl{font-size:12.5px;color:var(--ink2);padding-top:2px}
+.keygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.ktile{border:1px solid var(--ring);border-left:4px solid var(--key);border-radius:9px;padding:8px 10px;cursor:pointer;background:var(--surface)}
+.ktile.seen{background:var(--good-soft);border-left-color:var(--good)}
+.ktile .kt{display:flex;justify-content:space-between;gap:6px;font-weight:700}
+.ktile .kd{font-size:12px;color:var(--ink2);margin-top:3px}
+.ktile .ks{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+.ktile.small{border-left-color:var(--axis)}
+.ktile.sel{outline:2px solid var(--accent)}
+svg text{font-family:var(--mono)}
+.svgwrap{width:100%;overflow-x:auto}
+#sm{width:100%;min-width:640px;height:auto;display:block}
+.node rect{fill:var(--surface);stroke:var(--axis);stroke-width:1.5}
+.node text{fill:var(--ink);font-size:13px;font-weight:700}
+.node .ko{fill:var(--ink2);font-size:11px;font-weight:400;font-family:"Noto Sans KR",sans-serif}
+.node.cur rect{fill:var(--accent-soft);stroke:var(--accent);stroke-width:3}
+.node.cur.FAULT rect{fill:var(--crit-soft);stroke:var(--crit)}
+.node.cur.DONE rect{fill:var(--good-soft);stroke:var(--good)}
+.edge path{fill:none;stroke:var(--axis);stroke-width:2;stroke-linejoin:round}
+.edge text{fill:var(--ink2);font-size:11px}
+.edge.last path{stroke:var(--accent);stroke-width:3.5}
+.edge.last text{fill:var(--accent);font-weight:700}
+.edge:hover path{stroke:var(--ink)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-top:4px}
+.legend i{display:inline-block;width:18px;height:0;border-top:2px solid var(--axis);vertical-align:middle;margin-right:4px}
+.legend i.last{border-top:3.5px solid var(--accent)}
+.legend b{display:inline-block;width:14px;height:10px;border:2px solid var(--accent);background:var(--accent-soft);vertical-align:middle;margin-right:4px;border-radius:3px}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:13px}
+.filters label{display:inline-flex;gap:4px;align-items:center}
+input[type=search]{font:inherit;padding:4px 8px;border-radius:7px;border:1px solid var(--axis);background:var(--surface);color:var(--ink);min-width:220px}
+.tablewrap{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;background:var(--surface);color:var(--ink2);font-weight:600;z-index:1}
+td.t{font-family:var(--mono);white-space:nowrap;color:var(--ink2)}
+td.tr{font-family:var(--mono);white-space:nowrap}
+td.row{font-family:var(--mono);font-weight:700;white-space:nowrap}
+td.reason{overflow-wrap:anywhere;min-width:220px}
+td.sl{font-family:var(--mono);color:var(--ink2);overflow-wrap:anywhere;min-width:200px}
+tr.k td:first-child{box-shadow:inset 4px 0 0 var(--key)}
+tr.call td{background:var(--accent-soft)}
+tr.fault td.tr{color:var(--crit);font-weight:700}
+.kind{font-size:11.5px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);white-space:nowrap}
+.conn td,.conn th{font-size:12.5px}
+.conn td.age{font-family:var(--mono)}
+#toast{position:fixed;right:16px;bottom:16px;max-width:520px;padding:10px 14px;border-radius:10px;background:var(--surface);
+  border:1px solid var(--ring);box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:13px;display:none;z-index:20}
+#toast.ok{border-left:5px solid var(--good)}#toast.bad{border-left:5px solid var(--crit)}
+.help{font-size:12.5px;color:var(--ink2);margin:4px 0 0}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>LogiCat 상태기계 시험</h1>
+  <span id="b-conn" class="badge"><span class="dot"></span>연결 중…</span>
+  <span id="b-domain" class="badge">ROS_DOMAIN_ID ?</span>
+  <span id="b-hw" class="badge">상위 ?</span>
+  <span id="b-ms" class="badge">하위 ?</span>
+  <span class="spacer"></span>
+  <span class="stopnote"><b>미션 정지</b>(/hw/stop): RUN → IDLE, 미션 요청 취소(G1), 바퀴 컨트롤러는 켜 둠 ·
+    <b>비상 정지</b>(/estop): 바로 H07 FAULT, 모든 액션 목표 취소 + 바퀴 컨트롤러 끔, 풀기 = /hw/reset ·
+    PC가 안 되면 Pi에서 <span class="code">real_estop.sh</span></span>
+  <button id="btn-stop" class="mstop" data-svc="/hw/stop" title="/hw/stop: RUN → IDLE (H3), 미션은 G1로 WAIT">■ 미션 정지</button>
+  <button id="btn-estop" class="estop" title="확인 창 없이 바로 /estop 발행 (H07). 풀기는 /hw/reset">⛔ 비상 정지</button>
+</header>
+<div id="banners"></div>
+
+<main>
+  <!-- hardware (upper) state machine -->
+  <section class="card c5" id="hw-card">
+    <h2>상위 상태기계 (Hardware) <span class="sub">/hw/state</span></h2>
+    <div class="hwrow">
+      <span id="hw-pill" class="pill none">–</span>
+      <span class="hwstates"><span data-s="IDLE">IDLE</span><span data-s="RUN">RUN</span><span data-s="FAULT">FAULT</span></span>
+    </div>
+    <dl class="kv">
+      <dt>배터리</dt><dd id="hw-batt">–</dd>
+      <dt>활성 fault</dt><dd id="hw-faults">–</dd>
+      <dt>경고</dt><dd id="hw-warn">–</dd>
+    </dl>
+    <div class="btnrow">
+      <button class="go" data-svc="/hw/start">▶ 시작 /hw/start</button>
+      <button data-svc="/hw/reset">↺ 고장·비상 정지 풀기 /hw/reset</button>
+    </div>
+    <div class="help">시작이 거부되면(H2) 이유가 아래 결과와 전이 기록에 나옵니다. 준비 안 된 항목(토픽 아직 없음 등)은 거부 이유로만 보입니다.</div>
+    <h2 style="margin-top:10px">H1–H7 점검 <span class="sub">상위 전이, 지나간 횟수</span></h2>
+    <div class="chips" id="hw-rows"></div>
+    <div class="help">H2·H7(거부)은 이벤트가 없어 hardware_state_machine의 /rosout 로그로 셉니다.</div>
+  </section>
+
+  <!-- mission (lower) state machine -->
+  <section class="card c7" id="ms-card">
+    <h2>하위 상태기계 (Mission) <span class="sub">/mission/state</span></h2>
+    <div class="hwrow"><span id="ms-pill" class="pill none">–</span><span id="ms-fault" class="muted"></span></div>
+    <dl class="kv" id="ms-kv"></dl>
+    <div class="stateline" id="ms-line">–</div>
+    <div class="btnrow">
+      <button data-svc="/mission/reset">⟲ 미션 초기화 /mission/reset</button>
+      <span class="help">G3: 진행 중 요청 취소, context 지움 → WAIT. DONE 뒤 새 미션은 이것으로 시작(D8).</span>
+    </div>
+  </section>
+
+  <section class="card c12">
+    <h2>버튼 결과 <span class="sub">최근 서비스 호출 (전이 기록·jsonl에도 남음)</span></h2>
+    <div id="calls" class="result muted">아직 없음</div>
+  </section>
+
+  <!-- diagram -->
+  <section class="card c7">
+    <h2>상태기계 그림 <span class="sub">지금 상태 강조 · 실제로 지나간 전이만 선(횟수) · 선에 마우스를 올리면 행 ID</span></h2>
+    <div class="svgwrap"><svg id="sm" viewBox="0 0 820 340" role="img" aria-label="미션 상태기계 그림"></svg></div>
+    <div class="legend"><span><b></b>지금 상태</span><span><i></i>지나간 전이 (×횟수)</span><span><i class="last"></i>마지막 전이</span></div>
+  </section>
+
+  <!-- key paths -->
+  <section class="card c5">
+    <h2>가짜 세계 미검증 경로 <span class="sub">가짜 세계 회귀(14번)에서 한 번도 안 나온 경로. 실물에서 나오는지 봅니다</span></h2>
+    <div class="keygrid" id="keys"></div>
+    <h2 style="margin-top:10px">그 밖의 동작 로그 <span class="sub">planning_master /rosout</span></h2>
+    <div class="keygrid" id="keys2"></div>
+  </section>
+
+  <!-- rows checklist -->
+  <section class="card c12">
+    <h2>전이 행 체크 <span class="sub" id="rows-sum"></span>
+      <span class="spacer"></span>
+      <label class="sub"><input type="checkbox" id="rows-unseen"> 안 지나간 행만</label>
+    </h2>
+    <div id="rows"></div>
+    <div class="help">행 목록은 미션 코드(mission_state_machine.cpp·planning_master.cpp)에서, 설명은 docs/state-machine-design.md 9절·docs/mission-flow.md 표에서 읽습니다(마우스를 올리면 설명). 주황 밑줄 = 가짜 세계 미검증 경로. 누르면 아래 기록을 그 행으로 거릅니다.</div>
+  </section>
+
+  <!-- event log -->
+  <section class="card c12">
+    <h2>전이 기록 <span class="sub" id="ev-sum"></span></h2>
+    <div class="filters">
+      <label><input type="checkbox" data-f="hardware" checked>상위 전이</label>
+      <label><input type="checkbox" data-f="mission" checked>하위 전이</label>
+      <label><input type="checkbox" data-f="behaviour" checked>동작 로그</label>
+      <label><input type="checkbox" data-f="refused" checked>거부(H2·H7)</label>
+      <label><input type="checkbox" data-f="call" checked>버튼</label>
+      <input type="search" id="ev-q" placeholder="찾기: 이유·상태 줄·fault">
+      <span id="ev-rowf"></span>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>시각</th><th>구분</th><th>전이</th><th>행</th><th>이유</th><th>fault</th><th>상태 줄</th></tr></thead>
+        <tbody id="ev"></tbody>
+      </table>
+    </div>
+    <div class="help">위가 최신. 화면에는 거른 결과 중 최근 600줄만 보입니다. 전부는 jsonl 파일에 있습니다.</div>
+  </section>
+
+  <!-- connection -->
+  <section class="card c12 conn">
+    <h2>연결 <span class="sub">상태 토픽은 1초마다 다시 옵니다. 3초 넘게 안 오면 끊김으로 봅니다.</span></h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
+      <table><thead><tr><th>토픽</th><th>마지막 수신</th><th>발행자</th></tr></thead><tbody id="cn-topics"></tbody></table>
+      <table><thead><tr><th>서비스</th><th>상태</th></tr></thead><tbody id="cn-svc"></tbody></table>
+      <dl class="kv" id="cn-env"></dl>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+const KO = {WAIT: '대기', SEARCH: '탐색', PATH_PLANNING: '경로 계획', PATH_TRACKING: '경로 추종', PICK: '집기', PLACE: '놓기',
+  FAULT: '고장', DONE: '완료', IDLE: '대기', RUN: '실행'};
+const TASK_KO = {NONE: '없음', SEARCH_VIEWPOINT: '탐색 지점', OBJECT: '물체', BIN: '재활용함', RETREAT: '후진', HOME: '출발점'};
+const PHASE_KO = {ROUTE: '경로 단계(함 쪽으로, 물체 기록)', DELIVER: '운반 단계', EXPLORE: '탐색 단계(frontier)', RETURN: '귀환 단계'};
+const MODE_KO = {NONE: '–', NORMAL: 'NORMAL 일반', APPROACH: 'APPROACH 접근', RETREAT: 'RETREAT 후진'};
+const FAULT_KO = {H01: '모터 응답 없음', H02: '모터 과부하·과열', H03: '카메라 프레임 끊김', H04: '배터리 낮음',
+  H05: '데이터 끊김(/scan·/odom·/joint_states·컨트롤러)', H06: '위치 추정 오래됨·PC–Pi 시각 차', H07: '비상 정지(/estop)',
+  F10: '아무것도 못 찾음', F11: '종류 불명', F12: '카메라 자세 무효', F20: '집을 수 없음', F21: '집기 실패(빈손)', F22: '떨어뜨림',
+  F30: '놓을 수 없음', F31: '함 밖에 떨어짐', F40: '경로 없음', F41: '추종 실패', F42: '함 가는 길 막힘', F90: '모듈 오류'};
+const KIND_KO = {event: '전이', behaviour: '동작 로그', refused: '거부', call: '버튼'};
+const CONFIRM = {
+  '/hw/start': '/hw/start 를 부릅니다.\n\n감시 항목이 모두 정상이면 RUN이 되고(H1), 미션이 바로 움직이기 시작합니다(바퀴·팔).\n비정상이 있으면 거부되고 이유가 나옵니다(H2).\n\n주변을 비우고, 정지 버튼과 Pi 바퀴 비상 정지를 쓸 수 있나요?',
+  '/hw/stop': '/hw/stop 을 부릅니다.\n\nRUN → IDLE(H3). 미션은 진행 중 요청을 모두 취소하고 차체를 멈춥니다(G1). 팔 토크는 그대로입니다.',
+  '/hw/reset': '/hw/reset 을 부릅니다.\n\nFAULT 래치(비상 정지 H07 포함)를 풉니다. 감시 항목이 모두 정상이면 diff_drive_controller를 다시 켜고 IDLE로 갑니다(H6). 비정상이 남아 있으면 거부됩니다(H7).',
+  '/mission/reset': '/mission/reset 을 부릅니다.\n\n미션을 처음으로 되돌립니다(G3): 진행 중 요청 취소, context(물체·함 기록, 횟수) 지움 → WAIT.\n다음 미션을 새로 시작할 때만 누르세요.'};
+
+// mission state diagram layout (viewBox 820 x 340)
+const NODES = {WAIT: [95, 85], SEARCH: [295, 85], PATH_PLANNING: [515, 85], PATH_TRACKING: [725, 85],
+  DONE: [95, 255], FAULT: [295, 255], PLACE: [515, 255], PICK: [725, 255]};
+const NW = 150, NH = 46, VW = 820, VH = 340;
+
+let catalog = null, boot = '', next = 0, items = [], snap = null, rowFilter = null, lastOk = 0, pending = false;
+
+function fmtTime(iso) {
+  if (!iso) return '';
+  const m = /T(\d\d:\d\d:\d\d(?:\.\d+)?)/.exec(iso);
+  return m ? m[1] : iso;
+}
+function faultText(f) {
+  if (!f || !f.code) return '';
+  return `${f.code}${FAULT_KO[f.code] ? ' ' + FAULT_KO[f.code] : ''}${f.detail ? ' — ' + f.detail : ''}`;
+}
+function toast(text, ok) {
+  const t = $('#toast');
+  t.className = ok ? 'ok' : 'bad';
+  t.textContent = text;
+  t.style.display = 'block';
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => { t.style.display = 'none'; }, 7000);
+}
+
+// ---- buttons ---------------------------------------------------------------------------------------------------
+async function callService(svc) {
+  if (catalog && catalog.read_only) { toast('--read-only 로 띄워 버튼이 꺼져 있습니다', false); return; }
+  if (!confirm(CONFIRM[svc] || svc)) return;
+  $$('button[data-svc]').forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch('/api/call', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Dashboard': '1'},
+      body: JSON.stringify({service: svc})});
+    const j = await r.json();
+    toast(`${svc} → ${j.success ? '성공' : '실패'}: ${j.message ?? ''}`, !!j.success);
+  } catch (e) {
+    toast(`${svc} 호출 못 함: ${e}`, false);
+  } finally {
+    $$('button[data-svc]').forEach(b => { b.disabled = !!(catalog && catalog.read_only); });
+  }
+}
+$$('button[data-svc]').forEach(b => b.addEventListener('click', () => callService(b.dataset.svc)));
+// Emergency stop: no confirm dialog, no disabling (also with --read-only); the server publishes /estop 3 times.
+async function estop() {
+  try {
+    const r = await fetch('/api/estop', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Dashboard': '1'}, body: '{}'});
+    const j = await r.json();
+    toast(`비상 정지 → ${j.message ?? ''}${j.success ? ' · 풀기 = /hw/reset' : ''}`, !!j.success);
+  } catch (e) {
+    toast(`비상 정지 못 보냄: ${e} — Pi에서 real_estop.sh`, false);
+  }
+}
+$('#btn-estop').addEventListener('click', estop);
+
+// ---- catalog-driven parts (built once) --------------------------------------------------------------------------
+function buildCatalog() {
+  const byGroup = {};
+  for (const r of catalog.rows) (byGroup[r.group] ||= []).push(r);
+  const box = $('#rows');
+  box.innerHTML = '';
+  for (const g of catalog.groups) {
+    const rows = byGroup[g.letter];
+    if (!rows) continue;
+    const div = document.createElement('div');
+    div.className = 'group';
+    div.innerHTML = `<div class="gl">${esc(g.letter)} · ${esc(g.label)}</div><div class="chips"></div>`;
+    const chips = div.querySelector('.chips');
+    for (const r of rows) chips.appendChild(makeChip(r));
+    box.appendChild(div);
+  }
+  const hw = $('#hw-rows');
+  hw.innerHTML = '';
+  for (const r of catalog.rows.filter(r => r.group === 'H')) hw.appendChild(makeChip(r));
+
+  const keys = $('#keys'), keys2 = $('#keys2');
+  keys.innerHTML = keys2.innerHTML = '';
+  const rowsById = Object.fromEntries(catalog.rows.map(r => [r.id, r]));
+  for (const id of catalog.key_rows) {
+    const r = rowsById[id] || {id, text: ''};
+    keys.appendChild(makeTile('row', id, id, r.text, false));
+  }
+  for (const b of catalog.behaviours) (b.key_path ? keys : keys2).appendChild(makeTile('beh', b.key, b.label, b.text, !b.key_path));
+  if (catalog.read_only) $$('button[data-svc]').forEach(b => { b.disabled = true; });
+}
+function makeChip(r) {
+  const c = document.createElement('span');
+  c.className = 'chip' + (r.key_path ? ' key' : '');
+  c.dataset.row = r.id;
+  c.title = `${r.id}: ${r.text}${r.source ? '\n(' + r.source + ')' : ''}`;
+  c.innerHTML = `${esc(r.id)}<span class="n">0</span>`;
+  c.addEventListener('click', () => setRowFilter({type: 'row', id: r.id, label: r.id}));
+  return c;
+}
+function makeTile(type, id, label, text, small) {
+  const t = document.createElement('div');
+  t.className = 'ktile' + (small ? ' small' : '');
+  t.dataset.type = type;
+  t.dataset.id = id;
+  t.title = text;
+  t.innerHTML = `<div class="kt"><span>${esc(label)}</span><span class="ks">아직 없음</span></div><div class="kd">${esc(text)}</div>`;
+  t.addEventListener('click', () => setRowFilter({type, id, label}));
+  return t;
+}
+function setRowFilter(f) {
+  rowFilter = (rowFilter && rowFilter.type === f.type && rowFilter.id === f.id) ? null : f;
+  renderEvents();
+  renderCounts();
+}
+
+// ---- rendering -----------------------------------------------------------------------------------------------
+function renderHeader() {
+  const s = snap;
+  const age = (Date.now() - lastOk) / 1000;
+  const conn = $('#b-conn');
+  const hwAge = s.ages['/hw/state'];
+  if (age > 3) {
+    conn.className = 'badge bad';
+    conn.innerHTML = '<span class="dot bad"></span>대시보드 서버 끊김';
+  } else if (hwAge === undefined || hwAge > 3) {
+    conn.className = 'badge warn';
+    conn.innerHTML = `<span class="dot warn"></span>${hwAge === undefined ? '/hw/state 아직 없음' : '/hw/state ' + hwAge.toFixed(0) + ' s 끊김'}`;
+  } else {
+    conn.className = 'badge ok';
+    conn.innerHTML = '<span class="dot ok"></span>ROS 연결됨';
+  }
+  const d = $('#b-domain');
+  const bad = catalog.expect_domain != null && String(catalog.expect_domain) !== String(s.domain);
+  d.className = 'badge' + (bad ? ' bad' : '');
+  d.textContent = `ROS_DOMAIN_ID ${s.domain}${bad ? ` (예상 ${catalog.expect_domain})` : ''}`;
+  const hb = $('#b-hw'), mb = $('#b-ms');
+  hb.textContent = `상위 ${s.hw ? s.hw.state : '?'}`;
+  hb.className = 'badge' + (s.hw ? (s.hw.state === 'FAULT' ? ' bad' : s.hw.state === 'RUN' ? ' ok' : '') : '');
+  mb.textContent = `하위 ${s.mission ? s.mission.state : '?'}`;
+  mb.className = 'badge' + (s.mission ? (s.mission.state === 'FAULT' ? ' bad' : s.mission.state === 'DONE' ? ' ok' : '') : '');
+
+  const banners = [];
+  if (age > 3) banners.push(['bad', `대시보드 서버(mission_dashboard.py)에 ${age.toFixed(0)} s째 연결 안 됨. 터미널을 보세요. 이 화면의 값은 마지막으로 받은 것입니다.`]);
+  if (bad) banners.push(['bad', `ROS_DOMAIN_ID가 ${s.domain}입니다. --expect-domain ${catalog.expect_domain}과 다릅니다. 다른 로봇·가짜 세계를 보고 있을 수 있습니다.`]);
+  if (catalog.read_only) banners.push(['info', '읽기 전용(--read-only): 비상 정지 말고는 버튼이 꺼져 있습니다. 서비스는 터미널에서 부르세요.']);
+  if (s.hw && s.hw.state === 'FAULT' && s.hw.faults.some(f => f.code === 'H07')) banners.push(['bad', '비상 정지 중(H07): 바퀴 컨트롤러 꺼짐. 주변을 확인한 뒤 /hw/reset 으로 풉니다.']);
+  if (s.hw && s.hw.state === 'FAULT') banners.push(['bad', `상위 FAULT: ${s.hw.faults.map(faultText).join(' / ') || '(코드 없음)'} — 원인을 고친 뒤 /hw/reset`]);
+  const html = banners.map(([c, t]) => `<div class="${c}">${esc(t)}</div>`).join('');
+  if ($('#banners').innerHTML !== html) $('#banners').innerHTML = html;
+}
+
+function renderHw() {
+  const h = snap.hw;
+  const pill = $('#hw-pill');
+  $$('.hwstates span').forEach(e => e.classList.toggle('on', !!h && e.dataset.s === h.state));
+  if (!h) {
+    pill.className = 'pill none';
+    pill.textContent = snap.publishers['/hw/state'] ? '받는 중…' : 'hardware_state_machine 없음';
+    $('#hw-batt').textContent = $('#hw-faults').textContent = $('#hw-warn').textContent = '–';
+    return;
+  }
+  const icon = {IDLE: '⏸', RUN: '▶', FAULT: '⚠'}[h.state] || '';
+  pill.className = `pill ${h.state}`;
+  pill.innerHTML = `<span class="icon">${icon}</span>${esc(h.state)} <span class="ko" style="font-size:13px;font-weight:400">${esc(KO[h.state] || '')}</span>`;
+  $('#hw-batt').textContent = h.battery == null ? '감시 꺼짐 또는 아직 없음' : `${h.battery.toFixed(2)} V (10 s 중앙값)`;
+  $('#hw-faults').innerHTML = h.faults.length
+    ? `<ul class="list">${h.faults.map(f => `<li class="st-crit">⚠ ${esc(faultText(f))}</li>`).join('')}</ul>` : '<span class="st-good">✓ 없음</span>';
+  $('#hw-warn').innerHTML = h.warnings.length
+    ? `<ul class="list">${h.warnings.map(w => `<li>△ ${esc(w)}</li>`).join('')}</ul>` : '<span class="muted">없음</span>';
+}
+
+function renderMission() {
+  const m = snap.mission;
+  const pill = $('#ms-pill');
+  if (!m) {
+    pill.className = 'pill none';
+    pill.textContent = snap.publishers['/mission/state'] ? '받는 중…' : 'planning_master 없음 (hardware_only 이거나 아직 안 뜸)';
+    $('#ms-kv').innerHTML = '';
+    $('#ms-line').textContent = '–';
+    $('#ms-fault').textContent = '';
+    return;
+  }
+  pill.className = `pill ${m.state === 'FAULT' || m.state === 'DONE' || m.state === 'WAIT' ? m.state : 'active'}`;
+  pill.innerHTML = `${esc(m.state)} <span style="font-size:13px;font-weight:400">${esc(KO[m.state] || '')}</span>`;
+  let target = String(m.target_id);
+  if (m.target_id < 0) target = '–';
+  else if (m.task === 'SEARCH_VIEWPOINT' && m.target_id >= 1000) target = `${m.target_id} (함 확인 지점 ${m.target_id - 1000})`;
+  else if (m.task === 'BIN') target = `${m.target_id} (함 번호)`;
+  else if (m.task === 'OBJECT' || m.task === 'RETREAT') target = `${m.target_id} (물체 id)`;
+  const kv = [['단계', `${m.phase} · ${PHASE_KO[m.phase] || ''}`], ['작업', `${m.task} · ${TASK_KO[m.task] || ''}`], ['대상', target],
+    ['시도', m.attempt], ['주행 모드', MODE_KO[m.mode] || m.mode], ['물체', `찾음 ${m.found} · 놓음 ${m.placed} / 목표 ${m.goal}`],
+    ['마지막 fault', m.fault.code ? `${faultText(m.fault)} · ${m.recoverable ? '복구 가능' : '복구 불가 → 상위 FAULT(H5)'}` : '없음']];
+  const html = kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  if ($('#ms-kv').innerHTML !== html) $('#ms-kv').innerHTML = html;
+  $('#ms-line').textContent = m.state_line || '–';
+  $('#ms-fault').innerHTML = m.state === 'FAULT' ? `<span class="st-crit">⚠ ${esc(faultText(m.fault))}</span>` : '';
+}
+
+function rectExit(cx, cy, dx, dy) {
+  // point where the ray from the node centre along (dx, dy) leaves the node box
+  const hx = NW / 2 + 2, hy = NH / 2 + 2;
+  const tx = dx ? hx / Math.abs(dx) : Infinity, ty = dy ? hy / Math.abs(dy) : Infinity;
+  const t = Math.min(tx, ty);
+  return [cx + dx * t, cy + dy * t];
+}
+function routeEdge(from, to) {
+  // A curved edge that does not pass behind a third state's box (it would read as that state's edge): try the
+  // default bend, then the other side, then bigger bends. A -> B and B -> A get opposite sides by default.
+  // Long diagonals between the two rows have no such curve: they run down the gap between the rows instead.
+  const a = NODES[from], b = NODES[to];
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+  const base = 18 + 0.12 * len;
+  for (const k of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5]) {
+    const cx = (a[0] + b[0]) / 2 + (dy / len) * base * k, cy = (a[1] + b[1]) / 2 - (dx / len) * base * k;
+    const [sx, sy] = rectExit(a[0], a[1], cx - a[0], cy - a[1]);
+    const [ex, ey] = rectExit(b[0], b[1], cx - b[0], cy - b[1]);
+    let clear = true;
+    for (let t = 0.04; t < 0.97 && clear; t += 0.03) {
+      const px = (1 - t) * (1 - t) * sx + 2 * t * (1 - t) * cx + t * t * ex;
+      const py = (1 - t) * (1 - t) * sy + 2 * t * (1 - t) * cy + t * t * ey;
+      if (px < 4 || px > VW - 4 || py < 4 || py > VH - 4) clear = false;
+      for (const [n, [nx, ny]] of Object.entries(NODES)) {
+        if (n !== from && n !== to && Math.abs(px - nx) < NW / 2 + 8 && Math.abs(py - ny) < NH / 2 + 8) clear = false;
+      }
+    }
+    if (clear) {
+      return {d: `M${sx.toFixed(1)},${sy.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`,
+        lx: 0.25 * sx + 0.5 * cx + 0.25 * ex, ly: 0.25 * sy + 0.5 * cy + 0.25 * ey};
+    }
+  }
+  let h = 0;
+  for (const c of from + to) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  const slot = (h % 5) - 2, down = dy > 0 ? 1 : -1;
+  const sx = a[0] + slot * 12, sy = a[1] + down * (NH / 2 + 2);
+  const ex = b[0] - slot * 12, ey = b[1] - down * (NH / 2 + 2);
+  const ly = (a[1] + b[1]) / 2 + slot * 9;
+  return {d: `M${sx},${sy} L${sx},${ly} L${ex},${ly} L${ex},${ey}`, lx: (sx + ex) / 2, ly};
+}
+function renderDiagram() {
+  const svg = $('#sm');
+  const cur = snap.mission ? snap.mission.state : null;
+  let last = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind === 'event' && items[i].machine === 'mission') { last = items[i]; break; }
+  }
+  const lastKey = last ? `${last.from}|${last.to}` : '';
+  const key = JSON.stringify([cur, lastKey, snap.edges]);
+  if (svg.dataset.key === key) return;
+  svg.dataset.key = key;
+  let out = `<defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--axis)"/></marker>
+    <marker id="ahl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>`;
+  const edges = Object.entries(snap.edges).filter(([k]) => k.startsWith('mission|'));
+  // draw the last transition on top
+  edges.sort(([a], [b]) => (a === 'mission|' + lastKey) - (b === 'mission|' + lastKey));
+  for (const [k, e] of edges) {
+    const [, from, to] = k.split('|');
+    const a = NODES[from], b = NODES[to];
+    if (!a || !b) continue;
+    const isLast = `${from}|${to}` === lastKey;
+    const rows = Object.entries(e.rows).sort((x, y) => y[1] - x[1]).map(([r, n]) => `${r} ×${n}`).join(', ');
+    const title = `${from} → ${to}: ${e.n}번${rows ? ' (' + rows + ')' : ''}`;
+    let d, lx, ly;
+    if (from === to) {
+      const up = a[1] < VH / 2 ? -1 : 1;
+      const y0 = a[1] + up * NH / 2;
+      d = `M${a[0] - 22},${y0} C${a[0] - 46},${y0 + up * 50} ${a[0] + 46},${y0 + up * 50} ${a[0] + 22},${y0}`;
+      lx = a[0]; ly = y0 + up * 44;
+    } else {
+      ({d, lx, ly} = routeEdge(from, to));
+    }
+    out += `<g class="edge${isLast ? ' last' : ''}"><title>${esc(title)}</title>
+      <path d="${d}" marker-end="url(#${isLast ? 'ahl' : 'ah'})"/><path d="${d}" style="stroke:transparent;stroke-width:12"/>
+      <text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="middle" paint-order="stroke" stroke="var(--surface)" stroke-width="4">×${e.n}</text></g>`;
+  }
+  for (const [name, [x, y]] of Object.entries(NODES)) {
+    out += `<g class="node${name === cur ? ' cur ' + name : ''}"><rect x="${x - NW / 2}" y="${y - NH / 2}" width="${NW}" height="${NH}" rx="9"/>
+      <text x="${x}" y="${y - 2}" text-anchor="middle">${name}</text><text class="ko" x="${x}" y="${y + 14}" text-anchor="middle">${KO[name]}</text></g>`;
+  }
+  if (!cur) out += `<text x="410" y="175" text-anchor="middle" style="fill:var(--ink2);font-size:13px">/mission/state 없음</text>`;
+  svg.innerHTML = out;
+}
+
+function renderCounts() {
+  const rows = snap ? snap.rows : {}, beh = snap ? snap.behaviours : {};
+  const unseenOnly = $('#rows-unseen').checked;
+  let seen = 0, total = 0, keySeen = 0;
+  $$('.chip[data-row]').forEach(c => {
+    const n = rows[c.dataset.row] || 0;
+    c.querySelector('.n').textContent = n;
+    c.classList.toggle('seen', n > 0);
+    c.classList.toggle('sel', !!rowFilter && rowFilter.type === 'row' && rowFilter.id === c.dataset.row);
+    if (c.closest('#rows')) c.classList.toggle('hide', unseenOnly && n > 0);
+  });
+  for (const r of catalog.rows) {
+    if (r.group === 'H') continue;
+    total++;
+    if (rows[r.id]) seen++;
+  }
+  const hwSeen = catalog.rows.filter(r => r.group === 'H' && rows[r.id]).length;
+  $$('.ktile').forEach(t => {
+    const n = t.dataset.type === 'row' ? (rows[t.dataset.id] || 0) : (beh[t.dataset.id] || 0);
+    t.classList.toggle('seen', n > 0);
+    t.classList.toggle('sel', !!rowFilter && rowFilter.type === t.dataset.type && rowFilter.id === t.dataset.id);
+    t.querySelector('.ks').textContent = n > 0 ? `✓ 지나감 ×${n}` : '— 아직 없음';
+    if (n > 0 && !t.classList.contains('small')) keySeen++;
+  });
+  const nKey = $$('#keys .ktile').length;
+  $('#rows-sum').textContent = `하위 ${total}개 중 ${seen}개 지나감 · 상위 H1–H7 중 ${hwSeen}개 · 가짜 세계 미검증 경로 ${nKey}개 중 ${keySeen}개`;
+}
+
+function itemPasses(it, q) {
+  const f = it.kind === 'event' ? it.machine : it.kind;
+  const box = $(`input[data-f="${f}"]`);
+  if (box && !box.checked) return false;
+  if (rowFilter) {
+    if (rowFilter.type === 'row' && it.row !== rowFilter.id) return false;
+    if (rowFilter.type === 'beh' && it.key !== rowFilter.id) return false;
+  }
+  if (q) {
+    const hay = [it.reason, it.state_line, it.row, it.label, it.service, it.message, it.from, it.to,
+      it.fault && it.fault.code, it.fault && it.fault.detail].join(' ').toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+function rowHtml(it) {
+  const keyRows = new Set(catalog.key_rows);
+  const keyBeh = new Set(catalog.behaviours.filter(b => b.key_path).map(b => b.key));
+  const isKey = (it.row && keyRows.has(it.row)) || (it.kind === 'behaviour' && keyBeh.has(it.key));
+  const kind = it.kind === 'event' ? (it.machine === 'hardware' ? '상위' : '하위') : KIND_KO[it.kind] || it.kind;
+  let tr = '', row = it.row || '', reason = it.reason || '';
+  if (it.kind === 'event') tr = `${it.from} → ${it.to}`;
+  else if (it.kind === 'refused') tr = `${it.from} (그대로)`;
+  else if (it.kind === 'behaviour') { tr = '–'; row = it.label; }
+  else if (it.kind === 'call') { tr = it.service; reason = `${it.success ? '성공' : '실패'}: ${it.message || ''}`; }
+  const cls = [isKey ? 'k' : '', it.kind === 'call' ? 'call' : '', it.to === 'FAULT' ? 'fault' : ''].join(' ');
+  return `<tr class="${cls}"><td class="t">${esc(fmtTime(it.wall))}${it.replayed ? ' ↺' : ''}</td><td><span class="kind">${esc(kind)}</span></td>
+    <td class="tr">${esc(tr)}</td><td class="row">${esc(row)}</td><td class="reason">${esc(reason)}</td>
+    <td class="${it.fault && it.fault.code ? 'st-crit' : ''}">${esc(faultText(it.fault))}</td><td class="sl">${esc(it.state_line || '')}</td></tr>`;
+}
+function renderEvents() {
+  const q = $('#ev-q').value.trim().toLowerCase();
+  const shown = [];
+  for (let i = items.length - 1; i >= 0 && shown.length < 600; i--) if (itemPasses(items[i], q)) shown.push(items[i]);
+  $('#ev').innerHTML = shown.map(rowHtml).join('') ||
+    `<tr><td colspan="7" class="muted">${items.length ? '거른 결과 없음' : '아직 기록 없음. 전이·버튼·동작 로그가 생기면 여기에 쌓입니다.'}</td></tr>`;
+  const nEv = items.filter(i => i.kind === 'event').length;
+  $('#ev-sum').textContent = `전이 ${nEv}개 · 전체 ${items.length}줄 · 저장: ${snap ? snap.log_path : ''}`;
+  $('#ev-rowf').innerHTML = rowFilter
+    ? `<button class="small" id="ev-clear">걸러 보기: ${esc(rowFilter.label)} ✕</button>` : '';
+  const c = $('#ev-clear');
+  if (c) c.addEventListener('click', () => { rowFilter = null; renderEvents(); renderCounts(); });
+}
+$$('.filters input').forEach(i => i.addEventListener('input', renderEvents));
+$('#rows-unseen').addEventListener('change', renderCounts);
+
+function renderCalls() {
+  const calls = items.filter(i => i.kind === 'call').slice(-4).reverse();
+  $('#calls').innerHTML = calls.length ? calls.map(c =>
+    `<div><span class="${c.success ? 'st-good' : 'st-crit'}">${c.success ? '✓' : '✗'}</span> ${esc(fmtTime(c.wall))} ${esc(c.service)} → ${c.success ? '성공' : '실패'}: ${esc(c.message)}</div>`).join('')
+    : '아직 없음';
+  $('#calls').classList.toggle('muted', !calls.length);
+}
+
+function renderConn() {
+  const s = snap;
+  const topics = ['/hw/state', '/mission/state', '/mission/events', '/rosout'];
+  $('#cn-topics').innerHTML = topics.map(t => {
+    const a = s.ages[t];
+    const hb = t === '/hw/state' || t === '/mission/state';
+    const bad = hb && (a === undefined || a > 3);
+    const pubs = s.publishers[t];
+    return `<tr><td class="code">${t}</td><td class="age ${bad ? 'st-crit' : ''}">${a === undefined ? '아직 없음' : a.toFixed(1) + ' s 전'}${bad && a !== undefined ? ' ⚠' : ''}</td>
+      <td>${pubs === undefined ? (hb ? '' : '–') : pubs}</td></tr>`;
+  }).join('');
+  $('#cn-svc').innerHTML = Object.entries(s.services).map(([k, v]) =>
+    `<tr><td class="code">${k}</td><td class="${v ? 'st-good' : 'st-crit'}">${v ? '✓ 있음' : '✗ 없음'}</td></tr>`).join('');
+  const env = [['ROS_DOMAIN_ID', s.domain], ['ROS_AUTOMATIC_DISCOVERY_RANGE', s.discovery || '(기본)'],
+    ['ROS_STATIC_PEERS', s.static_peers || '(없음)'], ['이벤트 저장', s.log_path], ['서버 실행 id', s.boot],
+    ['예상 도메인', catalog.expect_domain ?? '(지정 안 함)'], ['버튼', catalog.read_only ? '꺼짐(--read-only, 비상 정지는 켜짐)' : '켜짐'],
+    ['비상 정지 토픽', catalog.estop_topic || '/estop']];
+  $('#cn-env').innerHTML = env.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+}
+
+// ---- polling -------------------------------------------------------------------------------------------------
+async function poll() {
+  if (pending) return;
+  pending = true;
+  try {
+    if (!catalog) {
+      catalog = await (await fetch('/api/catalog', {cache: 'no-store'})).json();
+      buildCatalog();
+    }
+    const r = await fetch(`/api/state?since=${next}&boot=${boot}`, {cache: 'no-store'});
+    const s = await r.json();
+    if (s.reset) {
+      items = [];
+      if (boot && boot !== s.boot) {   // the server restarted: its options may differ, read them again
+        catalog = await (await fetch('/api/catalog', {cache: 'no-store'})).json();
+        buildCatalog();
+      }
+    }
+    boot = s.boot;
+    next = s.next;
+    const fresh = s.items.length > 0 || s.reset;
+    items.push(...s.items);
+    if (items.length > 20000) items = items.slice(-20000);
+    snap = s;
+    lastOk = Date.now();
+    renderHw();
+    renderMission();
+    renderDiagram();
+    renderCounts();
+    renderConn();
+    if (fresh) { renderEvents(); renderCalls(); }
+  } catch (e) {
+    console.warn('poll failed', e);
+  } finally {
+    pending = false;
+    if (snap) renderHeader();
+  }
+}
+setInterval(poll, 400);
+poll();
+</script>
+</body>
+</html>

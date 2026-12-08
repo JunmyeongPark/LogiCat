@@ -11,8 +11,8 @@
 #     /collision_monitor_state /plan /goal_pose
 #
 # Topics: /scan /odom /tf /tf_static (what Cartographer reads; /tf also carries its live map->odom) and
-# /battery_state (discharge curve). Roughly 3 MB per minute. Uses ROS_DOMAIN_ID (default 31) and
-# ROS_STATIC_PEERS (default: the Pi's current address from windforce08-rbp4.local; the router's DHCP
+# /battery_state (discharge curve). Roughly 3 MB per minute. Uses ROS_DOMAIN_ID (default 31: our robot) and
+# ROS_STATIC_PEERS (default: our Pi's current address from windforce08-rbp4.local; other robots set both; the router's DHCP
 # changes it, e.g. 10.2.150.217 on 2026-12-01, 10.2.150.188 on 2026-12-02) from the environment.
 source /opt/ros/lyrical/setup.bash   # before set -u: the setup script reads unset variables
 set -u

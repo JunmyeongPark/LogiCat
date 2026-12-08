@@ -128,9 +128,12 @@ python3 src/tools/dev/mission_dashboard.py --expect-domain <도메인>
   - 하위 상태(상태·단계·작업·대상·시도·물체 수·상태 줄)
   - 상태기계 그림, 지나간 전이 행 체크, 전이 기록 표
 - 새 패키지는 필요 없다(rclpy와 표준 라이브러리, `logicat_interfaces`가 든 install). 127.0.0.1에서만 열린다.
-- 버튼은 `/hw/start`·`/hw/stop`(항상 보이는 큰 버튼)·`/hw/reset`·`/mission/reset`이다. 누를 때마다 확인 창이 뜬다. 보기만 하려면 `--read-only`를 준다.
+- 버튼
+  - 맨 위의 빨간 비상 정지 버튼: `/estop`(`std_msgs/Empty`)을 **확인 창 없이 즉시** 발행한다(5절 1).
+  - `/hw/start`·`/hw/stop`(항상 보이는 큰 버튼)·`/hw/reset`(고장 해제, 비상 정지 풀기)·`/mission/reset`: 누를 때마다 확인 창이 뜬다.
+  - 보기만 하려면 `--read-only`를 준다.
 - 도메인이 `--expect-domain`과 다르면 빨간 경고가 뜬다. 기록은 `<PC 작업공간>/mission_events_<날짜>_<시각>.jsonl`에 남는다. 다시 띄워도 체크를 이어 가려면 `--append <그 파일>`을 준다.
-- 바퀴 비상 정지(`/estop`) 버튼은 없다. 5절 명령을 따로 띄워 둔다.
+- 대시보드를 못 쓸 때를 위해 5절 명령도 터미널에 띄워 둔다.
 
 ## 4. 단계
 
@@ -247,7 +250,7 @@ ros2 run logicat_executor ik_executor --ros-args \
 준비:
 - [ ] 그리퍼가 닫혀 있다(`/joint_states` `gripper_left_joint` ≈ −0.003). 미션은 관측 전에 그리퍼를 닫지 않는다. 열려 있으면 실행기 `send_goal`로 닫는다(F-1 명령).
 - [ ] 처음에는 물체 1개, 함 1개로 시작한다. 잘 되면 3개로 늘린다.
-- [ ] 비상 정지(5절) 명령을 터미널에 미리 띄워 둔다.
+- [ ] 대시보드의 빨간 비상 정지 버튼이 보이는지 확인하고, 5절 명령도 터미널에 미리 띄워 둔다.
 
 ```bash
 ros2 launch logicat_mission real.launch.py maze:=$HOME/maze.yaml \
@@ -263,9 +266,9 @@ ros2 topic echo /mission/state --field state_line           # 상태 보기
 
 위에서부터 차례로 쓴다.
 
-1. **PC에서 `ros2 topic pub --once /estop std_msgs/msg/Empty`**: 하드웨어 상태기계가 FAULT(H07)로 간다. Nav2·팔·실행기·`/detect`의 모든 액션 목표를 취소하고, 바퀴 컨트롤러를 끈다. 팔은 그 자리에서 버틴다. 원인을 치운 뒤 `/hw/reset`을 부르면 바퀴 컨트롤러가 다시 켜진다.
+1. **PC에서 `/estop`**: 대시보드의 빨간 비상 정지 버튼, 또는 `ros2 topic pub --once /estop std_msgs/msg/Empty`. 하드웨어 상태기계가 FAULT(H07)로 간다. Nav2·팔·실행기·`/detect`의 모든 액션 목표를 취소하고, 바퀴 컨트롤러를 끈다. 팔은 그 자리에서 버틴다. 원인을 치운 뒤 `/hw/reset`(대시보드의 고장 해제 버튼)을 부르면 바퀴 컨트롤러가 다시 켜진다.
    - 덜 급할 때 미션만 멈추려면 `ros2 service call /hw/stop std_srvs/srv/Trigger`(RUN → IDLE).
-2. PC가 안 되면 Pi에서 바퀴를 세운다: `LOGICAT_DOMAIN=$DOMAIN PC_IP=$PC_IP LOGICAT_WS=$PI_WS bash $PI_WS/src/tools/dev/real_estop.sh`. Nav2 목표(`navigate_to_pose`·`follow_path`·`backup`·`spin`·`drive_on_heading` 등)를 모두 취소하고, 8 s 안에 끝난다. 미션이 살아 있으면 새 목표를 보내므로 1을 먼저 한다.
+2. PC가 안 될 때의 예비 수단으로, Pi에서 바퀴를 세운다: `LOGICAT_DOMAIN=$DOMAIN PC_IP=$PC_IP LOGICAT_WS=$PI_WS bash $PI_WS/src/tools/dev/real_estop.sh`. Nav2 목표(`navigate_to_pose`·`follow_path`·`backup`·`spin`·`drive_on_heading` 등)를 모두 취소하고, 8 s 안에 끝난다. 미션이 살아 있으면 새 목표를 보내므로 1을 먼저 한다.
 3. 팔: F단계라면 `send_goal` 터미널에서 Ctrl+C.
 4. 그래도 안 되면 팔을 손으로 받친 채 bringup tmux에서 Ctrl+C. 토크가 꺼져 팔이 떨어지니 먼저 받친다. 그래도 안 되면 전원 스위치를 끈다.
 
