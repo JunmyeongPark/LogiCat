@@ -100,6 +100,10 @@ public:
 
   double get_gripper_position();
   double get_gripper_velocity();
+  // Present Current of the gripper DYNAMIXEL [raw, 1 = 2.69 mA], from the last read_all().
+  int16_t get_gripper_current_raw();
+  // Same value in ampere.
+  double get_gripper_current();
 
   bool set_joint_positions(const std::vector<double> & radians);
   // Motor angle (rad, 2048 tick = 0) at each URDF joint zero. Subtracted on read, added on write.
@@ -116,7 +120,9 @@ public:
   bool set_init_pose();
   bool set_zero_pose();
 
-  bool set_gripper_current();
+  // Writes Goal Current [raw] of the gripper. Effective only in Operating Mode 5 and
+  // only while the ROS heartbeat is alive on the OpenCR side.
+  bool set_gripper_current(const int16_t & goal_current = opencr::grippers::GOAL_CURRENT);
 
   bool open_gripper();
   bool close_gripper();

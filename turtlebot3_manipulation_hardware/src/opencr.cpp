@@ -357,6 +357,18 @@ double OpenCR::get_gripper_velocity()
   return velocity = rpm * opencr::joints::RPM_TO_RAD_PER_SEC;
 }
 
+int16_t OpenCR::get_gripper_current_raw()
+{
+  return get_data<int16_t>(
+    opencr_control_table.present_current_gripper.address,
+    opencr_control_table.present_current_gripper.length);
+}
+
+double OpenCR::get_gripper_current()
+{
+  return get_gripper_current_raw() * opencr::grippers::CURRENT_UNIT_AMPERE;
+}
+
 bool OpenCR::set_joints_variables(
   const uint16_t & address,
   const std::array<int32_t, 4> & variables)
@@ -475,14 +487,14 @@ bool OpenCR::set_home_pose()
   return set_joint_positions(home_pose);
 }
 
-bool OpenCR::set_gripper_current()
+bool OpenCR::set_gripper_current(const int16_t & goal_current)
 {
   union Data {
     int16_t word[1];
     uint8_t byte[1 * 2];
   } data;
 
-  data.word[0] = opencr::grippers::GOAL_CURRENT;
+  data.word[0] = goal_current;
 
   uint8_t * p_data = &data.byte[0];
   bool comm_result = dxl_sdk_wrapper_->write(

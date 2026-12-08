@@ -17,6 +17,7 @@
 #ifndef TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 #define TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -90,6 +91,10 @@ private:
 
   int32_t gripper_acceleration_;
   int32_t gripper_velocity_;
+  int16_t gripper_goal_current_{opencr::grippers::GOAL_CURRENT};
+  // Set from the ROS parameter callback, applied in write() so serial access stays on one thread; -1 = none.
+  std::atomic<int> pending_goal_current_{-1};
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr goal_current_cb_;
 
   std::unique_ptr<OpenCR> opencr_;
   // Held while activation or deactivation moves the arm; read()/write() skip their cycle meanwhile.
@@ -122,6 +127,8 @@ private:
 
   std::vector<double> dxl_positions_;
   std::vector<double> dxl_velocities_;
+  // Gripper motor Present Current [A], exported as "effort" of the gripper joint.
+  double gripper_current_{0.0};
 
   // OpenCR wheel encoders may accumulate while ROS is inactive. Subtract the
   // activation sample so ros2_control starts wheel odometry at zero.
