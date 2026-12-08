@@ -39,6 +39,7 @@ button.stop:hover:not(:disabled){filter:brightness(1.08);border-color:var(--crit
 button.estop{background:var(--crit);border-color:#8f1d1e;color:#fff;font-size:20px;font-weight:800;padding:12px 30px;
   box-shadow:0 0 0 4px var(--crit-soft),0 2px 0 #8f1d1e}
 button.estop:hover{filter:brightness(1.1)}
+#man-card.waiting{outline:3px solid var(--crit);outline-offset:-3px}
 button.mstop{font-weight:700;border-color:var(--crit);color:var(--crit)}
 .stopnote{font-size:12px;color:var(--ink2);line-height:1.35;max-width:430px}
 button.go{background:var(--good-soft);border-color:var(--good)}
@@ -186,6 +187,18 @@ tr.fault td.tr{color:var(--crit);font-weight:700}
     </div>
   </section>
 
+  <section class="card c12" id="man-card">
+    <h2>수동 집기·놓기 <span class="sub">tools/dev/manual_executor.py · 터미널 키와 같음, 먼저 온 답이 들어감</span></h2>
+    <div id="man-text" class="stateline muted">manual_executor 안 떠 있음</div>
+    <div class="btnrow">
+      <button class="man" data-key="ok">✓ 성공 (Enter)</button>
+      <button class="man" data-key="f">✗ 실패 f</button>
+      <button class="man" data-key="c">⊘ 불가 c</button>
+      <button class="man" data-key="x">⚠ 모듈 오류 x</button>
+      <span class="help">집기: f = F21, c = F20 · 놓기: f = F31, c = F30 · x = F90</span>
+    </div>
+  </section>
+
   <section class="card c12">
     <h2>버튼 결과 <span class="sub">최근 서비스 호출 (전이 기록·jsonl에도 남음)</span></h2>
     <div id="calls" class="result muted">아직 없음</div>
@@ -313,6 +326,32 @@ async function callService(svc) {
   }
 }
 $$('button[data-svc]').forEach(b => b.addEventListener('click', () => callService(b.dataset.svc)));
+// Manual pick/place answers (manual_executor): no confirm dialog, the prompt id makes a stale click harmless.
+async function manualAnswer(key) {
+  const m = snap && snap.manual;
+  if (!m || !m.id) return;
+  if (catalog && catalog.read_only) { toast('--read-only 로 띄워 버튼이 꺼져 있습니다', false); return; }
+  try {
+    const r = await fetch('/api/manual', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Dashboard': '1'},
+      body: JSON.stringify({id: m.id, key})});
+    const j = await r.json();
+    toast(`수동 응답 → ${j.message ?? ''}`, !!j.success);
+  } catch (e) {
+    toast(`수동 응답 못 보냄: ${e}`, false);
+  }
+}
+$$('button.man').forEach(b => b.addEventListener('click', () => manualAnswer(b.dataset.key)));
+function renderManual() {
+  const m = snap.manual;
+  const waiting = !!(m && m.id);
+  const t = $('#man-text');
+  t.textContent = m == null ? 'manual_executor 안 떠 있음 (또는 아직 연결 안 됨)'
+    : waiting ? `${m.kind === 'pick' ? '집기' : '놓기'} 대기 ${Math.max(0, Math.round(Date.now() / 1000 - m.since))} s · ${m.text}`
+    : '기다리는 요청 없음';
+  t.classList.toggle('muted', !waiting);
+  $('#man-card').classList.toggle('waiting', waiting);
+  $$('button.man').forEach(b => { b.disabled = !waiting || !!(catalog && catalog.read_only); });
+}
 // Emergency stop: no confirm dialog, no disabling (also with --read-only); the server publishes /estop 3 times.
 async function estop() {
   try {
@@ -680,6 +719,7 @@ async function poll() {
     renderDiagram();
     renderCounts();
     renderConn();
+    renderManual();
     if (fresh) { renderEvents(); renderCalls(); }
   } catch (e) {
     console.warn('poll failed', e);

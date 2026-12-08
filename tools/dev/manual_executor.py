@@ -11,6 +11,10 @@ terminal. The arm does not move; only the gripper is commanded so the mission's 
     c      cannot    pick: F20 cannot grasp, place: F30 cannot place
     x      module error F90
 
+The same answer can come from the dashboard (tools/dev/mission_dashboard.py): the waiting goal is published as
+JSON on /manual_executor/prompt (latched, {} when nothing waits) and the first answer from either the keyboard or
+/manual_executor/answer ({"id": ..., "key": "ok"|"f"|"c"|"x"}) wins.
+
 Run in its own terminal (needs the keyboard), with the mission started with start_executor:=false and the
 longer pick/place timeouts of tools/dev/manual_mission.yaml (mission.yaml gives 45 s / 40 s):
 
@@ -19,6 +23,7 @@ longer pick/place timeouts of tools/dev/manual_mission.yaml (mission.yaml gives 
         maze:="<maze.yaml> $PWD/src/tools/dev/manual_mission.yaml"
 """
 import argparse
+import json
 import math
 import select
 import sys
@@ -34,7 +39,9 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 GRIPPER_JOINT = 'gripper_left_joint'
@@ -58,10 +65,19 @@ class ManualExecutor(Node):
         self.a = args
         self.lock = threading.Lock()
         self.grip = math.nan
+        self.seq = 0
+        self.tty_ok = True
+        self.waiting = None        # id of the goal waiting for an answer
+        self.remote = None         # answer from /manual_executor/answer for self.waiting
         cb = ReentrantCallbackGroup()
         self.create_subscription(JointState, '/joint_states', self.on_js, 20, callback_group=cb)
         self.gripper = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory',
                                     callback_group=cb)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.prompt_pub = self.create_publisher(String, '/manual_executor/prompt', latched)
+        self.create_subscription(String, '/manual_executor/answer', self.on_answer, 10, callback_group=cb)
+        self.publish_prompt({})
         common = dict(goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=cb)
         ActionServer(self, ExecutePick, '/execute_pick', execute_callback=self.pick, **common)
         ActionServer(self, ExecutePlace, '/execute_place', execute_callback=self.place, **common)
@@ -73,20 +89,53 @@ class ManualExecutor(Node):
             if i < len(msg.position):
                 self.grip = msg.position[i]
 
+    def publish_prompt(self, d):
+        self.prompt_pub.publish(String(data=json.dumps(d, ensure_ascii=False)))
+
+    def on_answer(self, msg):
+        try:
+            d = json.loads(msg.data)
+        except ValueError:
+            return
+        key = {'ok': ''}.get(d.get('key'), d.get('key'))
+        if self.waiting is not None and d.get('id') == self.waiting and key in ('', 'f', 'c', 'x'):
+            self.remote = key
+
     def on_goal(self, _):
         return GoalResponse.REJECT if self.lock.locked() else GoalResponse.ACCEPT
 
-    def ask(self, gh, what):
-        """Wait for a key line on stdin; returns '' (Enter) or 'f' / 'c' / 'x'. Raises Canceled."""
+    def ask(self, gh, kind, what):
+        """Wait for a key line on stdin or a dashboard answer; returns '' (success) or 'f' / 'c' / 'x'."""
+        self.seq += 1
+        self.remote = None
+        self.waiting = f'{kind}-{self.seq}-{int(time.time())}'
+        self.publish_prompt(dict(id=self.waiting, kind=kind, text=what, since=time.time()))
+        try:
+            return self._ask(gh, what)
+        finally:
+            self.waiting = None
+            self.publish_prompt({})
+
+    def _ask(self, gh, what):
         print(f'\n=== {what}\n    [Enter] 성공   f 실패   c 불가   x 모듈 오류  > ', end='', flush=True)
         t0 = time.monotonic()
         while True:
             if gh.is_cancel_requested:
                 print('\n    (미션이 목표를 취소함)', flush=True)
                 raise Canceled()
+            if self.remote is not None:
+                print(f'\n    -> {self.remote or "성공"} (대시보드, {time.monotonic() - t0:.0f} s)', flush=True)
+                return self.remote
+            if not self.tty_ok:
+                time.sleep(0.1)
+                continue
             r, _, _ = select.select([sys.stdin], [], [], 0.1)
             if r:
-                line = sys.stdin.readline().strip().lower()
+                line = sys.stdin.readline()
+                if not line:           # stdin closed (run in the background): dashboard answers only
+                    self.tty_ok = False
+                    continue
+                line = line.strip().lower()
                 if line in ('', 'f', 'c', 'x'):
                     print(f'    -> {line or "성공"} ({time.monotonic() - t0:.0f} s)', flush=True)
                     return line
@@ -115,7 +164,7 @@ class ManualExecutor(Node):
     def run(self, gh, kind, text, result):
         with self.lock:
             try:
-                key = self.ask(gh, text)
+                key = self.ask(gh, kind, text)
                 if key == '':
                     if kind == 'pick':
                         self.move_gripper(self.a.hold, gh)
