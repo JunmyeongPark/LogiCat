@@ -24,6 +24,7 @@ import os
 import re
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -35,9 +36,10 @@ from pathlib import Path
 import rclpy
 from logicat_interfaces.msg import HwState, MissionEvent, MissionState
 from rcl_interfaces.msg import Log
+from sensor_msgs.msg import LaserScan
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Empty, String
 from std_srvs.srv import Trigger
@@ -162,6 +164,7 @@ class Dashboard(Node):
         self.last = {}             # topic -> monotonic time of the last message
         self.hw = None
         self.mission = None
+        self.net = dict(host='', rtt_ms=None, rtt_at=None, scan_ms=None)   # link to the robot (Pi)
         self.manual = None         # manual_executor prompt (tools/dev/manual_executor.py), None = not running
         self.log_path = log_path
         if append and log_path.exists():
@@ -182,6 +185,9 @@ class Dashboard(Node):
         self.estop_topic = estop_topic
         self.estop_pub = self.create_publisher(Empty, estop_topic, 10)
         self.create_subscription(String, '/manual_executor/prompt', self.on_manual, latched)
+        # /scan is stamped on the Pi: receive time - stamp = transport delay + PC-Pi clock offset
+        self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        threading.Thread(target=self.ping_loop, daemon=True).start()
         self.manual_pub = self.create_publisher(String, '/manual_executor/answer', 10)
 
     # ---- log file ---------------------------------------------------------------------------------------------
@@ -223,6 +229,34 @@ class Dashboard(Node):
                            else round(float(m.battery_voltage), 2),
                            faults=[dict(code=f.code, detail=f.detail) for f in m.faults], warnings=list(m.warnings),
                            stamp=stamp_s(m.header))
+
+    def on_scan(self, m):
+        delay = (self.get_clock().now().nanoseconds - (m.header.stamp.sec * 10**9 + m.header.stamp.nanosec)) / 1e6
+        with self.lock:
+            self.last['/scan'] = time.monotonic()
+            old = self.net['scan_ms']
+            self.net['scan_ms'] = delay if old is None else 0.8 * old + 0.2 * delay
+
+    def ping_loop(self):
+        """Round trip to the robot (first ROS_STATIC_PEERS entry) once a second, ICMP, in ms."""
+        host = os.environ.get('ROS_STATIC_PEERS', '').replace(';', ' ').split()
+        host = host[0] if host else ''
+        with self.lock:
+            self.net['host'] = host
+        while host:
+            rtt = None
+            try:
+                out = subprocess.run(['ping', '-n', '-c', '1', '-W', '1', host], capture_output=True, text=True,
+                                     timeout=3).stdout
+                m = re.search(r'time[=<]([\d.]+) ?ms', out)
+                rtt = float(m.group(1)) if m else None
+            except (OSError, subprocess.SubprocessError):
+                pass
+            with self.lock:
+                self.net['rtt_ms'] = rtt
+                if rtt is not None:
+                    self.net['rtt_at'] = time.monotonic()
+            time.sleep(1.0)
 
     def on_manual(self, m):
         try:
@@ -343,7 +377,9 @@ class Dashboard(Node):
                        discovery=os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE', ''),
                        static_peers=os.environ.get('ROS_STATIC_PEERS', ''),
                        log_path=str(self.log_path), hw=self.hw, mission=self.mission, manual=self.manual,
-                       ages={t: round(now - v, 1) for t, v in self.last.items()},
+                       ages={t: round(now - v, 3) for t, v in self.last.items()},
+                       net=dict(self.net, rtt_age=None if self.net['rtt_at'] is None
+                                else round(now - self.net['rtt_at'], 1)),
                        rows=dict(self.row_counts), behaviours=dict(self.behaviour_counts),
                        edges={k: dict(n=v['n'], rows=dict(v['rows'])) for k, v in self.edges.items()},
                        items=items[-3000:])
