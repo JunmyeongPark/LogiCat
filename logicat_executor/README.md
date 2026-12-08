@@ -15,9 +15,11 @@
 
 시험: `python3 -m pytest logicat_executor/test` (IK 4개).
 
-## 실물 단독 시험 순서 (S1용, 도메인 31)
+## 실물 단독 시험 순서 (실물 도메인)
 
 미션 없이 실행기만 실물에 붙여 보는 순서입니다. 앞 단계가 문제없을 때만 다음 단계로 갑니다. 모든 좌표는 `base_link`(x 앞, y 왼쪽, m)입니다. 아래 예상 위치는 `arm_ik.py`(sim 값)로 계산한 것이며, 실물에서 자로 재서 맞는지 봅니다.
+
+관절 값과 예상 위치는 `robot:=team`·`robot:=mine` 둘 다 같습니다. 로봇마다 다른 모터 영점은 드라이버가 맞추고, 실행기 관절 한계는 두 로봇이 겹치는 구간이기 때문입니다(2단계 접근 자세 `[0, 0.088, 0.859, -0.347]`도 두 로봇 한계 안). bringup의 `robot:=`만 자기 로봇에 맞게 줍니다.
 
 ### 0. 준비
 
@@ -26,7 +28,7 @@
 - 첫 시험은 느리게, 그리퍼는 S1 설정과 같은 열림 값으로 띄웁니다. 기본 `grip_open` 0.019는 mission.yaml `grip.open_threshold` 0.020보다 작아서, 열린 빈손을 미션이 "쥐고 있음"으로 볼 수 있습니다. 그래서 실물에서는 `grip_open:=0.0215`(S1 열림 명령)로 띄웁니다.
 
 ```bash
-export ROS_DOMAIN_ID=31
+export ROS_DOMAIN_ID=<로봇 도메인>   # 우리 로봇(PC–Pi)은 31
 ros2 run logicat_executor ik_executor --ros-args \
   -p grip_open:=0.0215 -p move_time:=4.0 -p segment_time:=3.0 -p gripper_time:=1.5
 ```
