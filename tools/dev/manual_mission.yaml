@@ -1,0 +1,8 @@
+# Mission overrides for tools/dev/manual_executor.py (pick/place answered by a key press):
+# longer pick/place timeouts so the operator has time. Give it after the maze file:
+#   ros2 launch logicat_mission real.launch.py start_executor:=false maze:="<maze.yaml> <this file>"
+planning_master:
+  ros__parameters:
+    timeouts:
+      pick: 600.0
+      place: 600.0
