@@ -368,8 +368,9 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 
   // Controllers start from dxl_joint_commands_, so they hold the ready pose after this move.
   if (!arm_ready_positions_.empty()) {
-    RCLCPP_INFO(logger, "Moving arm to the ready pose");
-    if (!move_arm(arm_ready_positions_)) {
+    // Wrist starts when joints 1-3 are halfway (as the teleop start pose: lifting all joints together snags).
+    RCLCPP_INFO(logger, "Moving arm to the ready pose (wrist from 50%%)");
+    if (!move_arm(arm_ready_positions_, 0.5)) {
       RCLCPP_ERROR(logger, "Lost OpenCR while moving to the ready pose");
       opencr_->wheels_torque(opencr::OFF);
       opencr_->joints_torque(opencr::OFF);
@@ -430,10 +431,12 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_erro
   return on_deactivate(state);
 }
 
-bool TurtleBot3ManipulationSystemHardware::move_arm(const std::vector<double> & goal)
+bool TurtleBot3ManipulationSystemHardware::move_arm(const std::vector<double> & goal, double wrist_delay)
 {
   // Stream a cosine-eased joint-space path so the speed does not depend on the Dynamixel profile.
   // The firmware ignores joint goals when heartbeats stop for 0.5 s, so send one every step.
+  // wrist_delay > 0: joints 1-3 move over `duration`, the wrist (joint4) starts at wrist_delay * duration with its
+  // own eased move (same speed rule), so it does not swing while the arm lifts out of the folded pose.
   constexpr double kAverageSpeed = 0.6;  // rad/s for the joint that moves furthest
   constexpr auto kStep = std::chrono::milliseconds(50);
   for (int i = 0; i < 3; ++i) {
@@ -444,17 +447,24 @@ bool TurtleBot3ManipulationSystemHardware::move_arm(const std::vector<double> & 
     return false;
   }
   const auto start = opencr_->get_joint_positions();
+  const bool stagger = wrist_delay > 0.0;
   double span = 0.0;
-  for (size_t i = 0; i < 4; ++i) {
+  for (size_t i = 0; i < (stagger ? 3u : 4u); ++i) {
     span = std::max(span, std::abs(goal[i] - start[i]));
   }
   const double duration = std::max(1.0, span / kAverageSpeed);
+  const double wrist_start = stagger ? std::min(wrist_delay, 1.0) * duration : 0.0;
+  const double wrist_duration = stagger ? std::max(1.0, std::abs(goal[3] - start[3]) / kAverageSpeed) : duration;
+  const double total = std::max(duration, wrist_start + wrist_duration);
+  const auto ease = [](double t, double d) {return t >= d ? 1.0 : t <= 0.0 ? 0.0 : 0.5 - 0.5 * std::cos(M_PI * t / d);};
   const auto t0 = std::chrono::steady_clock::now();
-  for (double s = 0.0; s < 1.0; ) {
+  for (bool done = false; !done; ) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    s = t >= duration ? 1.0 : 0.5 - 0.5 * std::cos(M_PI * t / duration);
+    done = t >= total;
+    const double s = ease(t, duration);
+    const double s4 = stagger ? ease(t - wrist_start, wrist_duration) : s;
     for (size_t i = 0; i < 4; ++i) {
-      dxl_joint_commands_[i] = start[i] + (goal[i] - start[i]) * s;
+      dxl_joint_commands_[i] = start[i] + (goal[i] - start[i]) * (i == 3 ? s4 : s);
     }
     opencr_->send_heartbeat(heartbeat_++);
     if (!opencr_->set_joint_positions(dxl_joint_commands_)) {

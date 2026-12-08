@@ -78,7 +78,8 @@ public:
     const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 private:
-  bool move_arm(const std::vector<double> & goal);
+  // wrist_delay: joint4 starts once joints 1-3 are this fraction of their move through (0 = all together)
+  bool move_arm(const std::vector<double> & goal, double wrist_delay = 0.0);
 
   uint8_t id_;
   std::string usb_port_;
