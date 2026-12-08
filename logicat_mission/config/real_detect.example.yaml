@@ -1,0 +1,20 @@
+# /detect server parameters for the real mission (logicat_perception detect_server, docs/real-robot-test-guide.md E).
+#   cp src/logicat_mission/config/real_detect.example.yaml ~/real_detect.yaml    # outside the repository; edit there
+#   ros2 launch logicat_mission real.launch.py detect_params:=$HOME/real_detect.yaml ...
+# Every value below is the code default (logicat_perception/detect_server.py) unless marked MEASURE.
+detect_server:
+  ros__parameters:
+    # MEASURE on your robot: outer edge of the black square of the printed bin tags [m]. 0.10 is a placeholder.
+    # A wrong size scales every tag distance (bin position and the bin_check_distance stop) by the same factor.
+    tag_size: 0.10
+    tag_ids: [30, 31, 32]        # AprilTag 36h11 ids on the bins, same as mission.yaml target_planner.bin_tag_ids
+    # Wrist D435 topics from robot.launch.py (camera_name 'camera', namespace ''). Change only if your camera differs.
+    color_topic: /camera/color/image_raw/compressed
+    depth_topic: /camera/aligned_depth_to_color/image_raw/compressedDepth
+    info_topic: /camera/color/camera_info
+    compressed: true             # false: raw sensor_msgs/Image topics (e.g. on the Pi itself)
+    # Closed-jaw mask for 640 x 480 colour images. "" = the package's wrist_jaw_mask.png, "none" = no mask.
+    # It assumes the gripper is closed (about -0.003): close it before the floor/object checks.
+    jaw_mask: ""
+    default_frames: 5            # frames per request (median depth)
+    frame_timeout: 3.0           # s without a colour + depth pair -> the request fails

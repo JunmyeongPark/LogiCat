@@ -1,7 +1,7 @@
 # 개발·검증 도구
 
-실행은 저장소 루트에서 `source install/setup.bash` 뒤에 합니다. 시뮬레이션 도구는 Isaac 쪽 ROS 도메인(예: `ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`)에서 씁니다. 실물 도구는 `ROS_DOMAIN_ID=31`에서 쓰고, 정적 피어도 지정합니다.
-- PC: `ROS_STATIC_PEERS=$(getent hosts windforce08-rbp4.local | awk '{print $1}')`. Pi 주소는 재부팅하면 바뀔 수 있습니다.
+실행은 저장소 루트에서 `source install/setup.bash` 뒤에 합니다. 시뮬레이션 도구는 Isaac 쪽 ROS 도메인(예: `ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`)에서 씁니다. 실물 도구는 로봇 도메인 `ROS_DOMAIN_ID=<로봇 도메인>`(우리 로봇: 31)에서 쓰고, 정적 피어도 지정합니다. 아래 표의 31·`windforce08-rbp4`·`10.2.150.180`·`~/LogiCat`은 우리 로봇 기본값입니다. 다른 로봇은 자기 값으로 바꿉니다.
+- PC: `ROS_STATIC_PEERS=$(getent hosts <Pi 호스트>.local | awk '{print $1}')`(우리 로봇: `windforce08-rbp4`). Pi 주소는 재부팅하면 바뀔 수 있습니다.
 - PC: `FASTDDS_DEFAULT_PROFILES_FILE=<저장소>/src/tools/dev/fastdds_peers.xml`. 정적 피어의 탐색 범위를 참가자 4개에서 20개로 넓힙니다. 없으면 나중에 뜬 PC 노드(예: Cartographer)를 Pi가 못 찾을 수 있습니다(2026-12-02).
 - Pi: `ROS_STATIC_PEERS=<PC 주소>`
 
@@ -47,9 +47,9 @@ Pi에서 쓰는 도구 5개(`real_explore_watch.py`, `real_estop.sh`, `nav_step.
 | `nav_step.py DIST [TIMEOUT_S]` | Pi, Nav2 실행 중 | **로봇이 움직임.** 현재 방향으로 DIST m 앞에 Nav2 목표 하나. 앞 LiDAR 여유가 DIST + 0.15 m보다 짧으면 시작 안 함. 시간이 넘거나 Ctrl+C면 목표 취소. 결과를 odom과 LiDAR 앞뒤 거리로 보고. 도착 허용 반경이 0.25 m라서 0.6 m 이상으로 시험 |
 | `nav_loop.py X1,Y1 X2,Y2 ... [--laps 3] [--first N] [--home X,Y,YAW_DEG \| start] [--timeout 60] [--csv OUT]` | Pi, Nav2 실행 중 | **로봇이 움직임.** 지도 좌표 경유점을 차례로 NavigateToPose 목표로 보내 여러 바퀴 돎(장애물 우회 시험). 목표 방향은 들어오는 방향, 목표마다 항상 경로를 새로 계산하는 트리(`navigate_to_pose_no_backup_replan.xml`) 요청. 구간 제한 시간, 연속 실패·배터리 저전압이면 멈춤, Ctrl+C면 목표 취소. error 102와 "성공인데 목표에서 멂"은 한 번 다시 보냄. `--home`은 시작 전과 끝에 그 자세로(위치 → 제자리 방향 맞추기, 허용 0.10 m·0.10 rad). 지도 위치를 10 Hz로 CSV에 씀. |
 | `frontier_check.py OUT.png [--min-size 0.35] [--potential 20] [--gain 1]` | PC, 실물 도메인 | 읽기만. explore_lite(326cf8a)와 같은 방법으로 지금 코스트맵의 탐색 경계를 계산해 그림으로 저장(빨강: 남는 경계, 주황: 크기 미달). 탐색을 시작하기 전에 첫 목표를 미리 봄. `--potential`은 `explore.yaml`의 `potential_scale`에 맞춤(3 cm 지도에서 33.3) |
-| `record_slam_bag.sh [NAME [토픽 ...]]` | PC, bringup 뒤 | `/scan /odom /tf /tf_static /battery_state`(+ 뒤에 적은 토픽)를 `simulation/records/<날짜>/<RECORD_KIND, 기본 autoslam_real>/bags/NAME`(mcap)에 녹화. 주행 시험은 `RECORD_KIND=nav_real`에 `/cmd_vel_nav /cmd_vel_smoothed /cmd_vel /collision_monitor_state /plan /goal_pose`를 더함. 시작 전에 `/scan`·`/odom` 수신 확인, 같은 이름이 있으면 거부. Ctrl+C로 끝냄. 1 cm 후처리용 원본(`cartographer_rosbag_validate`가 읽는 것 확인). 분당 약 3 MB |
+| `record_slam_bag.sh [NAME [토픽 ...]]` | PC, bringup 뒤 | 도메인·피어는 `ROS_DOMAIN_ID`·`ROS_STATIC_PEERS`를 따르고, 없으면 우리 로봇 기본값(31, `windforce08-rbp4.local`). `/scan /odom /tf /tf_static /battery_state`(+ 뒤에 적은 토픽)를 `simulation/records/<날짜>/<RECORD_KIND, 기본 autoslam_real>/bags/NAME`(mcap)에 녹화. 주행 시험은 `RECORD_KIND=nav_real`에 `/cmd_vel_nav /cmd_vel_smoothed /cmd_vel /collision_monitor_state /plan /goal_pose`를 더함. 시작 전에 `/scan`·`/odom` 수신 확인, 같은 이름이 있으면 거부. Ctrl+C로 끝냄. 1 cm 후처리용 원본(`cartographer_rosbag_validate`가 읽는 것 확인). 분당 약 3 MB |
 | `real_explore_watch.py START DURATION [INTERVAL] [STALL]` | Pi, 탐색 중 | 읽기만. INTERVAL초(기본 30)마다 한 줄: explore 상태, odom 위치·누적 거리, 몸 밖 최근접 점, 배터리 전압(최근 10초 중앙값), Nav2 목표·교체(`repl`)·성공·실패·복구, 충돌 감시 동작, 제어 주기 미달, TF 오류, CPU·온도. 다음 경우에 끝남: 탐색 완료, explore 종료, STALL초(기본 90) 동안 odom 5 cm 미만 이동, 배터리 `--low-v`(11.0 V) 미만. `--warn-v`(11.2 V) 미만이면 경고. 두 전압은 방전 곡선을 재기 전의 임시값. 이벤트는 `--nav2-log`, `--explore-log`(기본 `~/nav2_YYYYMMDD.log`, `~/explore_YYYYMMDD.log`)에서 START 이후만 셈 |
-| `real_estop.sh` | Pi | explore_lite에 SIGINT를 보내고 Nav2 목표를 모두 취소. 그러면 속도가 0으로 줄고, 마지막 명령 0.5 s 뒤 diff_drive가 멈춤. bringup·Nav2·Cartographer는 그대로 둠. PC 주소가 바뀌었으면 `PC_IP=<주소> bash real_estop.sh` |
+| `real_estop.sh` | Pi | explore_lite SIGINT + Nav2 목표(navigate_to_pose·navigate_through_poses·follow_path·backup·spin·drive_on_heading) 모두 취소. 그러면 속도가 0으로 줄고, 마지막 명령 0.5 s 뒤 diff_drive가 멈춤. bringup·Nav2·Cartographer는 그대로 둠. 도메인·PC 주소·작업 공간은 `LOGICAT_DOMAIN`·`PC_IP`·`LOGICAT_WS`(기본값은 우리 로봇: 31, 10.2.150.180, `~/LogiCat`). 미션 중이면 PC에서 먼저 `/estop`(대시보드 비상 정지)을 씁니다 |
 
 `real_explore_watch.py`의 `repl`은 explore가 진행 중인 목표를 새 목표로 바꾼 횟수입니다. Nav2(Lyrical)는 이때마다 "NavigatorMutex: Major error!"를 찍지만, 같은 종류의 이동 명령끼리 목표를 바꾸는 정상 동작이라 무시해도 됩니다(`nav2_core/behavior_tree_navigator.hpp`의 `startNavigating`). 2026-12-01 탐색 1~3에서 13번, 10번, 3번이었습니다.
 
@@ -81,3 +81,51 @@ python3 src/tools/dev/floor_objects_check.py 0.5,0.9 0.3,0.6 --drop 1
 ```
 
 실물 주행 시험은 bringup·Cartographer·Nav2를 띄운 뒤 PC에서 `RECORD_KIND=nav_real tools/dev/record_slam_bag.sh 이름`으로 녹화하면서 Pi에서 `nav_mode.py`를 돌립니다. 로봇을 움직이는 명령은 매번 확인을 받고 실행합니다.
+
+## 상태기계 시험 대시보드 (2026-12-08)
+
+실물(또는 가짜 세계)에서 상태기계를 시험할 때 브라우저로 보는 화면입니다. `mission_dashboard.py`(rclpy 노드 1개, 표준 라이브러리 HTTP 서버)가 `mission_dashboard.html`을 `127.0.0.1`에서만 엽니다. rosbridge·foxglove·새 패키지 설치는 필요 없고 외부 CDN도 쓰지 않습니다(오프라인 동작). 미션(`mission_node` 또는 `real.launch.py`)과 **같은 ROS 도메인**의 PC 터미널에서 띄웁니다.
+
+```bash
+# 작업 공간 루트에서
+source src/tools/lyrical_env.bash            # ROS + install
+export ROS_DOMAIN_ID=<로봇 도메인>            # 실물이면 위 머리말의 정적 피어 설정도 같이
+python3 src/tools/dev/mission_dashboard.py --expect-domain <로봇 도메인>
+# 브라우저: http://127.0.0.1:8765/
+```
+
+| 인자 | 기본 | 뜻 |
+|---|---|---|
+| `--port N` | 8765 | 주소의 포트. 이미 쓰이면 다른 번호로 |
+| `--log-dir DIR` | 작업 공간 루트(`src/`의 부모) | 기록 파일 `mission_events_<날짜>_<시각>.jsonl`을 둘 곳. 저장소(`src/`) 안은 거부 |
+| `--append FILE` | – | 그 jsonl에 이어서 씀. 대시보드를 다시 띄워도 지나간 전이 체크가 이어짐(화면에 ↺ 표시) |
+| `--expect-domain N` | – | `ROS_DOMAIN_ID`가 N이 아니면 화면 맨 위에 빨간 경고 |
+| `--read-only` | – | 버튼을 끔(보기만, 비상 정지는 남음). 서비스는 터미널에서 부름 |
+| `--estop-topic T` | `/estop` | 비상 정지 버튼이 발행할 토픽 |
+
+화면
+- 맨 위(항상 보임): 연결 상태, `ROS_DOMAIN_ID`, 상위·하위 상태, 두 정지 버튼.
+  - **비상 정지**(빨간 큰 버튼): 확인 창 없이 바로 `/estop`(std_msgs/Empty)을 3번 발행합니다. hardware_state_machine이 H07 FAULT로 가서 모든 액션 목표를 취소하고 바퀴 컨트롤러를 끕니다. `/hw/reset`을 부를 때까지 유지되므로, 풀기는 "고장·비상 정지 풀기(`/hw/reset`)" 버튼입니다. `--read-only`여도 켜져 있습니다. 토픽 이름은 `--estop-topic`(기본 `/estop`, mission.yaml `estop_topic`).
+  - **미션 정지**(`/hw/stop`): RUN → IDLE(H3), 미션은 요청을 모두 취소하고 차체를 세웁니다(G1). 바퀴 컨트롤러는 켜 둡니다. 다시 시작은 `/hw/start`.
+  - PC나 대시보드가 안 되면 Pi에서 `real_estop.sh`를 씁니다.
+- 상위 상태기계(`/hw/state`): IDLE·RUN·FAULT, 활성 fault 코드(H01–H07, 한글 뜻), 경고, 배터리(10 s 중앙값), **시작(`/hw/start`)**·**고장·비상 정지 풀기(`/hw/reset`)** 버튼, H1–H7 지나간 횟수. 하드웨어 감시(H1–H7 점검, `real.launch.py hardware_only:=true`)도 이 화면으로 합니다. 준비 안 된 항목(토픽 아직 없음 등)은 `HwState`에 없어서 시작 거부(H2) 이유로만 보입니다.
+- 하위 상태기계(`/mission/state`): 상태, 단계(phase), 작업, 대상, 시도 횟수, 주행 모드, 물체 수(찾음·놓음·목표), 마지막 fault와 복구 가능 여부, 상태 줄, **미션 초기화(`/mission/reset`)** 버튼.
+- 상태기계 그림: 지금 상태를 강조하고, 실제로 지나간 전이만 선과 횟수로 그립니다. 선에 마우스를 올리면 행 ID별 횟수가 나옵니다. 파란 굵은 선은 마지막 전이입니다.
+- 가짜 세계 미검증 경로: 가짜 세계 회귀(2026-12-07, 14번)에서 한 번도 안 나온 경로(S17, L10, L11, 곧게 이동 후 재계획, 곧게 접근, 도착 뒤 목표 이동, 목표 회전 원 경고)가 실물에서 나왔는지. 목록은 `mission_dashboard.py`의 `KEY_ROWS`와 `BEHAVIOURS`(`key_path`)입니다.
+- 전이 행 체크: 코드에 있는 행(G·W·S·P·K·C·L·R·E·X, H1–H7)마다 지나간 횟수. 마우스를 올리면 설계 문서의 행 설명, 누르면 아래 기록을 그 행으로 거릅니다.
+- 전이 기록: `/mission/events` 시간순 표(위가 최신)와 동작 로그·거부·버튼 호출. 종류·글자로 거를 수 있습니다.
+- 연결: 토픽마다 마지막 수신 뒤 지난 시간과 발행자 수, 서비스 유무, 환경 변수, 기록 파일 위치.
+
+행 ID를 읽는 법
+- 하위: 미션 이벤트의 이유가 `S17: ...`처럼 행 ID로 시작합니다(planning_master).
+- 상위: 이벤트 이유(`/hw/start`, `/hw/stop`, `/hw/reset`, `monitor: ...`)와 fault 코드로 H1·H3·H4·H5·H6을 정합니다. 거부(H2·H7)는 이벤트가 없어서 hardware_state_machine의 `/rosout` 로그("start refused", "reset refused")로 셉니다.
+- 행이 없는 동작(곧게 이동·곧게 접근·목표 이동 등)은 planning_master의 `/rosout` 문구로 셉니다. 로그 문구가 바뀌면 `mission_dashboard.py`의 `BEHAVIOURS`도 고쳐야 합니다.
+- 행 목록은 `logicat_mission` 코드에서, 행 설명은 `docs/state-machine-design.md` 9절과 `docs/mission-flow.md` 표에서 띄울 때 읽습니다.
+
+기록 파일(jsonl, 한 줄에 하나): `kind`가 `event`(전이: `machine`, `from`, `to`, `row`, `reason`, `fault`, `state_line`, `stamp`), `refused`(H2·H7), `behaviour`(동작 로그), `call`(버튼: `service`, `success`, `message`. 비상 정지는 `service`가 `/estop`), `start`·`stop`(대시보드 켬·끔)입니다. 모든 줄에 PC 시각 `wall`이 있습니다.
+
+주의
+- **시작(`/hw/start`)을 누르면 로봇이 바로 움직입니다**(바퀴·팔). 비상 정지 말고는 버튼마다 확인 창이 뜹니다.
+- 다른 PC에서 보려면 그 PC에서 `ssh -L 8765:127.0.0.1:8765 <대시보드 PC>`로 터널을 열고 그 PC의 브라우저로 엽니다. 서버는 `127.0.0.1` 밖으로 열지 않습니다.
+- 대시보드를 끄거나 브라우저를 닫아도 미션에는 영향이 없습니다. 대시보드는 `/hw/*`·`/mission/reset`을 부를 때만 미션에 닿습니다.
+- 가짜 세계로 연습: `ROS_DOMAIN_ID=<빈 도메인> python3 src/logicat_mission/test/mission_flow_world.py --scenario p3_random --seed 7 --hold`를 띄우고, 같은 도메인과 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`로 대시보드를 띄웁니다. 띄우기 전에 그 도메인을 다른 프로세스가 쓰는지 확인합니다.

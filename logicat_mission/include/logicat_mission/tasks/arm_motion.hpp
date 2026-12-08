@@ -47,10 +47,11 @@ private:
   ActionCall<Fjt> gripper_;
   std::vector<std::string> arm_joints_{"joint1", "joint2", "joint3", "joint4"};
   std::string gripper_joint_{"gripper_left_joint"};
-  std::vector<double> drive_{0.0, -1.0, 0.7, 0.3};
   // URDF geometry, the same on every robot (joint offsets are per robot in the driver). Observation: camera 57.6 deg
   // down, 0.45 m high, sees the floor 0.06-0.58 m ahead of base_link (measured 2026-12-04); it cannot see a bin
-  // tag farther than about 0.5 m. Bin look (= drive pose): camera 27.8 deg down (FK), floor from 0.31 m ahead.
+  // tag farther than about 0.5 m. Driving uses the same pose since 2026-12-04 (was 0, -1.0, 0.7, 0.3).
+  // Bin look (the old drive pose): camera 27.8 deg down (FK), floor from 0.31 m ahead.
+  std::vector<double> drive_{0.0, -0.446, -1.072, 1.985};
   std::vector<double> observe_{0.0, -0.446, -1.072, 1.985};
   std::vector<double> bin_look_{0.0, -1.0, 0.7, 0.3};
   std::vector<double> carry_{0.0, -1.0, 0.7, 0.3};

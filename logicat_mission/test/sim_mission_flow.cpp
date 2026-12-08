@@ -46,6 +46,12 @@ struct World
   Pose2D start;
   std::vector<Pose2D> route;  // last one looks at the bins
   double tag_range{1.6};      // m: AprilTags read up to here
+  // The first drive while holding stops half way and the gripper loses the object (G2): it lands beside the robot
+  // at (-0.05, +0.21) in the robot frame (mirrored to the right if the left is a wall): within
+  // target_planner.lost_radius_carry (0.30 m) of carry_drop_x (0.10 m ahead), outside the footprint.
+  bool drop_once{false};
+  // Scans after the drop that see nothing and mark no floor (no floor plane): the floor stays forgotten.
+  int blind_after_drop{0};
 };
 
 class Sim : public FrontierSource
@@ -98,11 +104,20 @@ public:
   {
     return cov_.static_path(a, b);
   }
-  void skip(const Pose2D & g) override
+  void skip(const Pose2D & g, FrontierSkip why) override
   {
-    trace_ << "<skip " << fmt(g) << (footprint_free(g, object_obstacles(-1)) ? "" : " in-wall") << "> ";
-    cov_.skip(g);
+    if (why == FrontierSkip::Unreachable) {
+      trace_ << "<skip " << fmt(g) << (footprint_free(g, object_obstacles(-1)) ? "" : " in-wall") << "> ";
+    }
+    cov_.skip(g, why);
   }
+  // object_lost / a new sighting of a lost object (TargetPlanner), as CoverageMap does.
+  void forget_seen(double x, double y, double radius, int32_t object_id) override
+  {
+    trace_ << "<forget " << fmt(Pose2D{x, y, 0.0}) << " r" << radius << "> ";
+    cov_.forget_seen(x, y, radius, object_id);
+  }
+  void object_found(int32_t object_id) override {cov_.object_found(object_id);}
 
   // ---- event loop ----
   void run(MissionStateMachine & sm)
@@ -377,6 +392,13 @@ private:
   // ---- modules ----
   Event search(MissionStateMachine & sm)
   {
+    if (blind_left_ > 0) {  // World::blind_after_drop
+      --blind_left_;
+      trace_ << "[blind @" << fmt(pose_) << "] ";
+      auto e = make(EventType::SearchResult, Module::Search, sm);
+      e.fault = make_fault(FaultCode::F10_NOTHING_FOUND, "no floor plane");
+      return e;
+    }
     std::vector<double> angles{-60, -30, 0, 30, 60};
     int objects_seen = 0, bins_seen = 0;
     for (double a : angles) {
@@ -491,6 +513,9 @@ private:
       return e;
     }
     targets_.set_last_path(path_);
+    if (w_.drop_once && !dropped_ && held_ && c.holding && path_.poses.size() >= 4) {
+      return drop_on_the_way(sm);
+    }
     // Floor objects are below the LiDAR: driving over one that was never recorded is a collision (the real
     // robot would push it). Count them; the robot goes on.
     for (size_t i = 0; i < path_.poses.size(); i += 3) {
@@ -507,6 +532,31 @@ private:
     set_pose(c.task.goal);
     e.track = TrackOutcome::Arrived;
     return e;
+  }
+
+  // World::drop_once: stop at the middle of the path, the held object lands beside the robot.
+  Event drop_on_the_way(MissionStateMachine & sm)
+  {
+    const size_t mid = path_.poses.size() / 2;
+    const auto & a = path_.poses[mid - 1].pose.position;
+    const auto & b = path_.poses[mid].pose.position;
+    set_pose(Pose2D{b.x, b.y, std::atan2(b.y - a.y, b.x - a.x)});
+    for (double side : {1.0, -1.0}) {
+      const double lx = -0.05, ly = 0.21 * side;
+      const double x = pose_.x + std::cos(pose_.yaw) * lx - std::sin(pose_.yaw) * ly;
+      const double y = pose_.y + std::sin(pose_.yaw) * lx + std::cos(pose_.yaw) * ly;
+      if (!occupied(x, y)) {
+        held_->x = x;
+        held_->y = y;
+        break;
+      }
+    }
+    held_->on_floor = true;
+    trace_ << "<DROP " << held_->cls << " at " << fmt(Pose2D{held_->x, held_->y, 0.0}) << "> ";
+    held_ = nullptr;
+    dropped_ = true;
+    blind_left_ = w_.blind_after_drop;
+    return make(EventType::GripLost, Module::None, sm);
   }
 
   WorldObject * world_object_near(double x, double y, double r)
@@ -597,6 +647,8 @@ private:
   Pose2D pose_;
   nav_msgs::msg::Path path_;
   WorldObject * held_{nullptr};
+  bool dropped_{false};
+  int blind_left_{0};
   std::ostringstream trace_;
   std::vector<std::string> rows_;
   std::set<const WorldObject *> bumped_;
@@ -775,6 +827,48 @@ TEST(SimMissionFlow, E_all_seen_on_route)
   EXPECT_EQ(r.placed, 3);
   EXPECT_EQ(r.state, MS::DONE);  // S12 needs all three seen on the route; with the measured view the carton is
   EXPECT_TRUE(r.has("K13")) << "not back home";  // seen only later here (S12 itself: unit tests, map D)
+}
+
+// Map F: map A, but the first object carried falls beside the robot half way to the bin (G2). The floor around it
+// is forgotten (object_lost), the scan after the fault does not see it, so the frontier on that floor brings the
+// robot back to find it (docs/coverage-invalidation-design.md 5).
+TEST(SimMissionFlow, F_drop_while_carrying_found_again)
+{
+  World w;
+  w.name = "F_drop_while_carrying_found_again";
+  w.walls = {{0.0, 1.05, 1.35, 1.10}, {0.80, 0.30, 1.005, 0.37}, {0.30, 1.50, 0.37, 1.705}};
+  w.objects = {{"can", 1.40, 0.55}, {"bottle", 1.75, 1.40}, {"carton", 0.80, 1.55}};
+  w.bins = top_bins();
+  w.start = {0.30, 0.30, 0.0};
+  w.route = {{1.10, 0.60, 0.0}, {1.65, 0.90, M_PI / 2}, {1.00, 1.55, M_PI / 2}};
+  w.drop_once = true;
+  const auto r = run_world(w);
+  EXPECT_TRUE(r.has("G2")) << "the object was not dropped";
+  EXPECT_NE(r.trace.find("<forget"), std::string::npos) << "the floor around it was not forgotten";
+  EXPECT_EQ(r.placed, 3);
+  EXPECT_EQ(r.state, MS::DONE);
+  EXPECT_TRUE(r.has("K13")) << "not back home";
+}
+
+// Map G: as F, but the scan after the fault fails (no floor plane): the forgotten floor is not seen again there,
+// the mission goes on with the other objects, and the frontier on the forgotten floor finds the can later (E1).
+TEST(SimMissionFlow, G_drop_then_blind_scan_needs_the_forgotten_frontier)
+{
+  World w;
+  w.name = "G_drop_then_blind_scan_needs_the_forgotten_frontier";
+  w.walls = {{0.0, 1.05, 1.35, 1.10}, {0.80, 0.30, 1.005, 0.37}, {0.30, 1.50, 0.37, 1.705}};
+  w.objects = {{"can", 1.40, 0.55}, {"bottle", 1.75, 1.40}, {"carton", 0.80, 1.55}};
+  w.bins = top_bins();
+  w.start = {0.30, 0.30, 0.0};
+  w.route = {{1.10, 0.60, 0.0}, {1.65, 0.90, M_PI / 2}, {1.00, 1.55, M_PI / 2}};
+  w.drop_once = true;
+  w.blind_after_drop = 1;
+  const auto r = run_world(w);
+  EXPECT_TRUE(r.has("G2")) << "the object was not dropped";
+  EXPECT_TRUE(r.has("E1")) << "expected the frontier on the forgotten floor";
+  EXPECT_EQ(r.placed, 3);
+  EXPECT_EQ(r.state, MS::DONE);
+  EXPECT_TRUE(r.has("K13")) << "not back home";
 }
 
 // Random object positions on the maps of A (wide gap) and B (narrow corridor), tags near the bins only.

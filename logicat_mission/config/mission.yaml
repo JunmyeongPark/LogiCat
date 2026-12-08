@@ -53,6 +53,9 @@ planning_master:
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
       swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
       bin_view_tries: 6      # drives to bin fronts to read their tags before F30 (S14)
+      bin_view_retries: 1    # F30 policy (b, 2026-12-07): tags still unread (S14) or a configured bin not confirmed at
+                             # the place check (L2): one more look from farther with the full scan (S17, L10), then F30
+      place_retries: 1       # executor F30 at a bin: one more approach direction per held object (L11), then F30 (L12)
     timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
       search: 60.0
       plan: 2.0
@@ -65,21 +68,25 @@ planning_master:
       place: 40.0
       recovery: 20.0
       turn: 20.0             # X1: turn around before the floor put-down
+      clear_move: 20.0       # straight move for room to turn (turn_clearance), before a plan or a put-down
     frames:
       map: map
       base: base_link
     arm:                     # joint1..joint4 [rad]
-      drive_pose: [0.0, -1.0, 0.7, 0.3]
+      drive_pose: [0.0, -0.446, -1.072, 1.985]     # = observe pose since 2026-12-04 (was 0, -1.0, 0.7, 0.3); = arm_ready in the ros2_control xacro
       observe_pose: [0.0, -0.446, -1.072, 1.985]   # URDF geometry: camera 57 deg down on both robots (joint offsets per robot, LOGICAT_JOINT*_OFFSET)
-      carry_pose: [0.0, -1.0, 0.7, 0.3]            # not decided yet (docs 9.6): drive pose for now
+      carry_pose: [0.0, -1.0, 0.7, 0.3]            # the old drive pose (gripper level, forward), so a held object does not hang over the chassis.
+                                                   # D16 (user, 2026-12-07): footprint kept (nav2.yaml); measure the held object's front edge in
+                                                   # this pose on the robot: beyond +0.100 m, pull the pose in or widen the footprint front
       bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
       speed: 0.6             # rad/s of the joint that moves most
       min_duration: 1.0
-    grip:                    # gripper_left_joint [m]: closed -0.010, open 0.019
+    grip:                    # gripper_left_joint [m], real command range -0.003 .. 0.0225 (ros2_control xacro)
       joint: gripper_left_joint
-      closed: -0.010
+      closed: -0.003         # lower limit = fully closed, pad gap 18.6 mm (was -0.010 before 12-02)
       empty_margin: 0.002    # <= closed + margin: nothing between the jaws (grip.lost, F21)
-      open_threshold: 0.015  # above: open, not holding
+      open_threshold: 0.020  # above: open, not holding. Open command 0.0215 (gap ~62 mm); a 52 mm can reads ~0.016
+                             # (gap 18.6 + 45.6 mm per 0.0255). Measure on the real objects (12-07, not measured)
       lost_time: 0.5         # empty this long while carrying -> grip.lost (G2)
     perception:
       detect_action: /detect                       # PC perception (logicat_interfaces/Detect)
@@ -115,25 +122,37 @@ planning_master:
       bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
+      approach_turn_deg: 45.0  # turn each variant up to this far (5 deg steps) to where the footprint fits the map
+                               # from reach_x to reach_x + approach_lead (a corner leaves a narrow fan; 0 = off)
       obstacle_radius: 0.05
       active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
-      # viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
+      # TODO(maze): viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
       # no type in ROS parameters (the node would not start), so leave it out until there are values.
       # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
       # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
       # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
-      # bin_poses: [x, y, yaw_deg, ...]             # yaw = direction to face when placing
-      # bin_tag_ids: [0, 1, 2]                       # AprilTag id -> material, decided later
-      # bin_tag_classes: ["can", "plastic", "paper"]
+      # TODO(maze): bin_poses: [x, y, yaw_deg, ...] # yaw = direction to face when placing; set on the maze map
+      bin_tag_ids: [30, 31, 32]                    # AprilTag 36h11 at each bin centre -> material (D20, 12-07)
+      bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
-      bin_check_distance: 0.40  # m: read a bin's tag from its front, this far from its centre, facing it
+      bin_check_distance: 0.50  # m: read a bin's tag from its front, this far from its centre, facing it. In
+                                # bin_look_pose the tag is 7 deg below the image centre here (0.40 m: 14.8 deg, and a
+                                # bin_poses error of 6 cm pushed it out of the 21 deg half view, F30; 2026-12-04)
+      bin_check_retry_extra: 0.10  # m farther on the F30 retry look (S17, L10)
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
       route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
-      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start
+      # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start (keep for the maze)
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
+      # An object that may have moved (docs/coverage-invalidation-design.md 3): the floor within this circle counts as
+      # not seen again (/coverage -1), so the camera looks there again. Provisional values, tune in sim / on the robot.
+      lost_radius_pick: 0.25     # C3: around its record (not found when looked at again before the grasp)
+      lost_radius_carry: 0.30    # G2: grip.lost_time 0.5 s x 0.26 m/s, plus rolling
+      carry_drop_x: 0.10         # G2: centre ahead of base_link (carry pose: object 0.08 m ahead, 0.29 m high, FK)
+      lost_radius_place: 0.30    # L5, L6: around the bin centre (bin_distance ahead)
+      lost_radius_put_down: 0.25 # put-down failed (X1, X4): around place.floor_x ahead
 
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
@@ -154,6 +173,34 @@ planning_master:
       footprint_half_width: 0.158
       footprint_margin: 0.02
       goal_seen_fraction: 0.6  # of the goal footprint on seen floor (its front half always)
+      goal_clearance: 0.178  # m: no wall or box this close to a goal's centre (the planner refuses it, 12-07)
+      visited_turn_deg: 45.0 # a visited goal blocks goals within skip_radius only when they face within this (12-07)
+      visited_advance: 0.10  # ... and stand less than this ahead of it along its heading (a deeper look is progress)
+      clear_margin: 0.01     # m around the footprint for straight moves (turn_clearance), walls and boxes only
+      # Views while driving use the polygon of the pose the arm is in: view_polygon in arm.observe_pose (= drive pose,
+      # empty-handed), the built-in drive_view (0.33-1.0 m ahead of the camera) in this pose (= carry pose); nothing
+      # between poses. joint2..joint4 within pose_tolerance [rad].
+      drive_view_pose: [0.0, -1.0, 0.7, 0.3]
+      pose_tolerance: 0.05
+
+    # Room to turn before a plan (docs/mission-flow.md "회전 여유", 2026-12-04): a recorded floor object closer than
+    # hypot(footprint_back, footprint_half_width) 0.263 + obstacle_radius 0.05 + margin = 0.333 m is swept when the
+    # robot turns on the spot (the LiDAR and MPPI do not see it). Drive straight first: forward if the way ahead is
+    # free, else (holding) back up and put the held object down behind (X4, once per object), else backward.
+    turn_clearance:
+      enabled: true
+      margin: 0.02           # m added to the footprint corner and the object radius
+      extra: 0.03            # m driven beyond the shortest move
+      max_forward: 0.40
+      max_backward: 0.50     # the way it came; also the back-up before a put-down behind (X1, X4)
+      # A plan refused this close to its start (m along the path) means the first turn sweeps a wall or a box where the
+      # robot stands: drive straight to where it can turn half a turn (forward first, then backward, up to the limits
+      # above) and plan the same goal again, at most twice per request (2026-12-07, turn_room_on_map).
+      start_collision: 0.30
+      # Refused farther along (z11: a short path to an object or a bin bends in a pocket and sweeps a wall or a box):
+      # once per request, check a straight approach instead (turn on the spot, straight to the pre-goal, turn, straight
+      # in) when it is at most this long and clear of walls, boxes and recorded objects (0 = off, 2026-12-07).
+      straight_approach_max: 0.8
 
     # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
     # changed on the planning/path-planner branch; change both together.
@@ -167,6 +214,7 @@ planning_master:
       follow_path_action: "/follow_path"
       backup_action: "/backup"
       spin_action: "/spin"                 # unstick (K6, P6)
+      drive_on_heading_action: "/drive_on_heading"   # forward for room to turn (turn_clearance)
       normal:                              # viewpoints, most of the way to objects and bins
         controller_id: "FollowPath"
         goal_checker_id: "general_goal_checker"
@@ -179,6 +227,7 @@ planning_master:
       retreat_distance: 0.20
       retreat_speed: 0.05                  # behavior_server backup.minimum_speed must be <= this
       unstick_angle: 0.6                   # rad, toward the freer side, the other side if Spin refuses
+      clear_speed: 0.10                    # m/s forward for room to turn (>= behavior_server drive_on_heading.minimum_speed)
       stuck:
         command_topic: "/cmd_vel_nav"      # controller_server output
         output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor

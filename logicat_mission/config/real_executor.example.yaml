@@ -1,0 +1,20 @@
+# Pick / place executor parameters for the real mission (logicat_executor ik_executor, docs/real-robot-test-guide.md F).
+#   cp src/logicat_mission/config/real_executor.example.yaml ~/real_executor.yaml    # outside the repository; edit there
+#   ros2 launch logicat_mission real.launch.py executor_params:=$HOME/real_executor.yaml ...
+# real.launch.py already passes grip_open / grip_closed / empty_margin as below; this file overrides it.
+ik_executor:
+  ros__parameters:
+    # Gripper (gripper_left_joint [m], command range -0.003 .. 0.0225). Keep in step with mission.yaml grip.*:
+    # grip_open must stay above grip.open_threshold (0.020), or an opened gripper reads as holding something.
+    grip_open: 0.0215
+    grip_closed: -0.003
+    empty_margin: 0.002          # closed + margin or less = nothing between the jaws
+    # MEASURE on your robot: tool tip height over the bin opening when placing [m]. 0.25 is a placeholder.
+    # Reach at x 0.25 m ends near 0.27 m; above that the executor pulls the release point up to 8 cm towards the
+    # robot (it can catch the bin's front rim, logicat_executor/README.md).
+    bin_release_z: 0.25
+    # Motion times [s] (code defaults). For the first runs on a new robot use the slow set from the guide F:
+    # move_time 4.0, segment_time 3.0, gripper_time 1.5 (a pick then still ends inside mission.yaml timeouts.pick 45 s).
+    move_time: 2.0               # joint-space move to the first waypoint
+    segment_time: 1.2            # one straight Cartesian segment
+    gripper_time: 1.0

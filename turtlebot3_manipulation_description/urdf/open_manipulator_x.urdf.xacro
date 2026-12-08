@@ -17,7 +17,7 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- arm_limits: [[lower, upper]] of joint1..4 [rad], per robot (turtlebot3_manipulation.urdf.xacro). -->
-  <xacro:macro name="open_manipulator_x" params="prefix gripper_linkage:=true arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-pi*0.3, pi*0.5], [-pi*0.57, pi*0.65]]}">
+  <xacro:macro name="open_manipulator_x" params="prefix gripper_linkage:=true arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [-pi*0.57, pi*0.65]]}">
     <link name="${prefix}link1">
       <visual>
         <origin xyz="0.012 0 0.036" rpy="0 0 2.013796647"/>

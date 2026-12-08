@@ -13,6 +13,11 @@ and plays everything around them, so no ros2_control or Nav2 is needed:
 Floor objects are not in /map (below the LiDAR); driving over one that was never recorded is counted as a bump.
 
     python3 mission_flow_world.py --scenario normal|corridor|hidden|swap|dynamic|miss|all [--timeout 600]
+    python3 mission_flow_world.py --scenario p3_random [--seed N] [--hold] [--why-tags]   (docs/sm-scenario-random.md)
+
+p3_random: the team maze with 5 boxes, a can / bottle / carton (standing or lying) and the bin materials drawn from
+the seed; the real arm settings (search sweeps at mission.yaml speed), picks assumed to succeed, places checked for
+the right bin only. sim/view_mission.py shows it in Isaac Sim (same ROS_DOMAIN_ID).
 
 Exits 0 when every scenario ends DONE with 3 placed and back home, 1 otherwise. Domain 88, localhost only.
 """
@@ -38,7 +43,7 @@ from controller_manager_msgs.srv import ListControllers, SwitchController
 from geometry_msgs.msg import Point, PoseStamped, TransformStamped
 from logicat_interfaces.action import Detect, ExecutePick, ExecutePlace
 from logicat_interfaces.msg import Detection, FaultCode, HwState, MissionEvent, MissionState
-from nav2_msgs.action import BackUp, ComputePathToPose, FollowPath, Spin
+from nav2_msgs.action import BackUp, ComputePathToPose, DriveOnHeading, FollowPath, Spin
 from nav2_msgs.srv import IsPathValid
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
@@ -54,6 +59,9 @@ from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
+# Gripper (gripper_left_joint, m) as on the robot: command range -0.003 .. 0.0225 (ros2_control xacro), closed = lower
+# limit, open = the IK executor's grip_open that real.launch.py gives (0.0215, above mission grip.open_threshold 0.020).
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
 REPO = HERE.parents[1]
 STATES = {0: 'WAIT', 1: 'SEARCH', 2: 'PATH_PLANNING', 3: 'PATH_TRACKING', 4: 'PICK', 5: 'PLACE', 6: 'FAULT', 7: 'DONE'}
 BIN_OF = {'can': 'can', 'bottle': 'plastic', 'carton': 'paper'}
@@ -106,18 +114,19 @@ WORLDS['arena'] = _arena()
 # Project 3 maze drawn from the plan (branch claude/map-239457, sim/assets/arena_p3/layout.yaml, maps/arena_p3):
 # 2.25 x 1.9 m, stubs I1 (south) and I2 (north), bins on the east wall with the opening to the west, the three
 # pickup spots of the plan for the objects, two standing 20.5 x 7 cm boxes. Same frame as the layout (offset 0).
-P3_DIR = REPO / '.claude/worktrees/map-239457/sim/assets/arena_p3'
+P3_DIR = REPO / 'sim/assets/arena_p3'
 
 
-def place_boxes(walls, size, keep_clear, reach, start, n, seed):
-    """n standing 20.5 x 7 cm boxes at random (fixed seed): off walls, keep_clear points and each other, and only
-    where the robot (inscribed radius + 2 cm) can still get from the start to every point of `reach`."""
+def place_boxes(walls, size, keep_clear, reach, start, n, seed, box=(0.205, 0.07), clear=INSCRIBED + 0.02, near=0.24):
+    """n standing boxes (footprint `box` = long x short side, default 20.5 x 7 cm) at random (fixed seed): off walls,
+    keep_clear points and each other, and only where the robot (a disc of radius `clear`, default inscribed radius
+    + 2 cm) can still get from the start to within `near` of every point of `reach`."""
     import random
     rng = random.Random(seed)
     nx, ny = int(math.ceil(size[0] / RES)), int(math.ceil(size[1] / RES))
 
     def connected(rects):
-        r = INSCRIBED + 0.02
+        r = clear
         n_ = int(math.ceil(r / RES))
         blocked = bytearray(nx * ny)
         for cy in range(ny):
@@ -138,14 +147,16 @@ def place_boxes(walls, size, keep_clear, reach, start, n, seed):
                 if 0 <= c[0] < nx and 0 <= c[1] < ny and c not in seen and not blocked[c[1] * nx + c[0]]:
                     seen.add(c)
                     todo.append(c)
+        k = int(near / RES)
         return all(any((int((px + ddx * RES) // RES), int((py + ddy * RES) // RES)) in seen
-                       for ddx in range(-8, 9) for ddy in range(-8, 9)) for px, py in reach)
+                       for ddx in range(-k, k + 1) for ddy in range(-k, k + 1))
+                   for px, py in reach)
     boxes = []
     for _ in range(2000):
         if len(boxes) == n:
             break
         cx, cy = rng.uniform(0.25, size[0] - 0.35), rng.uniform(0.25, size[1] - 0.25)
-        hx, hy = (0.1025, 0.035) if rng.random() < 0.5 else (0.035, 0.1025)
+        hx, hy = (box[0] / 2, box[1] / 2) if rng.random() < 0.5 else (box[1] / 2, box[0] / 2)
         b = (cx - hx, cy - hy, cx + hx, cy + hy)
 
         def gap(r, x, y):   # distance from a point to a rectangle
@@ -160,20 +171,22 @@ def place_boxes(walls, size, keep_clear, reach, start, n, seed):
     return boxes
 
 
-def _p3(seed, objects=None):
+def _p3(seed, objects=None, box=(0.205, 0.07), box_h=0.205, tags=(0, 1, 2), materials=('can', 'plastic', 'paper'),
+        clear=INSCRIBED + 0.02, near=0.24, check=0.40):
     seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
            ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
     walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
              for a, b in seg]
-    bins = [('can', 0, 2.217, 0.50, 0.0), ('plastic', 1, 2.217, 1.00, 0.0), ('paper', 2, 2.217, 1.50, 0.0)]
+    bins = [(m, t, 2.217, y, 0.0) for m, t, y in zip(materials, tags, (0.50, 1.00, 1.50))]   # east wall, opening west
     objects = objects or [('can', 0.80, 0.95, 0.13), ('bottle', 1.15, 1.43, 0.18), ('carton', 1.35, 0.79, 0.12)]
     route = [(1.05, 0.62, 30.0), (1.30, 1.15, 0.0), (1.72, 1.00, 0.0)]
     start = (0.55, 0.55, 0.0)
-    fronts = [(b[2] - 0.40, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
+    fronts = [(b[2] - check, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
     keep = ([(o[1], o[2], 0.30) for o in objects] + [(x, y, 0.30) for x, y in fronts] +
             [(b[2], b[3], 0.35) for b in bins] + [(start[0], start[1], 0.40)] + [(r[0], r[1], 0.30) for r in route])
-    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, 5, seed)
-    return dict(walls=walls + boxes, boxes=boxes, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
+    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, 5, seed, box,
+                        clear, near)
+    return dict(walls=walls + boxes, boxes=boxes, box_h=box_h, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
                 draw_bins=False, bin_size=(0.196, 0.246), bins=bins, objects=objects, route=route, start=start)
 
 
@@ -185,6 +198,56 @@ WORLDS['p3_hidden'] = _p3('p3_hidden', [('can', 0.80, 0.95, 0.13), ('bottle', 0.
                                          ('carton', 1.35, 0.79, 0.12)])
 WORLDS['dynamic'] = dict(WORLDS['normal'], dynamic=(1.30, 0.72, 1.505, 0.79, 1.2))  # box appears on the 2nd drive, 0.3 s in
 WORLDS['miss'] = dict(WORLDS['normal'], miss=True)
+
+# ---- p3_random: state machine flow on a random layout of the team maze (docs/sm-scenario-random.md) --------------
+# Boxes 21 x 21 x 7 cm standing on a 21 x 7 face (footprint 0.21 x 0.07 m, 0.21 m tall: the LiDAR sees them),
+# one can / bottle / milk carton each, standing or lying, the bins' AprilTags 30 / 31 / 32 (mission-flow.md).
+# Object sizes from the prop USDs in sim/assets: standing height, lying height (thickness) [m].
+OBJ_SIZE = {'can': (0.133, 0.054), 'bottle': (0.170, 0.053), 'carton': (0.115, 0.036)}
+TAG_OF = {'can': 30, 'plastic': 31, 'paper': 32}   # bin AprilTag (tag36h11) id per material
+POSTURE_STANDING, POSTURE_LYING = 1, 2   # FloorObject.POSTURE_*
+TURN_R = math.hypot(FOOT[0], FOOT[2])    # 0.263 m: the footprint turning on the spot (circumscribed radius)
+BIN_CHECK = float(yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').read_text())['planning_master'][
+    'ros__parameters']['target_planner']['bin_check_distance'])   # tag reading spot in front of a bin (kept clear)
+
+
+def _p3_random(seed):
+    """Objects first (off walls, bins and their fronts, the start and the viewpoints, apart), then the 5 boxes kept
+    0.30 m off them and placed only where the robot can still reach every object and bin front from the start.
+    The same seed gives the same layout; a layout that cannot take 5 boxes is drawn again."""
+    import random
+    rng = random.Random(seed)
+    materials = ['can', 'plastic', 'paper']
+    rng.shuffle(materials)            # bin slots south -> north; only their AprilTags tell them apart
+    kw = dict(box=(0.21, 0.07), box_h=0.21, tags=tuple(TAG_OF[m] for m in materials), materials=tuple(materials),
+              clear=TURN_R + 0.02, near=0.35, check=BIN_CHECK)
+    base = _p3(f'p3_random_{seed}_probe', **kw)   # walls, bins, route
+    walls = base['walls'][:6]
+    bins, route, start = base['bins'], base['route'], base['start']
+    fronts = [(b[2] - BIN_CHECK, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]
+
+    def gap(r, x, y):
+        return math.hypot(max(r[0] - x, 0, x - r[2]), max(r[1] - y, 0, y - r[3]))
+    for attempt in range(50):
+        objects = []
+        for cls in ('can', 'bottle', 'carton'):
+            for _ in range(5000):
+                x, y = rng.uniform(0.25, 2.15), rng.uniform(0.25, 1.75)
+                if (any(gap(w, x, y) < 0.20 for w in walls) or any(math.hypot(x - b[2], y - b[3]) < 0.35 for b in bins)
+                        or any(math.hypot(x - fx, y - fy) < 0.30 for fx, fy in fronts)
+                        or math.hypot(x - start[0], y - start[1]) < 0.40
+                        or any(math.hypot(x - r[0], y - r[1]) < 0.25 for r in route)
+                        or any(math.hypot(x - o[1], y - o[2]) < 0.30 for o in objects)):
+                    continue
+                lying = rng.random() < 0.5
+                h = OBJ_SIZE[cls][1 if lying else 0]
+                objects.append((cls, round(x, 3), round(y, 3), h, POSTURE_LYING if lying else POSTURE_STANDING,
+                                round(rng.uniform(0.0, 180.0), 1) if lying else 0.0))
+                break
+        spec = _p3(f'p3_random_{seed}_{attempt}', objects, **kw)
+        if len(objects) == 3 and len(spec['boxes']) == 5:
+            return dict(spec, real_arm=True, assume_grasp=True, seed=seed)
+    raise RuntimeError(f'seed {seed}: no layout with 3 objects and 5 boxes')
 
 
 def yaw_q(yaw):
@@ -209,15 +272,19 @@ class World(Node):
         sx, sy, syaw = spec.get('start', (0.30, 0.30, 0.0))
         self.pose = [sx, sy, math.radians(syaw)]
         self.twist = (0.0, 0.0)
-        self.objects = {f'o{i}': dict(cls=c, x=x, y=y, h=h, state='floor')
-                        for i, (c, x, y, h) in enumerate(spec['objects'])}
+        self.objects = {f'o{i}': dict(cls=o[0], x=o[1], y=o[2], h=o[3], posture=o[4] if len(o) > 4 else 0,
+                                      yaw=math.radians(o[5]) if len(o) > 5 else 0.0, state='floor')
+                        for i, o in enumerate(spec['objects'])}
         self.walls = list(spec['walls'])
         self.dynamic = None              # (x0, y0, x1, y1) once the box has appeared (LiDAR sees it, map does not)
         self.held, self.bumped, self.missed = None, set(), set()
         self.floor_obstacles = []        # /floor_objects/obstacles points (map)
-        self.joints = {'joint1': 0.0, 'joint2': -1.0, 'joint3': 0.7, 'joint4': 0.3, 'gripper_left_joint': -0.010}
+        drive = yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').read_text())[
+            'planning_master']['ros__parameters']['arm']['drive_pose']   # where the real arm is after bringup
+        self.joints = dict(zip(('joint1', 'joint2', 'joint3', 'joint4'), map(float, drive)), gripper_left_joint=GRIP_CLOSED)
         self.follow_goal = 0
         self.drives = 0
+        self.motion = 'idle'   # WORLD_DEBUG: what moves the robot now
         self.events, self.mission, self.hw = [], None, None
         cb = ReentrantCallbackGroup()
         w, h = spec.get('size', (2.0, 2.3))
@@ -250,6 +317,8 @@ class World(Node):
         ActionServer(self, BackUp, '/backup', self.backup, callback_group=cb,
                      cancel_callback=lambda g: CancelResponse.ACCEPT)
         ActionServer(self, Spin, '/spin', self.spin, callback_group=cb, cancel_callback=lambda g: CancelResponse.ACCEPT)
+        ActionServer(self, DriveOnHeading, '/drive_on_heading', self.drive_on_heading, callback_group=cb,
+                     cancel_callback=lambda g: CancelResponse.ACCEPT)
         ActionServer(self, Detect, '/detect', self.detect, callback_group=cb,
                      cancel_callback=lambda g: CancelResponse.ACCEPT)
         ActionServer(self, ExecutePick, '/execute_pick', self.execute_pick, callback_group=cb,
@@ -316,6 +385,28 @@ class World(Node):
             fx += RES / 2
         return False
 
+    def footprint_hit_info(self, x, y, yaw, objects=True):
+        """WORLD_DEBUG: the first footprint point that footprint_hits would stop at, and what it hits."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        fx = FOOT[0]
+        while fx <= FOOT[1] + 1e-9:
+            fy = -FOOT[2]
+            while fy <= FOOT[2] + 1e-9:
+                px, py = x + c * fx - s * fy, y + s * fx + c * fy
+                if self.occupied(px, py):
+                    return f'map cell at ({px:.2f}, {py:.2f}) (footprint {fx:+.2f}, {fy:+.2f})'
+                near = [(ox, oy) for ox, oy in self.floor_obstacles if math.hypot(ox - px, oy - py) < 0.02]
+                if objects and near:
+                    held = self.objects.get(self.held) if self.held else None
+                    tag = (' = the held object\'s old spot' if held and
+                           math.hypot(near[0][0] - held.get('x0', held['x']), near[0][1] - held.get('y0', held['y'])) < 0.06
+                           else '')
+                    return (f'floor obstacle point ({near[0][0]:.2f}, {near[0][1]:.2f}){tag} '
+                            f'(footprint {fx:+.2f}, {fy:+.2f})')
+                fy += RES / 2
+            fx += RES / 2
+        return 'nothing'
+
     def publish_map(self):
         m = OccupancyGrid()
         m.header.frame_id = 'map'
@@ -367,8 +458,10 @@ class World(Node):
         with self.lock:
             msg = dict(scenario=self.name, arena=bool(self.spec.get('arena') or self.spec.get('arena_usd')),
                        offset=list(ARENA_OFFSET) if self.spec.get('arena') else [0.0, 0.0],
-                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], h=o['h'], state=o['state'])
+                       objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], h=o['h'], state=o['state'],
+                                     posture=o['posture'], yaw=math.degrees(o['yaw']))
                                 for o in self.objects.values()],
+                       box_h=self.spec.get('box_h', 0.205),
                        bins=[dict(cls=b[0], tag=b[1], x=b[2], y=b[3], yaw=b[4], tag_xy=list(self.tag_point(b)))
                              for b in self.bins],
                        bin_size=list(self.spec.get('bin_size', (0.2, 0.2))), draw_bins=self.spec.get('draw_bins', True),
@@ -413,14 +506,17 @@ class World(Node):
         x, y, yaw = self.pose
         c, s = math.cos(yaw), math.sin(yaw)
         for k, o in self.objects.items():
-            if o['state'] != 'floor' or k in self.bumped:
+            if o['state'] != 'floor' or (k, self.recorded(o)) in self.bumped:
                 continue
             dx, dy = o['x'] - x, o['y'] - y
             fx, fy = c * dx + s * dy, -s * dx + c * dy
             if FOOT[0] - 0.02 < fx < FOOT[1] + 0.02 and abs(fy) < FOOT[2] + 0.02:   # object centre 3 cm inside
-                self.bumped.add(k)
+                self.bumped.add((k, self.recorded(o)))   # once before it is recorded, once after
                 print(f'  !! drove into {o["cls"]} at ({o["x"]:.2f}, {o["y"]:.2f}) before it was recorded'
                       if not self.recorded(o) else f'  !! drove into recorded {o["cls"]}', flush=True)
+                if os.environ.get('WORLD_DEBUG'):
+                    print(f'  .. robot ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg), v {self.twist[0]:.2f} '
+                          f'w {self.twist[1]:.2f}, {self.motion}; object at {fx:+.2f} ahead, {fy:+.2f} left', flush=True)
 
     def recorded(self, o):
         return any(math.hypot(px - o['x'], py - o['y']) < 0.08 for px, py in self.floor_obstacles)
@@ -521,6 +617,9 @@ class World(Node):
         object or a bin come with mission_node's straight-in segment, so the planned goal is outside the inflation."""
         gx, gy, gyaw = goal
         if self.footprint_hits(gx, gy, gyaw):
+            if os.environ.get('WORLD_DEBUG'):
+                print(f'  .. plan ({need:.2f}): goal ({gx:.2f}, {gy:.2f}, {math.degrees(gyaw):.0f} deg) footprint hits '
+                      f'{self.footprint_hit_info(gx, gy, gyaw)}', flush=True)
             return None
         dist = self.clearance()
         s = (int(start[0] // RES), int(start[1] // RES))
@@ -535,6 +634,9 @@ class World(Node):
                     or math.hypot(c[0] - s[0], c[1] - s[1]) * RES <= 0.12)
 
         if not ok(t):
+            if os.environ.get('WORLD_DEBUG'):
+                print(f'  .. plan ({need:.2f}): goal cell ({gx:.2f}, {gy:.2f}) closer than {need:.2f} m to an obstacle '
+                      f'({dist[t[1] * self.nx + t[0]]:.2f})', flush=True)
             return None
 
         def cost(c):
@@ -555,6 +657,9 @@ class World(Node):
                         g[n], parent[n] = ng, c
                         heapq.heappush(openq, (ng + math.hypot(n[0] - t[0], n[1] - t[1]) * RES, n))
         if t not in parent:
+            if os.environ.get('WORLD_DEBUG'):
+                print(f'  .. plan ({need:.2f}): no cell path from ({start[0]:.2f}, {start[1]:.2f}) to ({gx:.2f}, {gy:.2f}), '
+                      f'{len(parent)} cells reached', flush=True)
             return None
         cells, c = [], t
         while c is not None:
@@ -624,7 +729,8 @@ class World(Node):
                 res.invalid_pose_indices = [i]
                 if os.environ.get('WORLD_DEBUG'):
                     print(f'  .. path invalid at pose {i}/{len(poses)} ({p.position.x:.2f}, {p.position.y:.2f}, '
-                          f'{math.degrees(q_yaw(p.orientation)):.0f} deg)', flush=True)
+                          f'{math.degrees(q_yaw(p.orientation)):.0f} deg), robot yaw {math.degrees(self.pose[2]):.0f}: '
+                          f'{self.footprint_hit_info(p.position.x, p.position.y, q_yaw(p.orientation))}', flush=True)
                 break
         return res
 
@@ -648,6 +754,8 @@ class World(Node):
         poses = [(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation)) for p in gh.request.path.poses]
         approach = gh.request.controller_id == 'Approach'
         self.maybe_spawn_dynamic(poses, approach)
+        self.motion = f'follow_path {len(poses)} poses from ({poses[0][0]:.2f}, {poses[0][1]:.2f}) to ' \
+            f'({poses[-1][0]:.2f}, {poses[-1][1]:.2f}, {math.degrees(poses[-1][2]):.0f} deg)'
         vmax, look, dt = (0.06 if approach else 0.20), 0.15, 0.05
         superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
         near = 0
@@ -684,7 +792,7 @@ class World(Node):
             tgt = next(((px, py) for px, py, _ in poses[near:] if math.hypot(px - x, py - y) >= look), (gx, gy))
             alpha = math.atan2(math.sin(math.atan2(tgt[1] - y, tgt[0] - x) - yaw), math.cos(math.atan2(tgt[1] - y, tgt[0] - x) - yaw))
             if abs(alpha) > math.radians(45):
-                v, w = 0.0, math.copysign(TURN, alpha)
+                v, w = 0.0, math.copysign(TURN, alpha)   # rotation shim: turn on the spot
             else:
                 v = min(vmax, 0.02 + remaining)
                 w = max(-TURN, min(TURN, 2.0 * v * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
@@ -711,15 +819,34 @@ class World(Node):
             gh.abort()
         return result
 
-    def backup(self, gh):
-        d = abs(gh.request.target.x)
+    def straight(self, gh, d, result):
+        """BackUp (d < 0) / DriveOnHeading (d > 0) like Nav2's check on the local costmap (walls, boxes, recorded
+        floor objects): the footprint at the end, and for a move longer than the footprint also every 0.15 m from
+        one footprint length on (the poses between that no longer overlap the start)."""
         with self.lock:
             x, y, yaw = self.pose
-        tx, ty = x - d * math.cos(yaw), y - d * math.sin(yaw)
-        if self.footprint_hits(tx, ty, yaw, objects=True):
-            return self.finish(gh, BackUp.Result())
-        ok = self.drive_to(tx, ty, yaw, lambda: gh.is_cancel_requested, speed=max(gh.request.speed, 0.03))
-        return self.finish(gh, BackUp.Result()) if not ok else (gh.succeed() or BackUp.Result())
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        checks, s = [abs(d)], FOOT[1] - FOOT[0]
+        while s < abs(d):
+            checks.append(s)
+            s += 0.15
+        for s in checks:
+            tx, ty = x + math.copysign(s, d) * c, y + math.copysign(s, d) * s_
+            if self.footprint_hits(tx, ty, yaw, objects=True):
+                if os.environ.get('WORLD_DEBUG'):
+                    print(f'  .. {"backup" if d < 0 else "drive_on_heading"} {abs(d):.2f} m from ({x:.2f}, {y:.2f}, '
+                          f'{math.degrees(yaw):.0f} deg) refused: {self.footprint_hit_info(tx, ty, yaw)}', flush=True)
+                return self.finish(gh, result)
+        self.motion = f'{"backup" if d < 0 else "drive_on_heading"} {abs(d):.2f} m'
+        ok = self.drive_to(x + d * c, y + d * s_, yaw, lambda: gh.is_cancel_requested,
+                           speed=max(gh.request.speed, 0.03))
+        return self.finish(gh, result) if not ok else (gh.succeed() or result)
+
+    def backup(self, gh):
+        return self.straight(gh, -abs(gh.request.target.x), BackUp.Result())
+
+    def drive_on_heading(self, gh):
+        return self.straight(gh, abs(gh.request.target.x), DriveOnHeading.Result())
 
     def spin(self, gh):
         with self.lock:
@@ -728,6 +855,7 @@ class World(Node):
         for k in range(1, 9):   # the footprint sweeps: check a few intermediate yaws
             if self.footprint_hits(x, y, yaw + gh.request.target_yaw * k / 8, objects=False):
                 return self.finish(gh, Spin.Result())
+        self.motion = f'spin {math.degrees(gh.request.target_yaw):.0f} deg'
         ok = self.drive_to(x, y, target, lambda: gh.is_cancel_requested)
         return self.finish(gh, Spin.Result()) if not ok else (gh.succeed() or Spin.Result())
 
@@ -762,12 +890,19 @@ class World(Node):
         n = rot(q, (0.0, 0.0, 1.0), inverse=True)
         res.floor_plane = [float(n[0]), float(n[1]), float(n[2]), float(t.z)]
         res.floor_valid = True
+        fwd = rot(q, (0.0, 0.0, 1.0))
+        heading = math.atan2(fwd[1], fwd[0])   # camera forward projected on the floor
         for o in self.objects.values():
             if o['state'] != 'floor':
                 continue
             p = self.visible(q, t, o['x'], o['y'], 0.0)
             if p is not None:
+                yaw = 0.0
+                if o['posture'] == POSTURE_LYING:   # long axis, counterclockwise from the camera heading, (-90, 90]
+                    yaw = math.atan2(math.sin(o['yaw'] - heading), math.cos(o['yaw'] - heading))
+                    yaw = yaw - math.pi if yaw > math.pi / 2 else yaw + math.pi if yaw <= -math.pi / 2 else yaw
                 res.detections.append(Detection(object_class=o['cls'], position=Point(x=p[0], y=p[1], z=p[2]),
+                                                posture=int(o['posture']), yaw=float(yaw),
                                                 height=float(o['h']), confidence=0.9))
         if gh.request.detect_bins:
             for b in self.bins:
@@ -787,6 +922,23 @@ class World(Node):
                     pf = rot(q, (tx - t.x, ty - t.y, -t.z), inverse=True)   # floor point below the tag
                     res.detections.append(Detection(object_class='bin_tag', tag_id=tag,
                                                     position=Point(x=pf[0], y=pf[1], z=pf[2]), confidence=0.9))
+                    if self.spec.get('why_tags'):
+                        print(f'  .. tag {tag} ({cls}) read', flush=True)
+                elif self.spec.get('why_tags') and math.hypot(tx - t.x, ty - t.y) <= TAG_RANGE + 0.2:
+                    c = rot(q, (tx - t.x, ty - t.y, TAG_Z - t.z), inverse=True)
+                    right, below = (math.degrees(math.atan2(c[0], c[2])), math.degrees(math.atan2(c[1], c[2])))
+                    why = ('behind the camera' if c[2] <= 0.05 else
+                           f'out of the image (limits {math.degrees(HFOV):.1f} / {math.degrees(VFOV):.1f})'
+                           if abs(right) > math.degrees(HFOV) or abs(below) > math.degrees(VFOV) else
+                           'under the gripper jaw (right > 8.6, below > 0.9)' if p is None and right > 8.6 and below > 0.9 else
+                           'behind a wall or box' if p is None else
+                           f'too far (> {TAG_RANGE} m)' if math.hypot(tx - t.x, ty - t.y) > TAG_RANGE else
+                           'seen from behind' if (t.x - tx) * fc + (t.y - ty) * fs >= 0 else
+                           'not in front of the camera heading (> 15 deg)' if off_axis > math.radians(15) else
+                           'not in front of the bin (> 25 deg)')
+                    print(f'  .. tag {tag} ({cls}) not read: {why}; at {math.hypot(tx - t.x, ty - t.y):.2f} m, '
+                          f'{right:+.1f} deg right, {below:+.1f} deg below, off axis {math.degrees(off_axis):.0f}, '
+                          f'off face {math.degrees(off_face):.0f} deg', flush=True)
         gh.succeed()
         return res
 
@@ -891,20 +1043,24 @@ class World(Node):
         o = self.objects[k]
         gz = float(gh.request.grasp_height) or 0.7 * o['h']
         bx, by = pose.position.x, pose.position.y
-        ok = (self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled) and
+        ok = (self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled) and
               self.reach(bx, by, gz + 0.06, 1.6, cancelled) and self.reach(bx, by, gz, 1.0, cancelled))
+        if not ok and self.spec.get('assume_grasp') and not cancelled():
+            print(f'  .. grasp pose out of IK reach, picked anyway (assume_grasp)', flush=True)
+            ok = True
         if not ok:
             res.fault = FaultCode(code='F20', detail='cannot reach the grasp pose')
             gh.succeed()
             return res
         if self.spec.get('miss') and k not in self.missed:
             self.missed.add(k)
-            self.move_arm({'gripper_left_joint': -0.010}, 0.5, cancelled)   # closes on nothing
+            self.move_arm({'gripper_left_joint': GRIP_CLOSED}, 0.5, cancelled)   # closes on nothing
             self.reach(bx, by, gz + 0.06, 0.8, cancelled)
             res.fault = FaultCode(code='F21', detail='missed (scenario)')
         else:
             self.move_arm({'gripper_left_joint': 0.0}, 0.5, cancelled)     # the jaws stop on the object
             o['state'] = 'held'
+            o['x0'], o['y0'] = o['x'], o['y']                                 # where it lay (WORLD_DEBUG)
             self.held = k
             self.reach(bx, by, gz + 0.08, 1.0, cancelled)                    # lift
             res.success = True
@@ -925,7 +1081,7 @@ class World(Node):
         if gh.request.bin_class == 'floor':   # set it down on the floor, open, lift
             gz = 0.7 * o['h']
             self.reach(px, py, gz + 0.06, 1.4, cancelled) and self.reach(px, py, gz, 0.8, cancelled)
-            self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+            self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled)
             x, y = self.to_map(pose)
             o.update(x=x, y=y, state='floor')
             self.held = None
@@ -949,7 +1105,7 @@ class World(Node):
                 break
         if reach_to:
             self.reach(reach_to[0], reach_to[1], 0.26, 1.6, cancelled)
-        self.move_arm({'gripper_left_joint': 0.019}, 0.5, cancelled)
+        self.move_arm({'gripper_left_joint': GRIP_OPEN}, 0.5, cancelled)
         o.update(x=near[2], y=near[3], state='placed')   # it drops into the bin
         self.held = None
         res.success = True
@@ -967,25 +1123,48 @@ class World(Node):
 def mission_overrides(spec, path):
     vp = [v for x, y, a in spec['route'] for v in (float(x), float(y), float(a))]
     bins = [v for b in spec.get('bins', BINS) for v in (b[2] + 0.06, b[3] - 0.05, b[4])]   # approximate, 8 cm off
+    bins_ = sorted(spec.get('bins', BINS), key=lambda b: b[1])   # tag table by id (30 can, 31 plastic, 32 paper), not by slot
     o = {
         'hardware_state_machine': {'ros__parameters': {
             'watch': ['/odom:nav_msgs/msg/Odometry', '/joint_states:sensor_msgs/msg/JointState'],
             'battery': {'enabled': False},
-            'cancel_actions': ['/follow_path', '/compute_path_to_pose', '/backup', '/spin', '/detect',
-                               '/execute_pick', '/execute_place', '/arm_controller/follow_joint_trajectory',
+            'cancel_actions': ['/follow_path', '/compute_path_to_pose', '/backup', '/spin', '/drive_on_heading',
+                               '/detect', '/execute_pick', '/execute_place', '/arm_controller/follow_joint_trajectory',
                                '/gripper_controller/follow_joint_trajectory']}},
         'planning_master': {'ros__parameters': {
             'arm': {'speed': 4.0, 'min_duration': 0.3},
             'search': {'settle': 0.1},
-            'target_planner': {'viewpoints': vp, 'bin_poses': bins, 'bin_tag_ids': [0, 1, 2],
-                               'bin_tag_classes': ['can', 'plastic', 'paper']},
+            'target_planner': {'viewpoints': vp, 'bin_poses': bins, 'bin_tag_ids': [int(b[1]) for b in bins_],
+                               'bin_tag_classes': [b[0] for b in bins_]},
         }},
     }
+    if spec.get('real_arm'):   # mission.yaml arm.speed / min_duration and search.settle
+        del o['planning_master']['ros__parameters']['arm'], o['planning_master']['ros__parameters']['search']
+    if spec.get('bin_check_distance'):   # --bin-check-distance: try another tag reading distance
+        o['planning_master']['ros__parameters']['target_planner']['bin_check_distance'] = float(spec['bin_check_distance'])
+    if spec.get('no_turn_room'):   # --no-turn-room: the old behaviour, to compare
+        o['planning_master']['ros__parameters']['turn_clearance'] = {'enabled': False}
+    if spec.get('no_approach_turn'):   # --no-approach-turn: approach variants as given, to compare
+        o['planning_master']['ros__parameters']['target_planner']['approach_turn_deg'] = 0.0
     path.write_text(yaml.safe_dump(o))
 
 
-def run(name, timeout, ws_env):
-    spec = WORLDS[name]
+def describe(spec):
+    """Layout lines for the terminal (p3_random)."""
+    names = {POSTURE_STANDING: 'standing', POSTURE_LYING: 'lying'}
+    print(f"  seed {spec.get('seed')}, start {spec['start']}", flush=True)
+    for i, b in enumerate(spec['bins']):
+        print(f'  bin {i} ({b[2]:.2f}, {b[3]:.2f}): {b[0]}, AprilTag {b[1]}', flush=True)
+    for o in spec['objects']:
+        print(f"  object {o[0]:6s} ({o[1]:.2f}, {o[2]:.2f}) {names.get(o[4] if len(o) > 4 else 0, '?')}"
+              + (f', long axis {o[5]:.0f} deg' if len(o) > 5 and o[4] == POSTURE_LYING else ''), flush=True)
+    for i, b in enumerate(spec.get('boxes', [])):
+        print(f'  box {i} centre ({(b[0] + b[2]) / 2:.2f}, {(b[1] + b[3]) / 2:.2f}), '
+              f'{b[2] - b[0]:.2f} x {b[3] - b[1]:.2f} m, {spec.get("box_h", 0.205):.2f} m tall', flush=True)
+
+
+def run(name, timeout, ws_env, spec=None, hold=False):
+    spec = spec or WORLDS[name]
     tmp = Path(tempfile.mkdtemp(prefix=f'mission_flow_{name}_'))
     mission_overrides(spec, tmp / 'overrides.yaml')
     urdf = subprocess.run(['xacro', str(REPO / 'turtlebot3_manipulation_description/urdf/turtlebot3_manipulation.urdf.xacro'),
@@ -1005,6 +1184,8 @@ def run(name, timeout, ws_env):
                                    str(tmp / 'overrides.yaml')], env=ws_env, stdout=open(tmp / 'mission.log', 'w'),
                                   stderr=subprocess.STDOUT, start_new_session=True))
     print(f'\n===== {name} (log {tmp}/mission.log)', flush=True)
+    if spec.get('seed') is not None:
+        describe(spec)
     result = dict(name=name, ok=False)
     try:
         end = time.time() + 30
@@ -1030,13 +1211,21 @@ def run(name, timeout, ws_env):
             x, y, _ = w.pose
         home = spec.get('start', (0.30, 0.30, 0.0))
         at_home = math.hypot(x - home[0], y - home[1]) < 0.1
-        unrecorded_bumps = len(w.bumped)
+        bumps = len(w.bumped)
+        swept = sum(rec for _, rec in w.bumped)   # recorded ones (finding 4: room to turn)
         result.update(ok=bool(m and m.state == MissionState.DONE and placed == 3 and at_home), placed=placed,
-                      state=STATES.get(m.state, '?') if m else '?', home=at_home, bumps=unrecorded_bumps,
+                      state=STATES.get(m.state, '?') if m else '?', home=at_home, bumps=bumps, swept=swept,
                       rows=list(w.events))
         print(f'  rows: {" ".join(w.events)}')
-        print(f'  final {result["state"]}, placed {placed}/3, back home {at_home}, drove into {unrecorded_bumps} '
-              f'object(s), line "{m.state_line if m else ""}"', flush=True)
+        print(f'  final {result["state"]}, placed {placed}/3, back home {at_home}, drove into {bumps} '
+              f'object(s) ({swept} recorded), line "{m.state_line if m else ""}"', flush=True)
+        if hold:   # keep the world (and the viewer's picture) until Ctrl+C
+            print('  --hold: world kept running, Ctrl+C to stop', flush=True)
+            try:
+                while True:
+                    time.sleep(1.0)
+            except KeyboardInterrupt:
+                pass
         return result
     finally:
         for p in procs:
@@ -1064,13 +1253,29 @@ EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corr
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--scenario', default='all', choices=['all', *WORLDS])   # 'all' leaves out NOT_PROVIDED
+    ap.add_argument('--scenario', default='all', choices=['all', *WORLDS, 'p3_random'])   # 'all' leaves out NOT_PROVIDED
     ap.add_argument('--timeout', type=float, default=600.0)
+    ap.add_argument('--seed', type=int, default=None, help='p3_random layout (default: a new random seed, printed)')
+    ap.add_argument('--hold', action='store_true', help='keep the world running after the end until Ctrl+C')
+    ap.add_argument('--why-tags', action='store_true', help='print why a bin tag within 0.8 m was not read')
+    ap.add_argument('--bin-check-distance', type=float, default=None,
+                    help='override target_planner.bin_check_distance [m] (default: mission.yaml)')
+    ap.add_argument('--no-turn-room', action='store_true',
+                    help='turn_clearance.enabled false: plan without making room to turn first (to compare)')
+    ap.add_argument('--no-approach-turn', action='store_true',
+                    help='target_planner.approach_turn_deg 0: approach headings not turned to fit the map (to compare)')
     a = ap.parse_args()
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
-    names = list(DEFAULT) if a.scenario == 'all' else [a.scenario]
-    results = [run(n, a.timeout, env) for n in names]
+    opts = dict(why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room,
+                no_approach_turn=a.no_approach_turn)
+    if a.scenario == 'p3_random':
+        import random
+        seed = a.seed if a.seed is not None else random.randrange(10000)
+        results = [run('p3_random', a.timeout, env, dict(_p3_random(seed), **opts), a.hold)]
+    else:
+        names = list(DEFAULT) if a.scenario == 'all' else [a.scenario]
+        results = [run(n, a.timeout, env, dict(WORLDS[n], **opts), a.hold) for n in names]
     print('\n===== summary')
     fails = 0
     for r in results:
@@ -1079,7 +1284,8 @@ def main():
         ok = r['ok'] and rows_ok
         fails += not ok
         print(f'{"PASS" if ok else "FAIL"} {r["name"]}: {r.get("state")}, placed {r.get("placed")}/3, home {r.get("home")}, '
-              f'drove into {r.get("bumps")}' + ('' if rows_ok else f', expected one of rows {want}'))
+              f'drove into {r.get("bumps")} ({r.get("swept")} recorded)' +
+              ('' if rows_ok else f', expected one of rows {want}'))
     return 1 if fails else 0
 
 

@@ -2,9 +2,13 @@
   <!-- Driving arm pose = the pose the real robot takes at bringup: the hardware driver moves the arm here
        after activation (arm_ready_positions; the OpenCR firmware stores no pose and only holds the arm
        where it is at power-on). Also the start pose of mock_components and Isaac (sim/scene.py ARM_READY).
-       joint1-4 [rad]. -->
-  <xacro:property name="arm_ready" value="${[0.0, -1.0, 0.7, 0.3]}"/>
-  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-pi*0.3, pi*0.5], [-pi*0.57, pi*0.65]]}">
+       joint1-4 [rad]. Since 2026-12-04 the team's observation pose (wrist D435 about 57 deg down, arm and
+       camera inside the chassis outline x -0.197..+0.077); before it was 0.0 -1.0 0.7 0.3 (camera 30 deg down).
+       URDF collision check: the straight ready <-> rest path comes no closer than the rest pose itself.
+       joint3 -1.072 needs joint3 lower -1.08 (robot:=team and, since 2026-12-07, robot:=mine; the OMX value
+       -0.3 pi = -0.942 would clip it). -->
+  <xacro:property name="arm_ready" value="${[0.0, -0.446, -1.072, 1.985]}"/>
+  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [-pi*0.57, pi*0.65]]}">
     <xacro:unless value="${use_sim}">
       <ros2_control name="${name}" type="system">
         <hardware>

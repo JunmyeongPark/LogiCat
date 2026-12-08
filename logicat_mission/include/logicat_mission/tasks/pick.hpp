@@ -1,7 +1,8 @@
 // pick: wait until the base stands still, look at the object again, check it can be picked, call the
 // ExecutePick server (SmolVLA or IK, docs 4.5), confirm with the gripper, move to the carry pose.
 // Result: Event PickResult
-//   stage Check:   reason NotFound / ClassUnknown / NotInReach (the object position is updated for C1)
+//   stage Check:   reason NotFound / ClassUnknown / NotInReach (the object position is updated for C1),
+//                  NoView (no floor plane or TF in the re-observation: the object was not checked, C13)
 //   stage Execute: success, or the executor's fault (F20, F21, H01/H02); success with an empty gripper is F21
 // or Error (server missing, base never still, arm failed).
 #pragma once

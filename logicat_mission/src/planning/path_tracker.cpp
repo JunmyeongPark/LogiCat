@@ -23,12 +23,14 @@ PathTrackerConfig read_config(rclcpp::Node & node)
   c.follow_path_action = node.declare_parameter("path_tracker.follow_path_action", c.follow_path_action);
   c.backup_action = node.declare_parameter("path_tracker.backup_action", c.backup_action);
   c.spin_action = node.declare_parameter("path_tracker.spin_action", c.spin_action);
+  c.drive_on_heading_action = node.declare_parameter("path_tracker.drive_on_heading_action", c.drive_on_heading_action);
   c.normal = declare_mode(node, "normal", c.normal);
   c.approach = declare_mode(node, "approach", c.approach);
   c.approach_distance = node.declare_parameter("path_tracker.approach_distance", c.approach_distance);
   c.retreat_distance = node.declare_parameter("path_tracker.retreat_distance", c.retreat_distance);
   c.retreat_speed = node.declare_parameter("path_tracker.retreat_speed", c.retreat_speed);
   c.unstick_angle = node.declare_parameter("path_tracker.unstick_angle", c.unstick_angle);
+  c.clear_speed = node.declare_parameter("path_tracker.clear_speed", c.clear_speed);
   c.command_topic = node.declare_parameter("path_tracker.stuck.command_topic", c.command_topic);
   c.output_topic = node.declare_parameter("path_tracker.stuck.output_topic", c.output_topic);
   c.stamped = node.declare_parameter("path_tracker.stuck.stamped", c.stamped);
@@ -50,7 +52,7 @@ bool moving(double v, double w) {return std::fabs(v) > 0.005 || std::fabs(w) > 0
 PathTracker::PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot)
 : node_(node), sink_(std::move(sink)), robot_(robot), config_(read_config(node)),
   follow_(node, config_.follow_path_action), backup_(node, config_.backup_action),
-  spin_(node, config_.spin_action),
+  spin_(node, config_.spin_action), drive_(node, config_.drive_on_heading_action),
   last_command_moving_(0, 0, node.get_clock()->get_clock_type()),
   last_output_moving_(0, 0, node.get_clock()->get_clock_type()),
   stuck_since_(0, 0, node.get_clock()->get_clock_type())
@@ -240,6 +242,7 @@ void PathTracker::cancel()
   follow_.cancel();
   backup_.cancel();
   spin_.cancel();
+  drive_.cancel();
 }
 
 void PathTracker::report(EventType type, TrackOutcome outcome, uint16_t nav2_error, const std::string & detail)
@@ -357,6 +360,42 @@ void PathTracker::turn_around(std::function<void(bool, const std::string &)> don
         [done](const std::string & why) {done(false, why);});
     };
   (*attempt)(M_PI, true);
+}
+
+void PathTracker::drive_straight(double distance, std::function<void(bool, const std::string &)> done)
+{
+  const double d = std::fabs(distance);
+  RCLCPP_INFO(node_.get_logger(), "room to turn: drive %s %.2f m", distance >= 0.0 ? "forward" : "backward", d);
+  const auto result = [done](auto code, uint16_t error, const std::string & msg) {
+      if (code == rclcpp_action::ResultCode::SUCCEEDED) {
+        done(true, "");
+      } else {
+        done(false, "refused or stopped (" + std::to_string(error) + " " + msg + ")");
+      }
+    };
+  if (distance >= 0.0) {
+    DriveOnHeading::Goal g;
+    g.target.x = d;
+    g.speed = static_cast<float>(config_.clear_speed);
+    g.time_allowance = rclcpp::Duration::from_seconds(3.0 * d / config_.clear_speed + 5.0);
+    drive_.send(
+      g,
+      [result](const ActionCall<DriveOnHeading>::Result & r) {
+        result(r.code, r.result ? r.result->error_code : 0, r.result ? r.result->error_msg : "");
+      },
+      [done](const std::string & why) {done(false, why);});
+    return;
+  }
+  BackUp::Goal g;
+  g.target.x = d;
+  g.speed = static_cast<float>(config_.retreat_speed);
+  g.time_allowance = rclcpp::Duration::from_seconds(3.0 * d / config_.retreat_speed + 5.0);
+  backup_.send(
+    g,
+    [result](const ActionCall<BackUp>::Result & r) {
+      result(r.code, r.result ? r.result->error_code : 0, r.result ? r.result->error_msg : "");
+    },
+    [done](const std::string & why) {done(false, why);});
 }
 
 void PathTracker::spin(double angle, bool retry_other_side, std::function<void()> done)

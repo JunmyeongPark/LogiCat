@@ -6,11 +6,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "logicat_interfaces/msg/floor_object.hpp"
 #include "logicat_interfaces/msg/recycle_bin.hpp"
+#include "logicat_mission/planning/lost_area.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
+#include "logicat_mission/planning/turn_clearance.hpp"
 #include "logicat_mission/state/mission_state_machine.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -42,14 +45,18 @@ public:
   virtual ~FrontierSource() = default;
   // Pose to scan from next (nearest frontier), or nothing when no frontier is left.
   virtual std::optional<Pose2D> next_frontier(const Pose2D & robot) const = 0;
-  // The goal could not be reached: do not offer frontiers near it again.
-  virtual void skip(const Pose2D & goal) = 0;
+  // Do not offer frontiers near this goal again: it could not be reached (P4) or it was visited (K4).
+  virtual void skip(const Pose2D & goal, FrontierSkip why) = 0;
   // Path on the SLAM map (walls and boxes only, floor objects ignored) from `from` to `to`, empty if none:
   // the objects lying on it are the ones that block the way (P9, X1).
   virtual std::vector<std::pair<double, double>> path_without_objects(const Pose2D &, const Pose2D &) const
   {
     return {};
   }
+  // A lost object may lie within this circle (map frame): its floor counts as not seen again (object_lost).
+  virtual void forget_seen(double /*x*/, double /*y*/, double /*radius*/, int32_t /*object_id*/) {}
+  // The object is recorded again: the floor forgotten for it needs no extra look.
+  virtual void object_found(int32_t /*object_id*/) {}
 };
 
 class TargetPlanner : public MissionQueries
@@ -66,6 +73,15 @@ public:
   // Returns false for a tag id without a material.
   bool confirm_bin_tag(int32_t tag_id, const Pose2D & tag);
   void set_frontier_source(FrontierSource * f) {frontiers_ = f;}
+  // Object approaches (goal_for): turn the heading up to approach_turn to where the footprint stays off walls and
+  // boxes from reach_x to reach_x + `lead` (path_planner.approach_lead) before the object (approach_heading).
+  void set_approach_check(PoseFree free, double lead)
+  {
+    approach_free_ = std::move(free);
+    approach_lead_ = lead;
+  }
+  // Footprint (and object radius) of the approach check: the heading keeps off the other recorded floor objects too.
+  void set_approach_footprint(const TurnClearanceParams & p) {approach_fp_ = p;}
   // Last path the tracker followed (blocking_object looks along it).
   void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
@@ -74,6 +90,9 @@ public:
   std::optional<FloorObject> object(int32_t id) const;
   std::optional<RecycleBin> bin(int32_t index) const;
   int32_t held_object() const {return held_;}
+  // Recorded objects lying on the floor where they were seen (not lost, picked, placed or held): the ones a turn on
+  // the spot could sweep (turn_clearance.hpp).
+  std::vector<ClearanceObject> floor_objects() const;
   // An object that blocks S1 because its class is unclear (F11), nearest first; -1 if none.
   int32_t unclear_object() const override;
   size_t objects_found() const;
@@ -95,6 +114,8 @@ public:
   bool gripper_holds_object() const override;
   void mark_unreachable(int32_t object_id, const std::string & why) override;
   void mark_detected(int32_t object_id) override;
+  // Forgets the coverage where the object may lie now (lost_area.hpp, target_planner.lost_*).
+  void object_lost(int32_t object_id, LostCause cause) override;
   void mark_picked(int32_t object_id) override;
   void mark_placed(int32_t object_id) override;
   void forget_bin(int32_t bin_index) override;
@@ -102,13 +123,15 @@ public:
   bool bins_confirmed() const override;
   Task bin_check_task() const override;
   void mark_bin_checked(int32_t bin_index) override {checked_bins_.insert(bin_index);}
+  void retry_bin_checks() override;
+  bool recheck_bin(int32_t bin_index) override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
   int32_t blocking_object(const Task & t, bool include_unpickable = false) const override;
   void mark_dropped(int32_t object_id) override;
   bool frontier_left() const override;
   Task frontier_task() const override;
-  void skip_frontier(const Task & t) override;
+  void skip_frontier(const Task & t, FrontierSkip why) override;
   void remember_home() override;
   bool home_known() const override {return home_.has_value();}
   Task home_task() const override;
@@ -123,6 +146,7 @@ private:
   double variant(uint8_t attempt) const;
   void publish_obstacles();
   void infer_last_bin();
+  void found_again(int32_t object_id);   // a lost object has a fresh position: not lost any more
 
   rclcpp::Node & node_;
   RobotState & robot_;
@@ -132,6 +156,10 @@ private:
   std::vector<bool> bin_valid_;
   std::vector<Pose2D> viewpoints_;
   std::vector<double> variants_;         // approach direction offsets [rad] by attempt
+  PoseFree approach_free_;               // set_approach_check
+  double approach_lead_{0.12};
+  TurnClearanceParams approach_fp_;      // set_approach_footprint
+  double approach_turn_{M_PI / 4.0};     // rad: farthest an approach heading is turned to fit (0 = off)
   int32_t next_id_{1};
   int32_t held_{-1};
   int32_t active_{-1};
@@ -141,17 +169,21 @@ private:
   double obstacle_radius_{0.05};
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
-  double bin_check_distance_{0.40};      // stand this far from a bin centre to read its tag, facing it
+  double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
   std::set<int32_t> checked_bins_;
+  double bin_check_retry_extra_{0.10};   // m farther from the bin on the F30 retry look (S17, L10)
+  bool bin_check_retry_{false};
   bool one_per_class_{true};
   double route_pick_detour_{0.5};
   double block_radius_{0.25};
   double block_detour_{0.3};
   double drop_x_{0.16};
+  LostAreaParams lost_area_;             // where a lost object may lie (object_lost)
   nav_msgs::msg::Path last_path_;
   std::map<int32_t, std::string> tag_classes_;  // AprilTag id -> bin material
   std::optional<Pose2D> home_;
   std::optional<Pose2D> home_param_;
+  bool home_pending_{false};             // no pose at the start: the first pose to come is the start
   FrontierSource * frontiers_{nullptr};
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacles_pub_;
   rclcpp::TimerBase::SharedPtr obstacles_timer_;

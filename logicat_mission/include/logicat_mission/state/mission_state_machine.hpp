@@ -30,6 +30,9 @@ public:
   virtual bool gripper_holds_object() const = 0;         // measured (D7)
   virtual void mark_unreachable(int32_t object_id, const std::string & why) = 0;
   virtual void mark_detected(int32_t object_id) = 0;     // moved, dropped or fell: position must be found again
+  // After mark_detected, when the object may now lie somewhere else: the floor around where it may be counts as not
+  // seen again, so the camera looks there again (coverage, frontier goals). Only for failures that can move an object.
+  virtual void object_lost(int32_t object_id, LostCause cause) = 0;
   virtual void mark_picked(int32_t object_id) = 0;
   virtual void mark_placed(int32_t object_id) = 0;
   virtual void forget_bin(int32_t bin_index) = 0;
@@ -40,6 +43,11 @@ public:
   // checked yet first; target_id -1 when every bin has its material.
   virtual Task bin_check_task() const = 0;
   virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
+  // F30 policy (b): the bin fronts are looked at once more, from farther (S17, L10); the checked ones count again.
+  virtual void retry_bin_checks() {}
+  // L10: read this bin's tag again from its front (its material is forgotten until then). False when the material
+  // does not come from a tag (bin_classes in the config): nothing to read again.
+  virtual bool recheck_bin(int32_t /*bin_index*/) {return false;}
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
   // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
   virtual Task on_route_object_task() const = 0;
@@ -51,7 +59,7 @@ public:
   virtual void mark_dropped(int32_t object_id) = 0;
   virtual bool frontier_left() const = 0;                // unexplored floor worth driving to
   virtual Task frontier_task() const = 0;                // SearchViewpoint with target_id -1
-  virtual void skip_frontier(const Task & t) = 0;        // unreachable or visited: do not offer it again
+  virtual void skip_frontier(const Task & t, FrontierSkip why) = 0;  // P4 / K4: do not offer it again
   virtual void remember_home() = 0;                      // start pose, called once at the first start
   virtual bool home_known() const = 0;
   virtual Task home_task() const = 0;
@@ -83,6 +91,10 @@ public:
   // (no matching row, or a result of an older request: rule 9.2.2-1).
   std::optional<Transition> handle(const Event & e);
 
+  // X4 allowed: holding a known object that was not put down to make room for a turn before (once per object, so
+  // putting it down and picking it up again cannot repeat). planning_master asks before it sends put_down.
+  bool may_put_down_to_turn() const;
+
 private:
   std::optional<Transition> go(uint8_t to, const std::string & row, const std::string & reason, bool cancel = false);
   std::optional<Transition> fault(
@@ -103,6 +115,8 @@ private:
   std::optional<Transition> decide(const std::string & row);
   void update_phase();
   std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);
+  // Bin tags still not read: one more bin-front look (S17, limits.bin_view_retries), else F30 (`row`, no recovery).
+  std::optional<Transition> bin_view_retry_or_f30(const std::string & row, const std::string & reason);
   std::optional<Transition> explore_or_home(const std::string & row, const std::string & reason);
 
   std::optional<Transition> handle_global(const Event & e);

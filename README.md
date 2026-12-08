@@ -8,7 +8,7 @@ TurtleBot3 Waffle Pi에 OpenMANIPULATOR-X, LDS-03(COIN-D4), 전방 RealSense D43
 
 ## 설치와 실습 순서
 
-1. [장치별 설치와 첫 실행](docs/install.md)에서 저장소를 클론하고 ROS 패키지 12개를 빌드합니다. 먼저 mock에서 팔을 움직여 제어 구성을 확인할 수 있습니다.
+1. [장치별 설치와 첫 실행](docs/install.md)에서 저장소를 클론하고 ROS 패키지 14개를 빌드합니다. 먼저 mock에서 팔을 움직여 제어 구성을 확인할 수 있습니다.
 2. [패키지 목록](docs/packages.md)에서 동봉한 ROS 패키지, 외부 의존성, GPU 선택 패키지 42개와 Python 환경을 확인합니다.
 3. [배포 체크포인트로 색상 집기 평가](docs/install.md#6-배포-체크포인트로-색상-집기-평가)를 실행하면 같은 배치에서 빨강·파랑 지시를 번갈아 시험합니다. Isaac Sim 6.1에서 미학습 위치 8회 모두 목표에 놓았고, 실물 조립·파지 성능은 별도 검증 대상입니다.
 
@@ -64,7 +64,7 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware robot
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0          # 공식 조립 로봇 (오프셋 0)
 ```
 
-D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 관절 영점 오프셋은 로봇마다 다르고, 실기 드라이버의 `joint_position_offsets`로 보정합니다. bringup 인자 `robot`으로 고릅니다. 기본값 `robot:=team`(팀원 로봇)은 joint1 모터가 90° 돌아가 있고 joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있어 `π/2 0 0 −0.733`을 씁니다. `robot:=mine`은 공식대로 조립된 로봇이라 `0 0 0 0`입니다(2026-12-03 확인: 접힌 팔이 차체 앞뒤 방향, 관측 자세 손목 영상이 오프셋 없는 FK와 맞음). 그 밖의 값은 xacro가 에러로 멈춥니다. 조립이 다르면 갈 수 있는 범위도 다르므로 관절 상하한도 같은 인자로 고릅니다(URDF limit과 ros2_control min/max 모두). `team`은 12-02 실측 범위 기준 joint1 ±1.52, joint2 −1.79~1.57, joint3 −1.08~1.57, joint4 −0.567~2.083 rad이고, `mine`은 기존 값(joint3 하한 −0.94라 관측 자세 joint3 −1.072가 범위 밖)입니다. `tools/camera_pose.py`, `tools/calibrate_zero.py`도 같은 `--robot` 인자를 받습니다. 관측 자세 등 관절값은 URDF 기하 기준이라 두 로봇에서 같습니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
+D435는 기본으로 손목 브라켓(`link5` → `wrist_bracket`, `project3_cameras:=true`)에 달리고, 차체에는 Pi 카메라가 붙습니다. 손목 구성의 관절 한계는 실물에서 잰 범위에 맞춰 joint1 ±1.52, joint4 −1.30~1.35 rad로 둡니다. 관절 영점 오프셋은 로봇마다 다르고, 실기 드라이버의 `joint_position_offsets`로 보정합니다. bringup 인자 `robot`으로 고릅니다. 기본값 `robot:=team`(팀원 로봇)은 joint1 모터가 90° 돌아가 있고 joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있어 `π/2 0 0 −0.733`을 씁니다. `robot:=mine`은 공식대로 조립된 로봇이라 `0 0 0 0`입니다(2026-12-03 확인: 접힌 팔이 차체 앞뒤 방향, 관측 자세 손목 영상이 오프셋 없는 FK와 맞음). 그 밖의 값은 xacro가 에러로 멈춥니다. 조립이 다르면 갈 수 있는 범위도 다르므로 관절 상하한도 같은 인자로 고릅니다(URDF limit과 ros2_control min/max 모두). `team`은 12-02 실측 범위 기준 joint1 ±1.52, joint2 −1.79~1.57, joint3 −1.08~1.57, joint4 −0.567~2.083 rad이고, `mine`은 기존 값에 joint3 하한만 team과 같은 −1.08입니다(OMX −0.94에서 넓혀 관측 자세 joint3 −1.072가 들어감, 2026-12-07). `tools/camera_pose.py`, `tools/calibrate_zero.py`도 같은 `--robot` 인자를 받습니다. 관측 자세 등 관절값은 URDF 기하 기준이라 두 로봇에서 같습니다. 예전 전면 마운트는 `project3_cameras:=false`로 쓰며, 이때 `camera_mount_xyz:="0.1061547 0 0.065"`와 `camera_mount_rpy:="0 0 0"`가 기본값입니다. 실기에서는 RealSense 드라이버가 카메라 내부 보정 TF를 발행합니다. 시뮬레이션은 URDF의 공칭 광학 프레임을 사용합니다.
 
 ## 주행과 조작
 
@@ -129,7 +129,7 @@ LiDAR와 바퀴 odom만으로 지도를 만들고(Cartographer), Nav2로 주행�
 | `--world src/sim/worlds/project3/usd/project3_layout.usda --start 0.55 0.55 0` | 프로젝트 3 공통 맵(4.4 × 6.3 m, 내부 벽 W1~W10)과 시작 구역 |
 | `--obstacle bypass` / `blocking` | 공통 맵의 장애물 상자(우회 가능 / 공간 3 입구 막음) |
 | `--no-cameras` | D435 렌더링을 끈다. LiDAR만 쓰는 실행에서 빠르다 |
-| `--arm-pose J1 J2 J3 J4 GRIPPER` | 팔 시작 자세. 기본값은 주행 자세(0, −1.0, 0.7, 0.3 rad, 그리퍼 −0.010 m). 실물을 bringup하면 드라이버가 팔을 이 자세(`arm_ready_positions`)로 옮긴다. 접힌 휴식 자세는 `0.0353 -2.0862 1.5171 0.6865 -0.010` |
+| `--arm-pose J1 J2 J3 J4 GRIPPER` | 팔 시작 자세. 기본값은 주행 자세(0, −0.446, −1.072, 1.985 rad = 관측 자세, 그리퍼 −0.010 m. 2026-12-04 전에는 0, −1.0, 0.7, 0.3). 실물을 bringup하면 드라이버가 팔을 이 자세(`arm_ready_positions`)로 옮긴다. 접힌 휴식 자세는 `0.0353 -2.0862 1.5171 0.6865 -0.010` |
 
 공통 맵 에셋은 `~/GIT/project3_isaac_assets /project3_isaac_assets`(2026-11-29판)에서 장면에 필요한 USD·텍스처와 README, 도면만 `sim/worlds/project3/`로 옮겼습니다. 3D 프린팅 STL, 회차 추첨, 재생성 도구는 가져오지 않았습니다. 공통 맵은 SLAM·탐색 시험용이며 미션 지도가 아닙니다.
 

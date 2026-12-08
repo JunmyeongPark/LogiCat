@@ -36,6 +36,7 @@ std::optional<Transition> MissionStateMachine::fault(
 // attempt and replans restart only when the task itself changes (9.1).
 void MissionStateMachine::set_task(const Task & t)
 {
+  ctx_.bin_view_wide = false;
   const bool same = t.kind == ctx_.task.kind && t.target_id == ctx_.task.target_id;
   Task next = t;
   if (same) {
@@ -144,13 +145,33 @@ std::optional<Transition> MissionStateMachine::to_bin_view(const std::string & r
           "object " + std::to_string(blocker) + " blocks the way to the bins", "S16", false);
       }
     }
-    return fault(FaultCode::F30_CANNOT_PLACE, "bin tags not read in front of the bins", "S14", false);  // S14
+    return bin_view_retry_or_f30("S14", "bin tags not read in front of the bins");  // S17, else S14
   }
   ++ctx_.bin_view_tries;
   ctx_.search_bins = true;
   set_task(check);
   return go(MissionState::PATH_PLANNING, row,
     reason + ", to the front of bin " + std::to_string(check.target_id - kBinCheck));
+}
+
+// F30 policy (b) (user, 2026-12-07): before stopping on unread bin tags, look at a bin front once more, from
+// farther (target_planner.bin_check_retry_extra) and with the full scan (S17); still unread: F30 without recovery.
+std::optional<Transition> MissionStateMachine::bin_view_retry_or_f30(const std::string & row, const std::string & reason)
+{
+  if (ctx_.bin_view_retries < limits_.bin_view_retries) {
+    q_.retry_bin_checks();
+    const Task check = q_.bin_check_task();
+    if (check.target_id >= 0) {
+      ++ctx_.bin_view_retries;
+      ctx_.bin_view_tries = limits_.bin_view_tries;  // this one look only
+      ctx_.search_bins = true;
+      set_task(check);
+      ctx_.bin_view_wide = true;
+      return go(MissionState::PATH_PLANNING, "S17",
+        reason + ", look at bin " + std::to_string(check.target_id - kBinCheck) + " once more from farther");
+    }
+  }
+  return fault(FaultCode::F30_CANNOT_PLACE, reason, row, false);
 }
 
 // E1 / E2: no viewpoint left. Explore a frontier while objects are missing, else go home, else DONE.
@@ -183,6 +204,9 @@ std::optional<Transition> MissionStateMachine::explore_or_home(const std::string
 std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
 {
   update_phase();
+  if (q_.bins_confirmed()) {
+    ctx_.bin_view_retries = 0;
+  }
   if (ctx_.phase == Phase::Route) {
     if (ctx_.holding && !q_.knows_bin_for_held_object()) {  // S13
       return to_bin_view("S13", "holding, bin material unknown");
@@ -207,7 +231,7 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
   }
   if (ctx_.phase != Phase::Route && q_.viewpoint_count() > 0 && !q_.bins_confirmed()) {  // S14: out of the
     // route phase without the tags (in the route phase a held object whose bin is read goes there, S2)
-    return fault(FaultCode::F30_CANNOT_PLACE, "bin tags not read", "S14", false);
+    return bin_view_retry_or_f30("S14", "bin tags not read");  // S17, else S14
   }
   if (!ctx_.holding && q_.has_pickable_object()) {
     if (ctx_.phase == Phase::Explore) {
@@ -269,7 +293,7 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
         return to_bin_view(row == "P7" ? row : "P4", why + ", bin front skipped");
       }
       if (t.target_id < 0) {
-        q_.skip_frontier(t);
+        q_.skip_frontier(t, FrontierSkip::Unreachable);
         if (ctx_.frontier_goals > 0) {
           --ctx_.frontier_goals;  // not driven
         }
@@ -346,6 +370,12 @@ std::optional<Transition> MissionStateMachine::after_retreat(const std::string &
   }
 }
 
+bool MissionStateMachine::may_put_down_to_turn() const
+{
+  return ctx_.holding && ctx_.held_object_id >= 0 && !ctx_.dropping &&
+         !ctx_.turn_drops.count(ctx_.held_object_id);
+}
+
 // ---- dispatch -----------------------------------------------------------------------------------------
 
 std::optional<Transition> MissionStateMachine::handle(const Event & e)
@@ -388,6 +418,7 @@ std::optional<Transition> MissionStateMachine::handle_global(const Event & e)
   {  // G2
     ctx_.holding = false;
     q_.mark_detected(ctx_.held_object_id);
+    q_.object_lost(ctx_.held_object_id, LostCause::DroppedCarrying);
     return fault(FaultCode::F22_DROPPED, "gripper empty while carrying", "G2");
   }
   return std::nullopt;
@@ -450,6 +481,14 @@ std::optional<Transition> MissionStateMachine::handle_search(const Event & e)
     return unclear_object(e.object_id, "S3");
   }
   if (code == FaultCode::F10_NOTHING_FOUND) {  // S5 / S6
+    // Nothing new in this scan, but what is already known can still give work (the tag-only scan in front of a
+    // bin finds no objects by design): the held object goes to its bin (S2) or on to the bin fronts while the
+    // tags are unread (S13); out of the route phase a recorded object is picked (S1). The route phase itself
+    // records objects and drives on (S5), as before.
+    update_phase();
+    if (ctx_.holding || (ctx_.phase != Phase::Route && q_.has_pickable_object())) {
+      return usable_target_or_viewpoint("S1");
+    }
     return next_viewpoint_or_done(q_.viewpoints_left(ctx_.viewpoint_index) ? "S5" : "S6", "nothing found");
   }
   if (!code.empty()) {
@@ -471,6 +510,15 @@ std::optional<Transition> MissionStateMachine::handle_planning(const Event & e)
   }
   if (e.type != EventType::PlanResult) {
     return std::nullopt;
+  }
+  if (e.put_down) {  // X4: no room to turn here and none ahead: back up, put the held object down behind
+    if (!may_put_down_to_turn()) {
+      return std::nullopt;  // planning_master asks only when allowed
+    }
+    ctx_.turn_drops.insert(ctx_.held_object_id);
+    ctx_.dropping = true;
+    ctx_.swap_target = -1;
+    return go(MissionState::PLACE, "X4", e.detail + ": back up and put the held object down behind");
   }
   if (e.path_found && e.footprint_ok) {  // P1
     ctx_.unstick = false;
@@ -508,8 +556,8 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
         }
         if (ctx_.task.target_id < 0) {
           // A frontier is visited once: if the scan from here cannot see it (behind a corner), it would be
-          // chosen again and again.
-          q_.skip_frontier(ctx_.task);
+          // chosen again and again. Forgetting floor near it later (object_lost) offers it again.
+          q_.skip_frontier(ctx_.task, FrontierSkip::Visited);
         }
         if (!limits_.scan_at_stops && ctx_.task.target_id < kBinCheck) {  // seen while driving: decide
           return decide("K4");
@@ -588,7 +636,10 @@ std::optional<Transition> MissionStateMachine::handle_pick(const Event & e)
       }
       case CheckReason::NotFound:  // C3
         q_.mark_detected(id);
+        q_.object_lost(id, LostCause::PickNotFound);
         return go(MissionState::SEARCH, "C3", "object not where expected");
+      case CheckReason::NoView:  // C13: the camera could not check: the object keeps its position, not lost
+        return fault(FaultCode::F12_CAMERA_POSE_INVALID, "pick check: " + e.detail, "C13");
       case CheckReason::ClassUnknown:  // C6
         return unclear_object(id, "C6");
       case CheckReason::CannotGrasp:  // C4 / C5
@@ -628,6 +679,7 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   if (e.module != Module::Place) {
     return std::nullopt;
   }
+  const bool put_down = ctx_.dropping;  // on the floor (X1, X4), not into a bin: where it falls if it fails
   if (e.type == EventType::Timeout || e.type == EventType::Error) {
     ctx_.dropping = false;  // also a put-down (X1): recovery keeps or re-measures what is held
     ctx_.swap_target = -1;
@@ -643,12 +695,13 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   }
   if (ctx_.dropping) {
     ctx_.dropping = false;
-    if (e.success) {  // X2
+    if (e.success) {  // X2 (swap: then the blocking object, X3) / X5 (room to turn: then the next task, K5)
+      const bool swap = ctx_.swap_target >= 0;
       q_.mark_dropped(ctx_.held_object_id);
       ctx_.holding = false;
       ctx_.held_object_id = -1;
-      set_retreat(AfterRetreat::Blocker);
-      return go(MissionState::PATH_TRACKING, "X2", "put down behind, retreat");
+      set_retreat(swap ? AfterRetreat::Blocker : AfterRetreat::Next);
+      return go(MissionState::PATH_TRACKING, swap ? "X2" : "X5", "put down behind, retreat");
     }
     ctx_.swap_target = -1;
   }
@@ -658,14 +711,27 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   }
   const int32_t bin = ctx_.task.target_id;
   if (e.stage == CheckStage::Check) {
-    if (q_.bin_from_config(bin)) {  // L2
-      return fault(FaultCode::F30_CANNOT_PLACE, "configured bin not found or wrong class", "L2");
+    if (q_.bin_from_config(bin)) {
+      // F30 policy (b): read its tag once more from its front, farther and with the full scan (L10); else L2.
+      if (ctx_.bin_view_retries < limits_.bin_view_retries && q_.recheck_bin(bin)) {
+        const Task check = q_.bin_check_task();
+        if (check.target_id >= 0) {
+          ++ctx_.bin_view_retries;
+          ctx_.bin_view_tries = limits_.bin_view_tries;  // this one look only (still unread: S14)
+          ctx_.search_bins = true;
+          set_task(check);
+          ctx_.bin_view_wide = true;
+          return go(MissionState::PATH_PLANNING, "L10", "configured bin not confirmed, read its tag once more");
+        }
+      }
+      return fault(FaultCode::F30_CANNOT_PLACE, "configured bin not found or wrong class", "L2");  // L2
     }
     q_.forget_bin(bin);  // L1
     ctx_.search_bins = true;
     return go(MissionState::SEARCH, "L1", "detected bin not confirmed, search for bins");
   }
   if (e.success) {  // L3 / L4
+    ctx_.place_retries = 0;
     ctx_.holding = false;
     q_.mark_placed(ctx_.held_object_id);
     ++ctx_.objects_placed;
@@ -676,12 +742,26 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
   if (e.fault.code == FaultCode::F31_PLACE_MISSED) {  // L5
     ctx_.holding = false;
     q_.mark_detected(ctx_.held_object_id);
-    return go(MissionState::SEARCH, "L5", "fell outside the bin");
+    q_.object_lost(ctx_.held_object_id, put_down ? LostCause::PutDownFailed : LostCause::PlaceMissed);
+    return go(MissionState::SEARCH, "L5", put_down ? "fell while put down" : "fell outside the bin");
   }
   if (e.fault.code == FaultCode::F22_DROPPED) {  // L6
     ctx_.holding = false;
     q_.mark_detected(ctx_.held_object_id);
-    return fault(FaultCode::F22_DROPPED, "dropped before the bin", "L6");
+    q_.object_lost(ctx_.held_object_id, put_down ? LostCause::PutDownFailed : LostCause::DroppedAtPlace);
+    return fault(FaultCode::F22_DROPPED, put_down ? "dropped while put down" : "dropped before the bin", "L6");
+  }
+  if (e.fault.code == FaultCode::F30_CANNOT_PLACE && !put_down) {
+    // F30 policy (b): the executor cannot put it into this bin from here. Once per held object approach the bin from
+    // the next direction (L11); then F30 without recovery (L12).
+    if (ctx_.place_retries < limits_.place_retries && ctx_.task.kind == TaskKind::Bin &&
+      ctx_.task.attempt + 1 < limits_.plan_attempts)
+    {
+      ++ctx_.place_retries;
+      ++ctx_.task.attempt;
+      return go(MissionState::PATH_PLANNING, "L11", "the executor cannot place from here, next approach direction");
+    }
+    return fault(FaultCode::F30_CANNOT_PLACE, "the executor cannot place into the bin: " + e.fault.detail, "L12");
   }
   return fault(FaultCode::F90_MODULE_ERROR, "place failed with code '" + e.fault.code + "'", "L9");
 }
@@ -712,13 +792,19 @@ std::optional<Transition> MissionStateMachine::handle_fault(const Event & e)
     t->run_entry = false;
     return t;
   }
+  // R1: a fresh round of approach directions. After P5 (F40) the failed round has used them all, and the same task
+  // would otherwise plan its last direction again (set_task keeps the attempt) and fail at once, every recovery.
+  ctx_.task.attempt = 0;
+  ctx_.task.start_occupied_retried = false;
   if (ctx_.holding) {  // R1
     return to_bin_or_search("R1", "recovered while holding");
   }
-  if (!limits_.scan_at_stops) {
+  // A dropped object (G2, L6) is looked for where it fell, also without scans at stops (like C3 and L5).
+  const bool dropped = code == FaultCode::F22_DROPPED;
+  if (!limits_.scan_at_stops && !dropped) {
     return decide("R1");
   }
-  return go(MissionState::SEARCH, "R1", "recovered");
+  return go(MissionState::SEARCH, "R1", dropped ? "recovered, look for the dropped object" : "recovered");
 }
 
 }  // namespace logicat_mission

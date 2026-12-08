@@ -70,12 +70,13 @@
           joint4 = 혼 보정(-0.733) 뒤 [-0.567, 2.083].
     mine: 공식 조립 로봇. 휴식 자세(arm_rest_positions)가 들어가게 joint2 하한·joint3 상한을 OMX 보다 넓힘.
           손목 D435 가 있으면 joint4 하한 -1.30 (브라켓-link4 간격 -1.30 에서 10.4 mm, -1.60 에서 닿음, 12-02).
-          관측 자세 joint3 -1.072 는 이 범위(-0.3 pi) 밖이다. -->
+          joint3 하한 -1.08 = team 과 같음 (OMX -0.3 pi = -0.942 에서 넓힘, 2026-12-07): 관측·주행 자세 joint3
+          -1.072 가 들어가야 한다. 12-04 에 이 로봇이 joint3 -1.10 한계로 관측 자세까지 실제로 갔다. -->
   <xacro:property name="joint4_lower_mine"
     value="${-1.30 if '$(arg wrist_d435)'.lower() in ('true', '1') else -pi*0.57}"/>
   <xacro:property name="arm_limits" value="${
     [[-1.52, 1.52], [-1.79, 1.57], [-1.08, pi*0.5], [-0.567, 2.083]] if '$(arg robot)' == 'team' else
-    [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-pi*0.3, pi*0.5], [joint4_lower_mine, pi*0.65]]}"/>
+    [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [joint4_lower_mine, pi*0.65]]}"/>
 
   <xacro:open_manipulator_x prefix="$(arg prefix)" arm_limits="${arm_limits}"
     gripper_linkage="${'$(arg gripper_linkage)' == 'true' and '$(arg use_sim)' != 'true'}" />

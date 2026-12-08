@@ -159,6 +159,89 @@ void CoverageGrid::mark_footprint(const Pose2D & robot)
   }
 }
 
+// Every cell whose centre lies in the circle loses its "seen" mark. Walls and boxes stay 100 in to_msg() (the map
+// value decides), unknown cells -1; clearing their mark too keeps a cell that turns free later from counting as seen.
+void CoverageGrid::forget_seen(double x, double y, double radius, int32_t object_id)
+{
+  forgotten_.push_back(ForgottenArea{x, y, radius, object_id});
+  // A goal looking at this floor stands within radius + standoff of the centre; a visited goal blocks new ones
+  // within skip_radius of it. Those visits saw the floor before the object may have moved there.
+  const double clear = radius + p_.standoff + p_.skip_radius;
+  visited_.erase(
+    std::remove_if(visited_.begin(), visited_.end(),
+    [x, y, clear](const Pose2D & g) {return std::hypot(g.x - x, g.y - y) < clear;}),
+    visited_.end());
+  if (!has_map() || radius <= 0.0) {
+    return;
+  }
+  int x0, y0, x1, y1;
+  cell(x - radius, y - radius, x0, y0);
+  cell(x + radius, y + radius, x1, y1);
+  x0 = std::max(x0, 0);
+  y0 = std::max(y0, 0);
+  x1 = std::min(x1, width() - 1);
+  y1 = std::min(y1, height() - 1);
+  for (int cy = y0; cy <= y1; ++cy) {
+    for (int cx = x0; cx <= x1; ++cx) {
+      if (std::hypot(wx(cx) - x, wy(cy) - y) <= radius) {
+        seen_[cy * width() + cx] = 0;
+      }
+    }
+  }
+}
+
+void CoverageGrid::skip(const Pose2D & goal, FrontierSkip why)
+{
+  (why == FrontierSkip::Visited ? visited_ : unreachable_).push_back(goal);
+}
+
+// The forgotten circle (lost object) this cell lies on, within one cell; nullptr if none.
+const ForgottenArea * CoverageGrid::forgotten_area_at(int cx, int cy) const
+{
+  const double res = map_.info.resolution;
+  for (const auto & a : forgotten_) {
+    if (std::hypot(wx(cx) - a.x, wy(cy) - a.y) <= a.radius + res) {
+      return &a;
+    }
+  }
+  return nullptr;
+}
+
+void CoverageGrid::object_found(int32_t object_id)
+{
+  if (object_id < 0) {
+    return;
+  }
+  forgotten_.erase(
+    std::remove_if(forgotten_.begin(), forgotten_.end(),
+    [object_id](const ForgottenArea & a) {return a.object_id == object_id;}),
+    forgotten_.end());
+}
+
+ViewPolygon view_polygon_for(
+  const std::vector<double> & joints, const std::vector<double> & observe_pose,
+  const std::vector<double> & drive_view_pose, double tolerance)
+{
+  const auto in_pose = [&joints, tolerance](const std::vector<double> & pose) {
+      if (joints.size() < 4 || pose.size() < 4) {
+        return false;
+      }
+      for (size_t i = 1; i < 4; ++i) {
+        if (std::abs(joints[i] - pose[i]) > tolerance) {
+          return false;
+        }
+      }
+      return true;
+    };
+  if (in_pose(observe_pose)) {
+    return ViewPolygon::Observe;
+  }
+  if (in_pose(drive_view_pose)) {
+    return ViewPolygon::Drive;
+  }
+  return ViewPolygon::None;
+}
+
 std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
 {
   if (!has_map()) {
@@ -183,10 +266,28 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       }
     }
   }
-  // Clusters (8-connected), ranked by cost.
+  // Clusters (8-connected), ranked by cost; clusters on forgotten floor (a lost object may lie there) first.
   std::vector<uint8_t> visited(map_.data.size(), 0);
-  std::optional<Pose2D> best;
+  std::optional<Pose2D> best, best_forgotten;
   double best_cost = std::numeric_limits<double>::max();
+  double best_forgotten_cost = std::numeric_limits<double>::max();
+  // Unreachable goals block every goal near them; visited ones only the goals that look the same way from no deeper.
+  const auto near_any = [this](const std::vector<Pose2D> & goals, const Pose2D & g, bool visited) {
+      for (const auto & s : goals) {
+        if (std::hypot(s.x - g.x, s.y - g.y) >= p_.skip_radius) {
+          continue;
+        }
+        if (!visited) {
+          return true;
+        }
+        const bool same_way = std::abs(std::remainder(s.yaw - g.yaw, 2.0 * M_PI)) < p_.visited_turn;
+        const double ahead = (g.x - s.x) * std::cos(s.yaw) + (g.y - s.y) * std::sin(s.yaw);
+        if (same_way && ahead < p_.visited_advance) {
+          return true;
+        }
+      }
+      return false;
+    };
   for (int start = 0; start < w * h; ++start) {
     if (!frontier[start] || visited[start]) {
       continue;
@@ -215,7 +316,11 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
         }
       }
     }
-    if (cluster.size() * res < p_.min_frontier) {
+    bool forgotten = false;
+    for (size_t k = 0; k < cluster.size() && !forgotten && !forgotten_.empty(); ++k) {
+      forgotten = forgotten_area_at(cluster[k] % w, cluster[k] / w) != nullptr;
+    }
+    if (!forgotten && cluster.size() * res < p_.min_frontier) {
       continue;
     }
     // A frontier often wraps around the seen area, so its centroid can lie inside it. Score frontier cells
@@ -225,9 +330,16 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       const int fi = cluster[k];
       const double fx = wx(fi % w);
       const double fy = wy(fi / w);
-      const auto [area, yaw] = unseen_around(fi % w, fi / w);
+      auto [area, yaw] = unseen_around(fi % w, fi / w);
       if (area <= 0.0) {
         continue;
+      }
+      // On forgotten floor, face the circle where the object may lie: other unseen floor within reach would
+      // turn the goal away from it.
+      if (const auto * a = forgotten ? forgotten_area_at(fi % w, fi / w) : nullptr) {
+        if (std::hypot(a->x - fx, a->y - fy) > 1e-6) {
+          yaw = std::atan2(a->y - fy, a->x - fx);
+        }
       }
       // Stand back from the frontier, facing it, where the robot fits on seen floor. Facing the unseen floor
       // first, then turned up to 90 deg either way; between min_standoff (the camera's nearest view) and
@@ -248,21 +360,19 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       if (!goal) {
         continue;
       }
-      bool skipped = false;
-      for (const auto & s : skipped_) {
-        skipped = skipped || std::hypot(s.x - goal->x, s.y - goal->y) < p_.skip_radius;
-      }
-      if (skipped) {
+      if (near_any(unreachable_, *goal, false) || near_any(visited_, *goal, true)) {
         continue;
       }
       const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / reach();
-      if (cost < best_cost) {
-        best_cost = cost;
-        best = goal;
+      auto & b = forgotten ? best_forgotten : best;
+      auto & bc = forgotten ? best_forgotten_cost : best_cost;
+      if (cost < bc) {
+        bc = cost;
+        b = goal;
       }
     }
   }
-  return best;
+  return best_forgotten ? best_forgotten : best;
 }
 
 // The footprint (plus margin) at this pose covers only free cells: no wall, box or unknown cell. The front half
@@ -292,7 +402,39 @@ bool CoverageGrid::fits(double x, double y, double yaw) const
       }
     }
   }
-  return inside > 0 && seen_inside >= p_.goal_seen_fraction * inside;
+  if (inside == 0 || seen_inside < p_.goal_seen_fraction * inside) {
+    return false;
+  }
+  // The centre keeps goal_clearance from walls and boxes (the planner's inscribed check of the goal).
+  const double r = p_.goal_clearance;
+  for (double dx = -r; dx <= r + 1e-9; dx += step) {
+    for (double dy = -r; dy <= r + 1e-9; dy += step) {
+      int cx, cy;
+      if (std::hypot(dx, dy) <= r && (!cell(x + dx, y + dy, cx, cy) || value(cx, cy) >= p_.occupied_from)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool CoverageGrid::footprint_clear(const Pose2D & pose, double margin) const
+{
+  if (!has_map()) {
+    return true;
+  }
+  const double step = map_.info.resolution * 0.5;
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  for (double fx = -p_.footprint_back - margin; fx <= p_.footprint_front + margin + 1e-9; fx += step) {
+    for (double fy = -p_.footprint_half_width - margin; fy <= p_.footprint_half_width + margin + 1e-9; fy += step) {
+      int cx, cy;
+      if (!cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) || value(cx, cy) >= p_.occupied_from) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 // Unseen free floor within reach of a cell: area [m^2] and the direction of its centre.
@@ -459,10 +601,16 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   p.min_standoff = node_.declare_parameter("coverage.min_standoff", p.min_standoff);
   p.goal_seen_fraction = node_.declare_parameter("coverage.goal_seen_fraction", p.goal_seen_fraction);
   p.skip_radius = node_.declare_parameter("coverage.skip_radius", p.skip_radius);
+  p.visited_turn = node_.declare_parameter("coverage.visited_turn_deg", p.visited_turn * 180.0 / M_PI) * M_PI / 180.0;
+  p.goal_clearance = node_.declare_parameter("coverage.goal_clearance", p.goal_clearance);
+  p.visited_advance = node_.declare_parameter("coverage.visited_advance", p.visited_advance);
   p.footprint_back = node_.declare_parameter("coverage.footprint_back", p.footprint_back);
   p.footprint_front = node_.declare_parameter("coverage.footprint_front", p.footprint_front);
   p.footprint_half_width = node_.declare_parameter("coverage.footprint_half_width", p.footprint_half_width);
   p.footprint_margin = node_.declare_parameter("coverage.footprint_margin", p.footprint_margin);
+  footprint_margin_ = node_.declare_parameter("coverage.clear_margin", footprint_margin_);
+  drive_view_pose_ = node_.declare_parameter("coverage.drive_view_pose", drive_view_pose_);
+  pose_tolerance_ = node_.declare_parameter("coverage.pose_tolerance", pose_tolerance_);
   grid_ = CoverageGrid(p);
   const auto map_topic = node_.declare_parameter("coverage.map_topic", std::string("/map"));
   const auto out_topic = node_.declare_parameter("coverage.topic", std::string("/coverage"));
@@ -490,10 +638,23 @@ void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from
   }
 }
 
-void CoverageMap::skip(const Pose2D & goal)
+void CoverageMap::skip(const Pose2D & goal, FrontierSkip why)
 {
-  RCLCPP_WARN(node_.get_logger(), "frontier goal (%.2f, %.2f) unreachable: skipped", goal.x, goal.y);
-  grid_.skip(goal);
+  if (why == FrontierSkip::Visited) {
+    RCLCPP_INFO(node_.get_logger(), "frontier goal (%.2f, %.2f, %.0f deg) visited: not offered again facing that way",
+      goal.x, goal.y, goal.yaw * 180.0 / M_PI);
+  } else {
+    RCLCPP_WARN(node_.get_logger(), "frontier goal (%.2f, %.2f) unreachable: skipped", goal.x, goal.y);
+  }
+  grid_.skip(goal, why);
+}
+
+void CoverageMap::forget_seen(double x, double y, double radius, int32_t object_id)
+{
+  const size_t before = grid_.seen_cells();
+  grid_.forget_seen(x, y, radius, object_id);
+  RCLCPP_INFO(node_.get_logger(), "coverage: object %d may lie within %.2f m of (%.2f, %.2f): %zu seen cells forgotten",
+    object_id, radius, x, y, before - grid_.seen_cells());
 }
 
 }  // namespace logicat_mission

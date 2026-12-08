@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 # Driving arm pose: joint1-4 [rad] + gripper_left_joint [m]. Same as arm_ready in the ros2_control xacro, the
 # pose the real robot moves to at bringup (the OpenCR firmware stores none). Gripper at its lower limit.
-ARM_READY = [0.0, -1.0, 0.7, 0.3, -0.010]
+ARM_READY = [0.0, -0.446, -1.072, 1.985, -0.010]  # observation pose since 2026-12-04 (was 0, -1.0, 0.7, 0.3)
 # Real robot folded at rest (powered, torque on), read from OpenCR on 2026-12-01; gripper read -0.0137,
 # clamped to the URDF limit. Pass with --arm-pose to start folded.
 ARM_REST = [0.0353, -2.0862, 1.5171, 0.6865, -0.010]
@@ -174,13 +174,19 @@ def build():
     cameras = {}
     if not args.no_cameras:
         streams = ['color','depth','infra1','infra2'] if args.stereo else ['color','depth']
-        # project3_cameras URDF: the D435 rides on link5 (wrist) and a Pi camera sits on the base.
-        dual = ET.parse(args.urdf).find("link[@name='pi_camera_optical_frame']") is not None
+        # The D435 rides on link5 (wrist) when its frames hang off link5 through fixed joints (wrist_d435, and the
+        # older project3_cameras URDF, which also had a Pi camera on the base); otherwise it is the front D435.
+        urdf_joints = {j.find('child').get('link'): j for j in ET.parse(args.urdf).findall('joint')}
+        frame = 'camera_color_optical_frame'
+        while frame in urdf_joints and urdf_joints[frame].get('type') == 'fixed':
+            frame = urdf_joints[frame].find('parent').get('link')
+        on_wrist = frame == 'link5'
+        dual = 'pi_camera_optical_frame' in urdf_joints
         wrist = next((p for p in prims if p.GetName() == 'link5' and p.HasAPI(UsdPhysics.RigidBodyAPI)), None)
-        if dual and wrist is None:
+        if on_wrist and wrist is None:
             raise RuntimeError('Cannot attach the D435: link5 rigid body is missing')
-        cameras = {s: camera_reader(stage, str(wrist.GetPath()) if dual else base, s,
-                                    'link5' if dual else None) for s in streams}
+        cameras = {s: camera_reader(stage, str(wrist.GetPath()) if on_wrist else base, s,
+                                    'link5' if on_wrist else None) for s in streams}
         if dual:
             cameras['pi'] = camera_reader(stage, base, 'pi')
         color_product,_,f = cameras['color']

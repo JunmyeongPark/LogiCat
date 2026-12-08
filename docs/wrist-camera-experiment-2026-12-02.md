@@ -4,7 +4,7 @@
 
 ## 처리 흐름
 
-그림 차트: [전체 흐름](diagrams/overall-flow.html) · [depth 기반 물체 분류](diagrams/depth-object-classification.html) (브라우저로 열기)
+그림 차트: [전체 흐름](html/diagrams/overall-flow.html) · [depth 기반 물체 분류](html/diagrams/depth-object-classification.html) (브라우저로 열기)
 
 ```mermaid
 flowchart TD
