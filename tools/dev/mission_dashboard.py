@@ -39,7 +39,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
-from std_msgs.msg import Empty
+from std_msgs.msg import Empty, String
 from std_srvs.srv import Trigger
 
 HERE = Path(__file__).resolve().parent
@@ -162,6 +162,7 @@ class Dashboard(Node):
         self.last = {}             # topic -> monotonic time of the last message
         self.hw = None
         self.mission = None
+        self.manual = None         # manual_executor prompt (tools/dev/manual_executor.py), None = not running
         self.log_path = log_path
         if append and log_path.exists():
             self.replay(log_path)
@@ -180,6 +181,8 @@ class Dashboard(Node):
         self.clients_ = {s: self.create_client(Trigger, s) for s in SERVICES}
         self.estop_topic = estop_topic
         self.estop_pub = self.create_publisher(Empty, estop_topic, 10)
+        self.create_subscription(String, '/manual_executor/prompt', self.on_manual, latched)
+        self.manual_pub = self.create_publisher(String, '/manual_executor/answer', 10)
 
     # ---- log file ---------------------------------------------------------------------------------------------
     def write(self, rec):
@@ -220,6 +223,28 @@ class Dashboard(Node):
                            else round(float(m.battery_voltage), 2),
                            faults=[dict(code=f.code, detail=f.detail) for f in m.faults], warnings=list(m.warnings),
                            stamp=stamp_s(m.header))
+
+    def on_manual(self, m):
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return
+        with self.lock:
+            self.manual = d
+
+    def manual_answer(self, pid, key):
+        """Answer the manual_executor pick/place prompt (same as a key press in its terminal)."""
+        with self.lock:
+            cur = (self.manual or {}).get('id')
+        ok = bool(cur) and cur == pid and key in ('ok', 'f', 'c', 'x')
+        if ok:
+            self.manual_pub.publish(String(data=json.dumps(dict(id=pid, key=key))))
+        label = {'ok': '성공', 'f': '실패', 'c': '불가', 'x': '모듈 오류'}.get(key, key)
+        res = dict(success=ok, message=f'{pid}: {label}' if ok else f'기다리는 요청이 아님 ({pid})')
+        with self.lock:
+            rec = self.write(dict(kind='call', service='/manual_executor/answer', **res))
+            self.add(rec)
+        return rec
 
     def on_mission(self, m):
         with self.lock:
@@ -317,7 +342,7 @@ class Dashboard(Node):
                        domain=os.environ.get('ROS_DOMAIN_ID', '0'),
                        discovery=os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE', ''),
                        static_peers=os.environ.get('ROS_STATIC_PEERS', ''),
-                       log_path=str(self.log_path), hw=self.hw, mission=self.mission,
+                       log_path=str(self.log_path), hw=self.hw, mission=self.mission, manual=self.manual,
                        ages={t: round(now - v, 1) for t, v in self.last.items()},
                        rows=dict(self.row_counts), behaviours=dict(self.behaviour_counts),
                        edges={k: dict(n=v['n'], rows=dict(v['rows'])) for k, v in self.edges.items()},
@@ -375,6 +400,15 @@ def make_handler(node, catalog, settings, port):
                 return self.send(403, dict(error='forbidden'))
             if self.path == '/api/estop':   # always allowed, also --read-only: stopping is never the risk
                 return self.send(200, node.estop())
+            if self.path == '/api/manual':
+                if settings['read_only']:
+                    return self.send(403, dict(success=False, message='--read-only: 버튼 꺼짐'))
+                try:
+                    n = int(self.headers.get('Content-Length', '0'))
+                    body = json.loads(self.rfile.read(n) or b'{}')
+                except ValueError:
+                    return self.send(400, dict(error='bad request'))
+                return self.send(200, node.manual_answer(str(body.get('id', '')), str(body.get('key', ''))))
             if self.path != '/api/call':
                 return self.send(404, dict(error='not found'))
             if settings['read_only']:
