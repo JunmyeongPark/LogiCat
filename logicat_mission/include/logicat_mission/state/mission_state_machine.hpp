@@ -112,6 +112,7 @@ private:
   std::optional<Transition> unclear_object(int32_t object_id, const std::string & row);
   std::optional<Transition> after_retreat(const std::string & row, const std::string & what = "retreated");
   // Without scanning at stops: what to do next from what was recorded while driving (unclear object first).
+  // row (the event that decides, e.g. L3) labels an S1 / S2 outcome.
   std::optional<Transition> decide(const std::string & row);
   void update_phase();
   std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);

@@ -1432,6 +1432,26 @@ protected:
     e.track = TrackOutcome::Arrived;
     return e;
   }
+  Event done(EventType t, Module m)  // pick / place EXECUTE succeeded
+  {
+    auto e = ev(t, m);
+    e.stage = CheckStage::Execute;
+    e.success = true;
+    return e;
+  }
+  // Start with the bins read and an object recorded, pick it (C7, no retreat since main #17) and drive to its bin.
+  void to_place()
+  {
+    q.bins_ok = true;
+    q.pickable = true;
+    expect(ev(EventType::HwRun), "W3", MS::PATH_PLANNING);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(arrived(), "K2", MS::PICK);
+    expect(done(EventType::PickResult, Module::Pick), "C7", MS::PATH_PLANNING);
+    EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+    expect(plan(true), "P1", MS::PATH_TRACKING);
+    expect(arrived(), "K3", MS::PLACE);
+  }
   void SetUp() override
   {
     q.bins_ok = false;
@@ -1463,7 +1483,7 @@ TEST_F(DriveDetect, object_lost_at_pick_triggers_a_scan)
 {
   q.bins_ok = true;
   q.pickable = true;
-  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(ev(EventType::HwRun), "W3", MS::PATH_PLANNING);   // W3 decides from the records
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(arrived(), "K2", MS::PICK);
   auto e = ev(EventType::PickResult, Module::Pick);
@@ -1476,7 +1496,7 @@ TEST_F(DriveDetect, dropped_object_is_looked_for_after_recovery)
 {
   q.bins_ok = true;
   q.pickable = true;
-  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(ev(EventType::HwRun), "W3", MS::PATH_PLANNING);   // W3 decides from the records
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(arrived(), "K2", MS::PICK);
   auto picked = ev(EventType::PickResult, Module::Pick);
@@ -1493,7 +1513,7 @@ TEST_F(DriveDetect, other_faults_recover_without_a_scan)
 {
   q.bins_ok = true;
   q.pickable = true;
-  expect(ev(EventType::HwRun), "S1", MS::PATH_PLANNING);
+  expect(ev(EventType::HwRun), "W3", MS::PATH_PLANNING);   // W3 decides from the records
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(arrived(), "K2", MS::PICK);
   auto e = ev(EventType::PickResult, Module::Pick);
@@ -1502,6 +1522,43 @@ TEST_F(DriveDetect, other_faults_recover_without_a_scan)
   expect(e, "C13", MS::FAULT);
   auto recovered = ev(EventType::RecoveryResult, Module::Recovery);
   recovered.success = true;
-  expect(recovered, "S1", MS::PATH_PLANNING);               // R1 decides from the records: the same object again
+  expect(recovered, "R1", MS::PATH_PLANNING);               // R1 decides from the records: the same object again
   EXPECT_EQ(sm.context().task.target_id, 7);
+}
+
+// main #17 took the retreat out after placing: without scans at stops L3 / L4 decide from the records at once.
+// decide() used to label that S1 / S2 (it dropped its row), so the dashboard never counted L3 and saw L4 only as K12.
+TEST_F(DriveDetect, L3_placed_next_object_keeps_its_row)
+{
+  to_place();
+  expect(done(EventType::PlaceResult, Module::Place), "L3", MS::PATH_PLANNING);   // the next object, no retreat
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(sm.context().objects_placed, 1);
+  EXPECT_FALSE(sm.context().holding);
+}
+
+TEST_F(DriveDetect, L3_placed_nothing_left_on_record_goes_on_searching)
+{
+  to_place();
+  q.pickable = false;
+  expect(done(EventType::PlaceResult, Module::Place), "S5", MS::PATH_PLANNING);   // next viewpoint (S5, as before)
+  EXPECT_EQ(sm.context().objects_placed, 1);
+}
+
+TEST_F(DriveDetect, L4_last_object_home_known_K12)
+{
+  sm.context().objects_placed = 2;
+  to_place();
+  expect(done(EventType::PlaceResult, Module::Place), "K12", MS::PATH_PLANNING);  // back to the start
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Home);
+  EXPECT_EQ(sm.context().objects_placed, 3);
+}
+
+TEST_F(DriveDetect, L4_last_object_home_unknown_done)
+{
+  q.home = false;
+  sm.context().objects_placed = 2;
+  to_place();
+  expect(done(EventType::PlaceResult, Module::Place), "L4", MS::DONE);
+  EXPECT_EQ(sm.context().objects_placed, 3);
 }

@@ -81,6 +81,8 @@ std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::strin
   return go(MissionState::SEARCH, row, reason + ", bin unknown: search for bins");
 }
 
+// The row that decided without a scan (W3, K4, C9, R1, L3, P3, ...) labels an S1 / S2 outcome, as
+// next_object_or_search does with scans at stops; S3 and S5 / S6 keep their own rows.
 std::optional<Transition> MissionStateMachine::decide(const std::string & row)
 {
   update_phase();
@@ -90,8 +92,7 @@ std::optional<Transition> MissionStateMachine::decide(const std::string & row)
       return unclear_object(u, "S3");
     }
   }
-  (void)row;
-  return usable_target_or_viewpoint("S1");
+  return usable_target_or_viewpoint(row);
 }
 
 std::optional<Transition> MissionStateMachine::next_object_or_search(
@@ -200,9 +201,11 @@ std::optional<Transition> MissionStateMachine::explore_or_home(const std::string
   return go(MissionState::DONE, row, reason + ", done");
 }
 
-// After a scan: S1 / S2 if there is something to do, else S5 / S6.
+// After a scan (row "S1"): S1 / S2 if there is something to do, else S5 / S6. Another row (S4, or one that decided
+// without a scan, see decide()) labels the S1 / S2 outcome itself.
 std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
 {
+  const bool after_scan = row == "S1";
   update_phase();
   if (q_.bins_confirmed()) {
     ctx_.bin_view_retries = 0;
@@ -232,12 +235,12 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
       ctx_.phase = Phase::Deliver;
     }
     set_task(q_.next_object_task());
-    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S1", "object to pick");
+    return go(MissionState::PATH_PLANNING, after_scan ? "S1" : row, "object to pick");
   }
   if (ctx_.holding && q_.knows_bin_for_held_object()) {
     set_task(q_.bin_task());
     ctx_.search_bins = false;
-    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S2", "bin for the held object");
+    return go(MissionState::PATH_PLANNING, after_scan ? "S2" : row, "bin for the held object");
   }
   return next_viewpoint_or_done(q_.viewpoints_left(ctx_.viewpoint_index) ? "S5" : "S6", "nothing usable here");
 }
