@@ -771,6 +771,8 @@ class World(Node):
         me = self.follow_goal
         self.drives += 1
         poses = [(p.pose.position.x, p.pose.position.y, q_yaw(p.pose.orientation)) for p in gh.request.path.poses]
+        if gh.request.controller_id == 'Reverse':
+            return self.follow_reverse(gh, me, poses)
         approach = gh.request.controller_id == 'Approach'
         self.maybe_spawn_dynamic(poses, approach)
         self.motion = f'follow_path {len(poses)} poses from ({poses[0][0]:.2f}, {poses[0][1]:.2f}) to ' \
@@ -825,6 +827,42 @@ class World(Node):
                 self.cmd_out.publish(self.twist_msg(0.0))
                 time.sleep(dt)
                 continue
+            with self.lock:
+                self.pose = [nx_, ny_, nyaw]
+                self.twist = (v, w)
+                self.check_bumps()
+            time.sleep(dt)
+
+    def follow_reverse(self, gh, me, poses):
+        """The 'Reverse' controller (back out the way it came in, reverse_out): pure pursuit driving backward at
+        0.05 m/s, 0.10 m lookahead, facing away from the travel direction; no turn on the spot, ends on the last pose
+        as it stands (the next plan turns)."""
+        self.motion = f'back out along {len(poses)} poses to ({poses[-1][0]:.2f}, {poses[-1][1]:.2f})'
+        v, look, dt = -0.05, 0.10, 0.05
+        superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
+        near = 0
+        while True:
+            if superseded():
+                self.twist = (0.0, 0.0)
+                return self.finish(gh, FollowPath.Result())
+            with self.lock:
+                x, y, yaw = self.pose
+            while near + 1 < len(poses) and (math.hypot(poses[near + 1][0] - x, poses[near + 1][1] - y)
+                                             <= math.hypot(poses[near][0] - x, poses[near][1] - y) + 0.005):
+                near += 1
+            gx, gy, _ = poses[-1]
+            if math.hypot(gx - x, gy - y) < 0.01 or (near == len(poses) - 1 and
+                                                     math.cos(math.atan2(gy - y, gx - x) - yaw) > 0.0):
+                self.twist = (0.0, 0.0)   # on the last pose (or just past it)
+                gh.succeed()
+                return FollowPath.Result()
+            tgt = next(((px, py) for px, py, _ in poses[near:] if math.hypot(px - x, py - y) >= look), (gx, gy))
+            back = yaw + math.pi   # the robot's rear leads
+            a = math.atan2(tgt[1] - y, tgt[0] - x) - back
+            alpha = math.atan2(math.sin(a), math.cos(a))
+            w = max(-TURN, min(TURN, 2.0 * abs(v) * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
+            nyaw = yaw + w * dt
+            nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
             with self.lock:
                 self.pose = [nx_, ny_, nyaw]
                 self.twist = (v, w)

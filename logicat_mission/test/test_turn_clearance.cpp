@@ -276,6 +276,25 @@ TEST(TurnRoomOnMap, keeps_recorded_objects_out_of_the_circle)
   EXPECT_NE(t.move, ClearMove::Backward);
 }
 
+// Right after placing (no retreat), p3_random seed 9107: the front is over the bin on the map, so the robot's own pose
+// is not free. It backs out the way it came in, until it can turn.
+TEST(TurnRoomOnMap, front_over_the_bin_backs_out_the_way_it_came)
+{
+  const PoseFree bin_ahead = off_rects({{0.09, -0.10, 0.29, 0.10}});
+  ASSERT_FALSE(bin_ahead(kRobot));
+  const auto t = turn_room_on_map(kRobot, {}, bin_ahead);
+  ASSERT_EQ(t.move, ClearMove::Backward);
+  EXPECT_LE(t.distance, 0.50 + 1e-9);
+  EXPECT_TRUE(can_turn_around(Pose2D{-t.distance, 0.0, 0.0}, bin_ahead));
+}
+
+TEST(TurnRoomOnMap, overlap_does_not_let_it_back_through_a_wall)
+{
+  // Overlapping ahead, and a wall 0.30 m behind: once free, backing on into the wall is still refused.
+  const PoseFree both = off_rects({{0.09, -0.10, 0.29, 0.10}, {-0.36, -0.30, -0.30, 0.30}});
+  EXPECT_EQ(turn_room_on_map(kRobot, {}, both).move, ClearMove::Blocked);
+}
+
 TEST(TurnRoomOnMap, boxed_in_both_ways_is_blocked)
 {
   const PoseFree boxed = off_rects({{0.14, -0.10, 0.21, 0.11}, {-0.31, -0.10, -0.24, 0.11}});
@@ -364,4 +383,72 @@ TEST(GoalRoomToTurn, backward_only_for_bin_fronts)
   ASSERT_TRUE(g.has_value());
   EXPECT_NEAR(g->x, -exit_back(0.28, 0.0), 1e-6);
   EXPECT_FALSE(goal_room_to_turn(kRobot, {{1, -0.28, 0.0}}, kOpen, p).has_value());  // behind: 0.64 m > 0.50
+}
+
+// ---- reverse_out: back out the way it came in (2026-12-09, p3_random seed 9107) --------------------------------------
+
+namespace
+{
+// The can bin's pocket in arena_p3: bin front x 2.117 (y 0.377..0.623), east wall x 2.325, south wall y 0.05, wall I1
+// x 1.575 from the south wall up to y 0.45. The robot placed from (2.027, 0.45) facing east.
+// Map cells are coarse (0.05 m) and SLAM thickens edges: the bin and I1 are drawn 0.03 m larger, as on the
+// occupancy map (straight backward is blocked there, as in the run).
+const PoseFree kBinPocket = off_rects({{2.087, 0.347, 2.32, 0.653}, {2.31, 0.0, 2.34, 2.0}, {0.0, 0.035, 2.34, 0.06},
+    {1.545, 0.035, 1.605, 0.45}});
+const Pose2D kAtBin{2.027, 0.45, 0.0};
+
+// Came in from the north: south down x 1.677, then a quarter turn (radius 0.35) to face east at the bin.
+std::vector<Pose2D> came_from_north_west()
+{
+  std::vector<Pose2D> c;
+  for (double y = 1.10; y > 0.80 + 1e-9; y -= 0.025) {   // straight south down x 1.677
+    c.push_back(Pose2D{1.677, y, -M_PI / 2.0});
+  }
+  for (int i = 0; i <= 40; ++i) {   // quarter circle, centre (2.027, 0.80), radius 0.35
+    const double a = M_PI + M_PI / 2.0 * i / 40.0;
+    c.push_back(Pose2D{2.027 + 0.35 * std::cos(a), 0.80 + 0.35 * std::sin(a), a + M_PI / 2.0});
+  }
+  return c;
+}
+}  // namespace
+
+TEST(ReverseOut, straight_back_cannot_turn_in_the_bin_pocket)
+{
+  EXPECT_EQ(turn_room_on_map(kAtBin, {}, kBinPocket).move, ClearMove::Blocked);
+}
+
+TEST(ReverseOut, backs_out_along_the_way_in_until_it_can_turn)
+{
+  const auto came = came_from_north_west();
+  const auto out = reverse_out(kAtBin, came, {}, kBinPocket);
+  ASSERT_TRUE(out.has_value());
+  ASSERT_FALSE(out->empty());
+  EXPECT_TRUE(can_turn_around(out->back(), kBinPocket));
+  for (size_t i = 0; i + 1 < out->size(); ++i) {   // stops at the first pose where it can turn
+    EXPECT_FALSE(can_turn_around((*out)[i], kBinPocket)) << "pose " << i;
+  }
+  bool out_of_overlap = false;   // poses over the bin only at the start, then all free
+  for (const auto & q : *out) {
+    out_of_overlap = out_of_overlap || kBinPocket(q);
+    EXPECT_TRUE(!out_of_overlap || kBinPocket(q));
+  }
+  EXPECT_TRUE(out_of_overlap);
+}
+
+TEST(ReverseOut, not_at_the_end_of_the_way_in_gives_nothing)
+{
+  EXPECT_FALSE(reverse_out(Pose2D{1.0, 1.0, 0.0}, came_from_north_west(), {}, kBinPocket).has_value());
+}
+
+TEST(ReverseOut, recorded_object_keeps_it_backing_or_gives_nothing)
+{
+  const auto came = came_from_north_west();
+  const auto free_out = reverse_out(kAtBin, came, {}, kBinPocket);
+  ASSERT_TRUE(free_out.has_value());
+  // An object right at the first turnable pose: that pose does not count, it backs farther or gives up.
+  const ClearanceObject o{7, free_out->back().x, free_out->back().y + 0.10};
+  const auto out = reverse_out(kAtBin, came, {o}, kBinPocket);
+  if (out) {
+    EXPECT_GT(out->size(), free_out->size());
+  }
 }

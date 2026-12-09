@@ -91,6 +91,7 @@ private:
   std::function<void()> replan_;           // the current PATH_PLANNING request's plan, for room_to_turn_on_map
   uint64_t map_room_request_{0};           // request the moves below were made for
   int map_room_moves_{0};                  // at most two per request
+  std::vector<Pose2D> came_in_;            // last path driven (forward headings), to back out along (reverse_out)
   uint64_t straight_request_{0};           // request a straight approach was tried for (once each)
   double straight_max_length_{0.8};        // m, turn_clearance.straight_approach_max (0 = off)
   double grip_lost_time_{0.5};

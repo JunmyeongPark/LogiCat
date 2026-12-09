@@ -128,4 +128,16 @@ std::optional<std::vector<Pose2D>> straight_approach(
   int32_t target_id, const PoseFree & free, const TurnClearanceParams & p = TurnClearanceParams(),
   double max_length = 0.8);
 
+// Back out the way it came (2026-12-09, p3_random seed 9107): right after placing, the robot stands in the pocket in
+// front of a bin, between the bin and a wall end, where no straight move gives room to turn. `came` is the path it
+// drove in on (forward order, as planned). If the robot is within `near` of its end, returns the poses of that path
+// backward (each keeps its forward heading: the robot drives them in reverse) from the end up to the first pose where
+// it can turn half a turn with the recorded objects outside the turning circle. Poses overlapping walls or boxes are
+// passed only at the start (backing out of an overlap). Nothing when the robot is not at the path's end, a later pose
+// overlaps, or no such pose lies within `max_length`.
+std::optional<std::vector<Pose2D>> reverse_out(
+  const Pose2D & robot, const std::vector<Pose2D> & came, const std::vector<ClearanceObject> & objects,
+  const PoseFree & free, const TurnClearanceParams & p = TurnClearanceParams(), double max_length = 1.0,
+  double near = 0.15);
+
 }  // namespace logicat_mission
