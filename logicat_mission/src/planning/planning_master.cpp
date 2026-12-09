@@ -368,6 +368,21 @@ void PlanningMaster::enter(const Transition & t)
         }
         const double len = planner_->path_length();
         targets_->set_last_path(planner_->path());
+        came_in_.clear();
+        {
+          const auto & ps = planner_->path().poses;
+          for (size_t i = 0; i < ps.size(); ++i) {   // heading of travel (planner poses may carry none)
+            const auto & a = ps[i].pose.position;
+            double yaw = yaw_of(ps[i].pose.orientation);
+            if (i + 1 < ps.size()) {
+              const auto & b = ps[i + 1].pose.position;
+              if (std::hypot(b.x - a.x, b.y - a.y) > 1e-4) {
+                yaw = std::atan2(b.y - a.y, b.x - a.x);
+              }
+            }
+            came_in_.push_back(Pose2D{a.x, a.y, yaw});
+          }
+        }
         tracker_->start(id, planner_->path(), len, approach);
         arm_deadline(Module::Track,
           std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
@@ -489,6 +504,38 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
   }
   const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
   const auto tc = turn_room_on_map(*r, targets_->floor_objects(), free, turn_params_);
+  if (tc.move == ClearMove::Blocked) {
+    // No straight move gives room to turn (the pocket in front of a bin): back out the way it came in.
+    if (const auto back = reverse_out(*r, came_in_, targets_->floor_objects(), free, turn_params_)) {
+      ++map_room_moves_;
+      nav_msgs::msg::Path path;
+      path.header.frame_id = planner_->path().header.frame_id;
+      path.header.stamp = now();
+      for (const auto & q : *back) {
+        geometry_msgs::msg::PoseStamped p;
+        p.header = path.header;
+        p.pose.position.x = q.x;
+        p.pose.position.y = q.y;
+        p.pose.orientation = quaternion_from_yaw(q.yaw);
+        path.poses.push_back(p);
+      }
+      RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here, back out %zu poses "
+        "the way it came in, then plan again", *along, back->size());
+      arm_deadline(Module::Plan, timeouts_.clear_move);
+      came_in_.clear();   // once: the next room check starts from where it backed out to
+      tracker_->follow_reverse(path, [this, id, at = *r](bool ok, const std::string & why) {
+          if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+            return;
+          }
+          if (!ok) {
+            RCLCPP_WARN(get_logger(), "back out the way it came: %s, plan again from here", why.c_str());
+            clear_failed_at_ = at;
+          }
+          replan_();
+        });
+      return true;
+    }
+  }
   if (tc.move != ClearMove::Forward && tc.move != ClearMove::Backward) {
     if (tc.move == ClearMove::Blocked) {
       RCLCPP_WARN(get_logger(), "path collides %.2f m along its start and no straight move gives room to turn",

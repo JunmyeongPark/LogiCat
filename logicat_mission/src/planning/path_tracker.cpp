@@ -26,6 +26,7 @@ PathTrackerConfig read_config(rclcpp::Node & node)
   c.drive_on_heading_action = node.declare_parameter("path_tracker.drive_on_heading_action", c.drive_on_heading_action);
   c.normal = declare_mode(node, "normal", c.normal);
   c.approach = declare_mode(node, "approach", c.approach);
+  c.reverse = declare_mode(node, "reverse", c.reverse);
   c.approach_distance = node.declare_parameter("path_tracker.approach_distance", c.approach_distance);
   c.retreat_distance = node.declare_parameter("path_tracker.retreat_distance", c.retreat_distance);
   c.retreat_speed = node.declare_parameter("path_tracker.retreat_speed", c.retreat_speed);
@@ -394,6 +395,28 @@ void PathTracker::drive_straight(double distance, std::function<void(bool, const
     g,
     [result](const ActionCall<BackUp>::Result & r) {
       result(r.code, r.result ? r.result->error_code : 0, r.result ? r.result->error_msg : "");
+    },
+    [done](const std::string & why) {done(false, why);});
+}
+
+void PathTracker::follow_reverse(const nav_msgs::msg::Path & path, std::function<void(bool, const std::string &)> done)
+{
+  FollowPath::Goal g;
+  g.path = path;
+  g.controller_id = config_.reverse.controller_id;
+  g.goal_checker_id = config_.reverse.goal_checker_id;
+  g.progress_checker_id = config_.reverse.progress_checker_id;
+  RCLCPP_INFO(node_.get_logger(), "back out along the way in (%zu poses) with %s", path.poses.size(),
+    g.controller_id.c_str());
+  follow_.send(
+    g,
+    [done](const ActionCall<FollowPath>::Result & r) {
+      if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
+        done(true, "");
+      } else {
+        done(false, "refused or stopped (" + std::to_string(r.result ? r.result->error_code : 0) + " " +
+          (r.result ? r.result->error_msg : std::string()) + ")");
+      }
     },
     [done](const std::string & why) {done(false, why);});
 }

@@ -54,11 +54,18 @@ bool straight_ok(
   const TurnClearanceParams & p)
 {
   const int n = std::max(1, static_cast<int>(std::ceil(std::abs(s) / p.step)));
+  // Backing out of an overlap (e.g. right after placing, the front over the bin on the map): the way back is the way
+  // the robot came in, so poses still overlapping are passed until the first free one; after that all must be free.
+  bool escaping = s < 0.0 && free && !free(r);
   for (int k = 1; k <= n; ++k) {
     const Pose2D q = along(r, s * k / n);
     if (free && !free(q)) {
+      if (escaping) {
+        continue;
+      }
       return false;
     }
+    escaping = false;
     for (const auto & o : objects) {
       if (touches(q, o, p) && !touches(r, o, p)) {
         return false;
@@ -367,6 +374,46 @@ std::optional<std::vector<Pose2D>> straight_approach(
     return std::nullopt;
   }
   return poses;
+}
+
+std::optional<std::vector<Pose2D>> reverse_out(
+  const Pose2D & robot, const std::vector<Pose2D> & came, const std::vector<ClearanceObject> & objects,
+  const PoseFree & free, const TurnClearanceParams & p, double max_length, double near)
+{
+  if (came.size() < 2 || std::hypot(came.back().x - robot.x, came.back().y - robot.y) > near) {
+    return std::nullopt;
+  }
+  std::vector<Pose2D> out;
+  bool escaping = free && !free(robot);
+  double length = 0.0;
+  Pose2D prev = robot;
+  for (auto it = came.rbegin(); it != came.rend(); ++it) {
+    const double step = std::hypot(it->x - prev.x, it->y - prev.y);
+    // fill gaps longer than p.step so the footprint check does not jump over a wall end
+    const int n = std::max(1, static_cast<int>(std::ceil(step / p.step)));
+    for (int k = 1; k <= n; ++k) {
+      const double t = static_cast<double>(k) / n;
+      const Pose2D q{prev.x + (it->x - prev.x) * t, prev.y + (it->y - prev.y) * t,
+        k == n ? it->yaw : prev.yaw + std::remainder(it->yaw - prev.yaw, 2.0 * M_PI) * t};
+      if (free && !free(q)) {
+        if (!escaping) {
+          return std::nullopt;
+        }
+        continue;
+      }
+      escaping = false;
+    }
+    length += step;
+    if (length > max_length + 1e-9) {
+      return std::nullopt;
+    }
+    prev = *it;
+    out.push_back(*it);
+    if (length >= p.step && can_turn_around(*it, free) && clear_of(*it, objects, p)) {
+      return out;
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace logicat_mission

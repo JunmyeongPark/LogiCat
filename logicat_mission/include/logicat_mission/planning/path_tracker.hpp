@@ -42,6 +42,8 @@ struct PathTrackerConfig
   std::string drive_on_heading_action{"/drive_on_heading"};   // forward room before a turn
   DriveModeIds normal{"FollowPath", "general_goal_checker", "progress_checker"};
   DriveModeIds approach{"Approach", "precise_goal_checker", "approach_progress_checker"};
+  // Backing out along the path it came in on (reverse_out): the controller drives the poses in reverse, facing them.
+  DriveModeIds reverse{"Reverse", "precise_goal_checker", "approach_progress_checker"};
   double approach_distance{0.30};   // remaining path length driven in APPROACH mode
   double retreat_distance{0.20};
   double retreat_speed{0.05};       // needs behavior_server backup.minimum_speed <= this
@@ -73,6 +75,8 @@ public:
   // Drive straight by `distance` m (negative: backward) with Nav2 DriveOnHeading / BackUp, then done(ok, why).
   // Makes room to turn before a plan or a put-down (turn_clearance.hpp).
   void drive_straight(double distance, std::function<void(bool, const std::string &)> done);
+  // Drive `path` in reverse (the robot keeps facing along each pose's heading, moving backward) with config.reverse.
+  void follow_reverse(const nav_msgs::msg::Path & path, std::function<void(bool, const std::string &)> done);
   void cancel();
   uint8_t mode() const {return mode_;}   // MissionState::MODE_*
   const PathTrackerConfig & config() const {return config_;}
