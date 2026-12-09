@@ -612,21 +612,8 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   drive_view_pose_ = node_.declare_parameter("coverage.drive_view_pose", drive_view_pose_);
   pose_tolerance_ = node_.declare_parameter("coverage.pose_tolerance", pose_tolerance_);
   grid_ = CoverageGrid(p);
-  const auto map_topic = node_.declare_parameter("coverage.map_topic", std::string("/map"));
-  const auto out_topic = node_.declare_parameter("coverage.topic", std::string("/coverage"));
-
-  map_sub_ = node_.create_subscription<nav_msgs::msg::OccupancyGrid>(
-    map_topic, rclcpp::QoS(1).reliable().transient_local(),
-    [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr m) {grid_.set_map(*m);});
-  coverage_pub_ = node_.create_publisher<nav_msgs::msg::OccupancyGrid>(
-    out_topic, rclcpp::QoS(1).reliable().transient_local());
-  publish_timer_ = node_.create_wall_timer(std::chrono::seconds(1), [this]() {
-      if (grid_.has_map()) {
-        auto m = grid_.to_msg();
-        m.header.stamp = node_.now();
-        coverage_pub_->publish(m);
-      }
-    });
+  map_topic_ = node_.declare_parameter("coverage.map_topic", map_topic_);
+  topic_ = node_.declare_parameter("coverage.topic", topic_);
 }
 
 void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive)

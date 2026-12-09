@@ -17,7 +17,6 @@
 #include "logicat_mission/state/mission_state_machine.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "sensor_msgs/msg/point_cloud2.hpp"
 
 namespace logicat_mission
 {
@@ -99,8 +98,12 @@ public:
 
   // Goal pose of a task with its current attempt (approach direction variant).
   std::optional<Pose2D> goal_for(const Task & t) const;
-  // The object being approached is published with a smaller ring (active_obstacle_radius).
+  // The object being approached: left out of the camera layer (its approach pose stands inside its padding).
   void set_active_object(int32_t id) {active_ = id;}
+  // Camera layer of the planning grid (plan 5-2): floor objects that are obstacles now (map frame).
+  std::vector<std::pair<double, double>> obstacle_objects() const;
+  // Called by planning_master's tick (home pose once TF is up).
+  void tick();
 
   // MissionQueries
   bool has_pickable_object() const override;
@@ -144,7 +147,6 @@ private:
   int32_t bin_index_for(const std::string & object_class) const;
   double distance_to_robot(double x, double y) const;
   double variant(uint8_t attempt) const;
-  void publish_obstacles();
   void infer_last_bin();
   void found_again(int32_t object_id);   // a lost object has a fresh position: not lost any more
 
@@ -185,8 +187,6 @@ private:
   std::optional<Pose2D> home_param_;
   bool home_pending_{false};             // no pose at the start: the first pose to come is the start
   FrontierSource * frontiers_{nullptr};
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacles_pub_;
-  rclcpp::TimerBase::SharedPtr obstacles_timer_;
 };
 
 }  // namespace logicat_mission

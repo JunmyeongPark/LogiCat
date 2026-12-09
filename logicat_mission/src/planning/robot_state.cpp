@@ -34,27 +34,24 @@ RobotState::RobotState(rclcpp::Node & node)
   open_threshold_ = node_.declare_parameter("grip.open_threshold", open_threshold_);
 
   tf_ = std::make_shared<tf2_ros::Buffer>(node_.get_clock());
-  listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_, &node_, false);
+}
 
-  odom_sub_ = node_.create_subscription<nav_msgs::msg::Odometry>(
-    "/odom", rclcpp::SensorDataQoS(), [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {
-      const auto now = node_.now();
-      last_odom_ = now;
-      const auto & t = m->twist.twist;
-      if (std::hypot(t.linear.x, t.linear.y) > still_linear_ || std::fabs(t.angular.z) > still_angular_ ||
-      last_moving_.nanoseconds() == 0)
-      {
-        last_moving_ = now;
-      }
-    });
-  joint_sub_ = node_.create_subscription<sensor_msgs::msg::JointState>(
-    "/joint_states", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::JointState::ConstSharedPtr m) {
-      for (size_t i = 0; i < m->name.size() && i < m->position.size(); ++i) {
-        joints_[m->name[i]] = m->position[i];
-      }
-    });
-  scan_sub_ = node_.create_subscription<sensor_msgs::msg::LaserScan>(
-    "/scan", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::LaserScan::ConstSharedPtr m) {scan_ = m;});
+void RobotState::on_odom(const nav_msgs::msg::Odometry & m, const rclcpp::Time & received)
+{
+  last_odom_ = received;
+  const auto & t = m.twist.twist;
+  if (std::hypot(t.linear.x, t.linear.y) > still_linear_ || std::fabs(t.angular.z) > still_angular_ ||
+    last_moving_.nanoseconds() == 0)
+  {
+    last_moving_ = received;
+  }
+}
+
+void RobotState::on_joints(const sensor_msgs::msg::JointState & m)
+{
+  for (size_t i = 0; i < m.name.size() && i < m.position.size(); ++i) {
+    joints_[m.name[i]] = m.position[i];
+  }
 }
 
 std::optional<Pose2D> RobotState::pose() const

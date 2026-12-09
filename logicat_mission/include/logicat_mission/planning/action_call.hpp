@@ -62,7 +62,7 @@ public:
         if (client_->action_server_is_ready()) {
           wait_timer_->cancel();
           dispatch(s, goal, on_done, on_error, on_feedback);
-        } else if (node_.now() > deadline) {
+        } else if (server_wait_ > 0.0 && node_.now() > deadline) {   // server_wait 0: wait as long as it takes
           wait_timer_->cancel();
           active_ = false;
           on_error("action server " + name_ + " not available");

@@ -1,6 +1,7 @@
 // What the modules need to know about the robot right now: pose in the map (TF), whether the base stands
 // still (/odom), joint positions (/joint_states, gripper included) and the latest /scan.
-// One instance in planning_master, shared by reference. Callbacks run in planning_master's executor.
+// One instance in planning_master, shared by reference. planning_master owns the subscriptions and the TF listener
+// (master rule): its callbacks only store the messages, and its tick hands them over here (on_odom, on_joints, on_scan).
 #pragma once
 
 #include <map>
@@ -35,6 +36,12 @@ public:
   std::optional<geometry_msgs::msg::TransformStamped> lookup(
     const std::string & target, const std::string & source, const rclcpp::Time & stamp) const;
 
+  // Latest messages, handed over by planning_master's tick.
+  void on_odom(const nav_msgs::msg::Odometry & m, const rclcpp::Time & received);
+  void on_joints(const sensor_msgs::msg::JointState & m);
+  void on_scan(sensor_msgs::msg::LaserScan::ConstSharedPtr m) {scan_ = std::move(m);}
+  std::shared_ptr<tf2_ros::Buffer> tf_buffer() const {return tf_;}
+
   // Base slower than pick.still (linear, angular) for at least `seconds` (docs 4.5).
   bool still(double seconds) const;
   std::optional<double> joint(const std::string & name) const;
@@ -48,7 +55,6 @@ public:
 private:
   rclcpp::Node & node_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
-  std::shared_ptr<tf2_ros::TransformListener> listener_;
   std::string map_frame_{"map"};
   std::string base_frame_{"base_link"};
   std::string gripper_joint_{"gripper_left_joint"};
@@ -62,10 +68,6 @@ private:
   rclcpp::Time last_moving_;
   rclcpp::Time last_odom_;
   sensor_msgs::msg::LaserScan::ConstSharedPtr scan_;
-
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
 };
 
 // Yaw of a quaternion message.

@@ -1,4 +1,4 @@
-// place: check the object is still held and the bin takes its class, call the ExecutePlace server
+// place: check the object is still held and the bin takes its class (planning decides), then ArmGoal PLACE to control
 // (docs 4.6), then back to the drive pose.
 // Result: Event PlaceResult
 //   stage Check:   reason ClassMismatch (bin does not take this class)
@@ -8,8 +8,7 @@
 
 #include <string>
 
-#include "logicat_interfaces/action/execute_place.hpp"
-#include "logicat_mission/planning/action_call.hpp"
+#include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/planning/target_planner.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -22,7 +21,8 @@ namespace logicat_mission
 class Place
 {
 public:
-  Place(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
+  Place(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+    PlanningIO & io);
 
   void start(uint64_t request_id, int32_t object_id, int32_t bin_index);
   // Put the held object on the floor place.floor_x ahead (bin_class "floor"), X1. Result like start().
@@ -30,7 +30,6 @@ public:
   void cancel();
 
 private:
-  using ExecutePlace = logicat_interfaces::action::ExecutePlace;
   void report(CheckStage stage, CheckReason reason, bool success, const FaultCode & fault, const std::string & detail);
   void error(const std::string & detail);
 
@@ -39,8 +38,7 @@ private:
   RobotState & robot_;
   ArmMotion & arm_;
   TargetPlanner & targets_;
-  ActionCall<ExecutePlace> exec_;
-  double exec_timeout_{0.0};
+  PlanningIO & io_;
   double floor_x_{0.16};
 
   uint64_t request_id_{0};

@@ -89,7 +89,8 @@ class DetectServer(Node):
         self.frame_id = p("frame_id", "").value  # "" = the color image header's frame_id
         self.jaw_mask_path = p("jaw_mask", "").value  # "" = package wrist_jaw_mask.png, "none" = no mask
         self.default_frames = p("default_frames", 5).value
-        self.frame_timeout = p("frame_timeout", 3.0).value
+        # 0 = no timeout (2026-12-09 plan: no timeouts for now): wait until the frames arrive or the goal is canceled
+        self.frame_timeout = p("frame_timeout", 0.0).value
         self.sync_slop = p("sync_slop", 0.02).value
         self.min_plane_inliers = p("min_plane_inliers", 0.3).value
         self.min_camera_height = p("min_camera_height", 0.05).value
@@ -134,9 +135,15 @@ class DetectServer(Node):
         self.K = list(msg.k)
 
     def on_pair(self, cmsg, dmsg):
+        """Callback: only store the synced message pair (decoding and masking run in the goal, not here)."""
         with self.lock:
-            if len(self.buf) >= self.want:
-                return
+            if len(self.buf) < self.want:
+                self.buf.append((cmsg, dmsg))
+                if len(self.buf) >= self.want:
+                    self.got.set()
+
+    def decode(self, cmsg, dmsg):
+        """Message pair -> (color, depth, header) with the jaw mask applied, or None if it cannot be decoded."""
         try:
             if self.compressed:
                 color, depth = decode_color_compressed(cmsg), decode_depth_compressed(dmsg)
@@ -144,9 +151,9 @@ class DetectServer(Node):
                 color, depth = decode_color_raw(cmsg), decode_depth_raw(dmsg)
         except Exception as e:  # noqa: BLE001
             self.get_logger().warning(f"frame decode failed: {e}", throttle_duration_sec=5.0)
-            return
+            return None
         if color is None or depth is None:
-            return
+            return None
         if self.mask is not None and self.mask.shape != depth.shape and not self.mask_warned:
             self.mask_warned = True
             self.get_logger().warning(f"jaw mask {self.mask.shape[1]}x{self.mask.shape[0]} does not match depth "
@@ -156,21 +163,30 @@ class DetectServer(Node):
             depth[self.mask] = 0
             color = color.copy()
             color[self.mask[:color.shape[0], :color.shape[1]]] = MASK_GRAY
-        with self.lock:
-            if len(self.buf) < self.want:
-                self.buf.append((color, depth, cmsg.header))
-                if len(self.buf) >= self.want:
-                    self.got.set()
+        return color, depth, cmsg.header
 
-    def capture(self, n):
-        with self.lock:
-            self.buf, self.want = [], n
-            self.got.clear()
-        ok = self.got.wait(self.frame_timeout)
-        with self.lock:
-            buf, self.want = self.buf, 0
-            self.buf = []
-        return buf if ok and len(buf) >= n else None, len(buf)
+    def capture(self, n, gh=None):
+        """Collect n decodable pairs received after the call. frame_timeout 0 = wait until they arrive
+        (or the goal is canceled / ROS shuts down). Returns (frames or None, number collected)."""
+        frames = []
+        start = time.monotonic()
+        while len(frames) < n:
+            with self.lock:
+                self.buf, self.want = [], n - len(frames)
+                self.got.clear()
+            while not self.got.wait(0.1):
+                timed_out = self.frame_timeout > 0 and time.monotonic() - start > self.frame_timeout
+                if timed_out or not rclpy.ok() or (gh is not None and gh.is_cancel_requested):
+                    with self.lock:
+                        got, self.want, self.buf = len(self.buf), 0, []
+                    return None, len(frames) + got
+            with self.lock:
+                pairs, self.want, self.buf = self.buf, 0, []
+            for cmsg, dmsg in pairs:
+                f = self.decode(cmsg, dmsg)
+                if f is not None:
+                    frames.append(f)
+        return frames[:n], len(frames)
 
     def execute(self, gh):
         goal = gh.request
@@ -182,9 +198,9 @@ class DetectServer(Node):
         fb.phase = "capture"
         gh.publish_feedback(fb)
         t0 = time.perf_counter()
-        frames, got = self.capture(n)
+        frames, got = self.capture(n, gh)
         if frames is None or self.K is None:
-            res.fault = fault("H03", f"{got}/{n} frames in {self.frame_timeout:.1f} s"
+            res.fault = fault("H03", f"{got}/{n} frames" + (f" in {self.frame_timeout:.1f} s" if self.frame_timeout > 0 else " (canceled)")
                               + ("" if self.K is not None else ", no camera_info"))
             self.get_logger().warning(f"detect: {res.fault.detail}")
             gh.succeed()

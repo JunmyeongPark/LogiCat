@@ -1,128 +1,112 @@
-// path_tracker: follow the path with a driving mode passed to Nav2 FollowPath (controller_id,
-// goal_checker_id, progress_checker_id), BackUp for RETREAT, stuck detection, unstick rotation. docs 4.3, 4.7.
-// Result: Event TrackResult (Arrived / Nav2Failed / BackupFailed / PathBlocked), TrackStuck while following,
-// or Error. PathBlocked: while following in NORMAL mode the rest of the path is re-checked with the footprint
-// (/is_path_valid) every recheck_period; `recheck_confirm` invalid answers in a row cancel FollowPath at once
-// instead of driving up to the obstacle and waiting for the stuck detection or the progress checker.
+// path_tracker: the planning side's window to control for base motion (plan 5-3, 7). It sends TrackGoal (NORMAL with
+// an APPROACH part, REVERSE, STRAIGHT, SPIN, STOP) through PlanningIO and turns the TrackStatus answers into events.
+// control only executes; path_tracker keeps the planning decisions:
+//   - re-check of the rest of the path on the drive grid while driving in NORMAL mode (K14 -> PathBlocked)
+//   - stuck: control commands motion (TrackStatus.commanding) but /cmd_vel after collision_monitor stays zero
+//   - unstick toward the freer side (K6, P6), turn around before a put-down (X1), room to turn (turn_clearance)
+// Result: Event TrackResult (Arrived / Nav2Failed / BackupFailed / PathBlocked), TrackStuck, or Error.
+// All inputs (on_status, on_cmd_vel, tick) come from planning_master's tick; nothing here touches ROS topics.
 #pragma once
 
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
-#include "geometry_msgs/msg/twist.hpp"
-#include "geometry_msgs/msg/twist_stamped.hpp"
-#include "logicat_mission/planning/action_call.hpp"
+#include "logicat_interfaces/msg/track_goal.hpp"
+#include "logicat_interfaces/msg/track_status.hpp"
+#include "logicat_mission/planning/obstacle_grid.hpp"
+#include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/state/mission_types.hpp"
-#include "nav2_msgs/action/back_up.hpp"
-#include "nav2_msgs/action/drive_on_heading.hpp"
-#include "nav2_msgs/action/follow_path.hpp"
-#include "nav2_msgs/action/spin.hpp"
-#include "nav2_msgs/srv/is_path_valid.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace logicat_mission
 {
 
-// Nav2 plugin ids of one driving mode (FollowPath goal fields). Agreed with nav2.yaml, docs 4.7.
-struct DriveModeIds
-{
-  std::string controller_id;
-  std::string goal_checker_id;
-  std::string progress_checker_id;
-};
-
-// Names and values read from parameters path_tracker.* (config/mission.yaml).
 struct PathTrackerConfig
 {
-  std::string follow_path_action{"/follow_path"};
-  std::string backup_action{"/backup"};
-  std::string spin_action{"/spin"};
-  std::string drive_on_heading_action{"/drive_on_heading"};   // forward room before a turn
-  DriveModeIds normal{"FollowPath", "general_goal_checker", "progress_checker"};
-  DriveModeIds approach{"Approach", "precise_goal_checker", "approach_progress_checker"};
-  // Backing out along the path it came in on (reverse_out): the controller drives the poses in reverse, facing them.
-  DriveModeIds reverse{"Reverse", "precise_goal_checker", "approach_progress_checker"};
-  double approach_distance{0.30};   // remaining path length driven in APPROACH mode
+  double approach_distance{0.30};   // remaining path length driven in APPROACH mode (control switches by itself)
   double retreat_distance{0.20};
-  double retreat_speed{0.05};       // needs behavior_server backup.minimum_speed <= this
   double unstick_angle{0.6};        // rad
-  double clear_speed{0.10};         // m/s forward before a turn (behavior_server drive_on_heading.minimum_speed)
-  std::string command_topic{"/cmd_vel_nav"};  // controller output
-  std::string output_topic{"/cmd_vel"};       // after velocity_smoother and collision_monitor
-  bool stamped{true};               // Nav2 enable_stamped_cmd_vel (Lyrical default true)
-  double stuck_time{2.0};
-  std::string is_path_valid_service{"/is_path_valid"};
+  double stuck_time{2.0};           // s commanding while /cmd_vel stays zero
   double recheck_period{0.5};       // s, 0 = off
-  int recheck_confirm{2};           // invalid answers in a row
+  int recheck_confirm{2};           // blocked answers in a row
   double recheck_lookahead{-1.0};   // m of path ahead to check, -1 = all of it
+  double recheck_skip{0.10};        // m: from this far ahead of the pose nearest the robot
+  double response_timeout{0.0};     // s without a TrackStatus for the goal -> Error; 0 = off (no timeouts for now)
 };
 
 class PathTracker
 {
 public:
-  PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot);
+  using Done = std::function<void(bool ok, const std::string & why)>;
+  using TrackGoal = logicat_interfaces::msg::TrackGoal;
+  using TrackStatus = logicat_interfaces::msg::TrackStatus;
 
-  // Follow `path`. With `approach`, the last approach_distance is driven in APPROACH mode (objects, bins).
+  PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot, const ObstacleGrid & grid, PlanningIO & io);
+
+  // Follow `path`. With `approach`, the last approach_distance is driven in APPROACH mode and ends precisely.
   void start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach);
-  // RETREAT: Nav2 BackUp retreat_distance at retreat_speed.
+  // RETREAT: straight back retreat_distance.
   void start_retreat(uint64_t request_id);
-  // Rotate toward the freer side with Nav2 Spin, the other side if that fails; then `done` (K6, P6).
+  // Rotate toward the freer side, the other side if that fails; then `done` (K6, P6).
   void unstick(std::function<void()> done);
-  // Turn 180 deg with Nav2 Spin (left, then right if that fails): done(ok, why). Before a floor put-down (X1).
-  void turn_around(std::function<void(bool, const std::string &)> done);
-  // Drive straight by `distance` m (negative: backward) with Nav2 DriveOnHeading / BackUp, then done(ok, why).
-  // Makes room to turn before a plan or a put-down (turn_clearance.hpp).
-  void drive_straight(double distance, std::function<void(bool, const std::string &)> done);
-  // Drive `path` in reverse (the robot keeps facing along each pose's heading, moving backward) with config.reverse.
-  void follow_reverse(const nav_msgs::msg::Path & path, std::function<void(bool, const std::string &)> done);
+  // Turn 180 deg (left, then right if that fails): done(ok, why). Before a floor put-down (X1).
+  void turn_around(Done done);
+  // Drive straight by `distance` m (negative: backward), then done(ok, why) (turn_clearance.hpp).
+  void drive_straight(double distance, Done done);
+  // Drive `path` in reverse (facing along each pose, moving backward).
+  void follow_reverse(const nav_msgs::msg::Path & path, Done done);
   void cancel();
   uint8_t mode() const {return mode_;}   // MissionState::MODE_*
   const PathTrackerConfig & config() const {return config_;}
 
-private:
-  using FollowPath = nav2_msgs::action::FollowPath;
-  using BackUp = nav2_msgs::action::BackUp;
-  using Spin = nav2_msgs::action::Spin;
-  using DriveOnHeading = nav2_msgs::action::DriveOnHeading;
+  // From planning_master's tick.
+  void on_status(const TrackStatus & s);
+  void on_cmd_vel(double v, double w, const rclcpp::Time & received);
+  void tick();
 
-  void follow(const DriveModeIds & ids, uint8_t mode);
-  void spin(double angle, bool retry_other_side, std::function<void()> done);
-  double freer_side() const;      // +1 left, -1 right
-  void on_command(double v, double w);
-  void on_output(double v, double w);
-  void watch_stuck();
+private:
+  enum class Kind : uint8_t {None, Follow, Retreat, Motion};
+  uint32_t send(TrackGoal g, Kind kind, Done done = nullptr);
+  void stop_current();
   void recheck_path();
-  void report(EventType type, TrackOutcome outcome, uint16_t nav2_error, const std::string & detail);
+  void watch_stuck();
+  double freer_side() const;      // +1 left, -1 right
+  void spin(double angle, bool retry_other_side, std::function<void()> done);
+  void finish(bool ok, uint16_t code, const std::string & detail, bool canceled_by_other);
+  void report(EventType type, TrackOutcome outcome, uint16_t code, const std::string & detail);
 
   rclcpp::Node & node_;
   EventSink sink_;
   RobotState & robot_;
+  const ObstacleGrid & grid_;
+  PlanningIO & io_;
   PathTrackerConfig config_;
-  ActionCall<FollowPath> follow_;
-  ActionCall<BackUp> backup_;
-  ActionCall<Spin> spin_;
-  ActionCall<DriveOnHeading> drive_;
 
-  uint64_t request_id_{0};
-  bool running_{false};
-  bool following_{false};       // FollowPath running (stuck detection on)
-  bool use_approach_{false};
+  uint32_t next_id_{0};
+  uint32_t goal_id_{0};          // TrackGoal currently ours
+  std::set<uint32_t> stopped_;   // ids we stopped or replaced: their CANCELED is not an error
+  Kind kind_{Kind::None};
+  Done done_;
+  uint64_t request_id_{0};       // mission request of a Follow / Retreat
+  bool running_{false};          // a Follow / Retreat whose result is still to report
   uint8_t mode_{MissionState::MODE_NONE};
-  nav_msgs::msg::Path path_;
+  std::vector<Pose2D> path_;
+  bool approach_{false};      // the path ends with an APPROACH part (not re-checked: it runs into the target)
+  rclcpp::Time sent_at_;
+  bool status_seen_{false};
 
-  rclcpp::Time last_command_moving_;
+  bool commanding_{false};
+  rclcpp::Time last_commanding_;
   rclcpp::Time last_output_moving_;
   rclcpp::Time stuck_since_;
   bool stuck_reported_{false};
-  rclcpp::SubscriptionBase::SharedPtr command_sub_;
-  rclcpp::SubscriptionBase::SharedPtr output_sub_;
-  rclcpp::TimerBase::SharedPtr stuck_timer_;
-  rclcpp::Client<nav2_msgs::srv::IsPathValid>::SharedPtr valid_client_;
-  rclcpp::TimerBase::SharedPtr recheck_timer_;
-  bool recheck_pending_{false};
-  int invalid_in_row_{0};
+  rclcpp::Time last_recheck_;
+  int blocked_in_row_{0};
 };
 
 }  // namespace logicat_mission

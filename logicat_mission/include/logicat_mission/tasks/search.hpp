@@ -12,6 +12,7 @@
 
 #include "logicat_interfaces/action/detect.hpp"
 #include "logicat_mission/planning/action_call.hpp"
+#include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/planning/target_planner.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -31,7 +32,8 @@ enum class ViewKind : uint8_t {Observe, Drive, None};
 class Search
 {
 public:
-  Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
+  Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+    PlanningIO & io);
 
   void start(uint64_t request_id, bool detect_bins, ScanMode mode);
   // Register one Detect result (objects, bin tags) taken in a `view` pose; marks coverage for Observe / Drive.
@@ -59,7 +61,9 @@ private:
   RobotState & robot_;
   ArmMotion & arm_;
   TargetPlanner & targets_;
-  ActionCall<Detect> detect_;
+  PlanningIO & io_;
+  uint64_t detect_token_{0};
+  uint64_t settle_token_{0};
   std::vector<double> angles_;          // rad
   std::vector<double> narrow_angles_;   // rad
   double settle_{0.5};
@@ -80,7 +84,6 @@ private:
   size_t objects_seen_{0};
   size_t bins_seen_{0};
   std::vector<std::string> found_;
-  rclcpp::TimerBase::SharedPtr settle_timer_;
   ViewCallback view_cb_;
 };
 
