@@ -212,14 +212,8 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
       return to_bin_view("S13", "holding, bin material unknown");
     }
     if (!ctx_.holding) {
-      if (q_.all_objects_found()) {  // S12: every class seen, take the one on the way to the bins
-        const Task t = q_.on_route_object_task();
-        if (t.target_id >= 0) {
-          set_task(t);
-          return go(MissionState::PATH_PLANNING, "S12", "all objects found, pick the one on the way");
-        }
-      }
-      // S11: record what was seen and drive on toward the bins.
+      // S11: record what was seen and drive on toward the bins. The route phase only reads the bin tags; objects are
+      // picked after all three tags are read (no S12 since 2026-12-09), except one that blocks the way (P9).
       if (q_.viewpoints_left(ctx_.viewpoint_index)) {
         set_task(q_.viewpoint_task(ctx_.viewpoint_index));
         ++ctx_.viewpoint_index;
