@@ -233,15 +233,14 @@ protected:
     to_tracking_object();
     expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
   }
-  void to_retreat_holding()
+  void to_retreat_holding()   // picked; no retreat since 2026-12-09: straight to planning the way to the bin
   {
     to_pick();
-    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
+    expect(pick_exec(true), "C7", MS::PATH_PLANNING);
   }
   void to_place()
   {
     to_retreat_holding();
-    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
     expect(plan(true), "P1", MS::PATH_TRACKING);
     expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
   }
@@ -434,7 +433,6 @@ TEST_F(MissionSM, P4_viewpoint_unreachable_skipped)
 TEST_F(MissionSM, P5_no_path_to_bin)
 {
   to_retreat_holding();
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
   expect(plan(false), "P2", MS::PATH_PLANNING);
   expect(plan(false), "P2", MS::PATH_PLANNING);
   expect(plan(false), "P5", MS::FAULT);
@@ -444,7 +442,6 @@ TEST_F(MissionSM, P5_no_path_to_bin)
 TEST_F(MissionSM, R1_after_P5_tries_every_approach_again)
 {
   to_retreat_holding();
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
   expect(plan(false), "P2", MS::PATH_PLANNING);
   expect(plan(false), "P2", MS::PATH_PLANNING);
   expect(plan(false), "P5", MS::FAULT);   // all three approach directions used
@@ -493,11 +490,11 @@ TEST_F(MissionSM, K4_viewpoint_to_search)
   expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
 }
 
-TEST_F(MissionSM, K5_retreat_then_bin_or_bin_search)
+TEST_F(MissionSM, C7_picked_bin_unknown_bin_search)
 {
-  to_retreat_holding();
+  to_pick();
   q.bin_known = false;
-  expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+  expect(pick_exec(true), "C7", MS::SEARCH);
   EXPECT_TRUE(sm.context().search_bins);
 }
 
@@ -520,13 +517,6 @@ TEST_F(MissionSM, K8_timeout_replans)
 {
   to_tracking_object();
   expect(ev(EventType::Timeout, Module::Track), "K8", MS::PATH_PLANNING);
-}
-
-TEST_F(MissionSM, K10_retreat_failure_skipped)
-{
-  to_retreat_holding();
-  expect(track(TrackOutcome::BackupFailed), "K10", MS::PATH_PLANNING);
-  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
 }
 
 TEST_F(MissionSM, K11_error)
@@ -598,11 +588,11 @@ TEST_F(MissionSM, C6_class_unknown_look_again)
   EXPECT_TRUE(q.lost.empty());
 }
 
-TEST_F(MissionSM, C7_picked_retreat_to_bin)
+TEST_F(MissionSM, C7_picked_to_bin)
 {
   to_retreat_holding();
   EXPECT_TRUE(sm.context().holding);
-  EXPECT_EQ(sm.context().task.kind, TaskKind::Retreat);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
   EXPECT_TRUE(q.picked.count(7));
   EXPECT_TRUE(q.lost.empty());
 }
@@ -610,7 +600,7 @@ TEST_F(MissionSM, C7_picked_retreat_to_bin)
 TEST_F(MissionSM, C7_success_wins_over_fault_code_D5)
 {
   to_pick();
-  expect(pick_exec(true, FaultCode::F21_GRASP_MISSED), "C7", MS::PATH_TRACKING);
+  expect(pick_exec(true, FaultCode::F21_GRASP_MISSED), "C7", MS::PATH_PLANNING);
 }
 
 TEST_F(MissionSM, C8_three_retries_then_C9)
@@ -707,10 +697,13 @@ TEST_F(MissionSM, L11_executor_F30_next_direction_once_then_L12)
   EXPECT_FALSE(sm.context().recoverable);
 }
 
-TEST_F(MissionSM, L3_placed_retreat_next)
+TEST_F(MissionSM, L3_placed_next)
 {
   to_place();
-  expect(place_exec(true), "L3", MS::PATH_TRACKING);
+  auto t = sm.handle(place_exec(true));
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->row, "L3");
+  EXPECT_NE(sm.state(), MS::PATH_TRACKING);   // no retreat
   EXPECT_EQ(sm.context().objects_placed, 1);
   EXPECT_FALSE(sm.context().holding);
   EXPECT_TRUE(q.placed.count(7));
@@ -721,8 +714,7 @@ TEST_F(MissionSM, L4_last_object_then_done)
 {
   sm.context().objects_placed = 2;
   to_place();
-  expect(place_exec(true), "L4", MS::PATH_TRACKING);
-  expect(track(TrackOutcome::Arrived), "K5", MS::DONE);
+  expect(place_exec(true), "L4", MS::DONE);
   EXPECT_TRUE(q.lost.empty());
 }
 
@@ -765,7 +757,6 @@ TEST_F(MissionSM, R1_recovered_search)
 TEST_F(MissionSM, R1_recovered_holding_goes_to_bin)
 {
   to_retreat_holding();
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
   expect(ev(EventType::Error, Module::Plan), "P8", MS::FAULT);
   expect(recovery(true), "R1", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
@@ -826,17 +817,15 @@ TEST_F(MissionSM, full_run_three_objects)
     expect(search(), "S1", MS::PATH_PLANNING);
     expect(plan(true), "P1", MS::PATH_TRACKING);
     expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
-    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(pick_exec(true), "C7", MS::PATH_PLANNING);
     expect(plan(true), "P1", MS::PATH_TRACKING);
     expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
-    expect(place_exec(true), n < 3 ? "L3" : "L4", MS::PATH_TRACKING);
     if (n < 3) {
       q.pickable = false;
-      expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+      expect(place_exec(true), "L3", MS::SEARCH);
       q.pickable = true;
     } else {
-      expect(track(TrackOutcome::Arrived), "K5", MS::DONE);
+      expect(place_exec(true), "L4", MS::DONE);
     }
   }
   EXPECT_EQ(sm.context().objects_placed, 3);
@@ -897,9 +886,8 @@ TEST_F(MissionFlow, S12_third_object_picked_at_once_then_bin_view)
   EXPECT_EQ(sm.context().task.target_id, 5);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-  expect(pick_exec(true), "C7", MS::PATH_TRACKING);
   q.bin_known = false;  // bin materials not read yet: the rest of the route is skipped, to a bin front
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(pick_exec(true), "C7", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
   EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   EXPECT_TRUE(sm.context().search_bins);
@@ -1076,18 +1064,17 @@ TEST_F(MissionFlow, K12_last_object_goes_home)
     expect(search(), "S1", MS::PATH_PLANNING);
     expect(plan(true), "P1", MS::PATH_TRACKING);
     expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-    expect(pick_exec(true), "C7", MS::PATH_TRACKING);
-    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+    expect(pick_exec(true), "C7", MS::PATH_PLANNING);
     expect(plan(true), "P1", MS::PATH_TRACKING);
     expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
-    expect(place_exec(true), n < 3 ? "L3" : "L4", MS::PATH_TRACKING);
     if (n < 3) {
       q.pickable = false;
-      expect(track(TrackOutcome::Arrived), "K5", MS::SEARCH);
+      expect(place_exec(true), "L3", MS::SEARCH);
       q.pickable = true;
+    } else {
+      expect(place_exec(true), "K12", MS::PATH_PLANNING);
     }
   }
-  expect(track(TrackOutcome::Arrived), "K12", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::Home);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K13", MS::DONE);
@@ -1138,7 +1125,6 @@ protected:
   void to_bin_without_path()
   {
     to_retreat_holding();
-    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
     expect(plan(false), "P2", MS::PATH_PLANNING);
     expect(plan(false), "P2", MS::PATH_PLANNING);
   }
@@ -1219,7 +1205,6 @@ protected:
   void to_bin_planning()
   {
     to_retreat_holding();
-    expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
     ASSERT_EQ(sm.context().task.kind, TaskKind::Bin);
   }
 };
@@ -1255,8 +1240,7 @@ TEST_F(TurnRoom, X4_once_per_object)
   expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-  expect(pick_exec(true), "C7", MS::PATH_TRACKING);   // object 7 again
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);
+  expect(pick_exec(true), "C7", MS::PATH_PLANNING);   // object 7 again
   EXPECT_FALSE(sm.may_put_down_to_turn());
   EXPECT_FALSE(sm.handle(put_down()).has_value());   // not again: planning_master backs up or plans instead
   EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
@@ -1329,9 +1313,8 @@ TEST_F(MissionFlow, P9_route_viewpoint_blocked_by_an_object_picks_it)
   EXPECT_EQ(sm.context().task.target_id, 0);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-  expect(pick_exec(true), "C7", MS::PATH_TRACKING);
   q.bin_known = false;
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to a bin front (S13 rule)
+  expect(pick_exec(true), "C7", MS::PATH_PLANNING);  // to a bin front (S13 rule)
   EXPECT_EQ(sm.context().task.target_id, kBinCheck);
 }
 
@@ -1391,8 +1374,7 @@ TEST_F(MissionFlow, swap_on_the_way_to_a_bin_front_keeps_the_route_phase)
   expect(track(TrackOutcome::Arrived), "X3", MS::PATH_PLANNING);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-  expect(pick_exec(true), "C7", MS::PATH_TRACKING);
-  expect(track(TrackOutcome::Arrived), "K5", MS::PATH_PLANNING);  // to a bin front again, no F30
+  expect(pick_exec(true), "C7", MS::PATH_PLANNING);  // to a bin front again, no F30
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
   EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   EXPECT_EQ(phase(), MS::PHASE_ROUTE);
@@ -1517,7 +1499,7 @@ TEST_F(DriveDetect, dropped_object_is_looked_for_after_recovery)
   auto picked = ev(EventType::PickResult, Module::Pick);
   picked.stage = CheckStage::Execute;
   picked.success = true;
-  expect(picked, "C7", MS::PATH_TRACKING);
+  expect(picked, "C7", MS::PATH_PLANNING);
   expect(ev(EventType::GripLost), "G2", MS::FAULT);
   auto recovered = ev(EventType::RecoveryResult, Module::Recovery);
   recovered.success = true;

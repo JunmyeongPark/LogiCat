@@ -351,22 +351,22 @@ std::optional<Transition> MissionStateMachine::unclear_object(int32_t object_id,
 }
 
 // K5 / K10
-std::optional<Transition> MissionStateMachine::after_retreat(const std::string & row)
+std::optional<Transition> MissionStateMachine::after_retreat(const std::string & row, const std::string & what)
 {
   switch (ctx_.after_retreat) {
-    case AfterRetreat::Bin: return to_bin_or_search(row, "retreated");
+    case AfterRetreat::Bin: return to_bin_or_search(row, what);
     case AfterRetreat::Blocker:  // X3
       set_task(q_.object_task(ctx_.swap_target));
       ctx_.swap_target = -1;
-      return go(MissionState::PATH_PLANNING, "X3", "retreated, pick the object that blocked the way");
+      return go(MissionState::PATH_PLANNING, "X3", what + ", pick the object that blocked the way");
     case AfterRetreat::Done:
       if (q_.home_known()) {  // K12
         set_task(q_.home_task());
         ctx_.phase = Phase::Return;
-        return go(MissionState::PATH_PLANNING, "K12", "retreated, goal reached, back to the start");
+        return go(MissionState::PATH_PLANNING, "K12", what + ", goal reached, back to the start");
       }
-      return go(MissionState::DONE, row, "retreated, goal reached");
-    default: return next_object_or_search(row, "retreated");
+      return go(MissionState::DONE, row, what + ", goal reached");
+    default: return next_object_or_search(row, what);
   }
 }
 
@@ -652,8 +652,8 @@ std::optional<Transition> MissionStateMachine::handle_pick(const Event & e)
     ctx_.holding = true;
     ctx_.held_object_id = id;
     q_.mark_picked(id);
-    set_retreat(AfterRetreat::Bin);
-    return go(MissionState::PATH_TRACKING, "C7", "picked, retreat");
+    // No retreat (2026-12-09): the robot turns in place; PATH_PLANNING entry makes room to turn if needed.
+    return to_bin_or_search("C7", "picked");
   }
   if (e.fault.code == FaultCode::F21_GRASP_MISSED) {
     auto & n = ctx_.grasp_attempts[id];
@@ -736,8 +736,8 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
     q_.mark_placed(ctx_.held_object_id);
     ++ctx_.objects_placed;
     const bool done = ctx_.objects_placed >= ctx_.objects_goal;
-    set_retreat(done ? AfterRetreat::Done : AfterRetreat::Next);
-    return go(MissionState::PATH_TRACKING, done ? "L4" : "L3", "placed, retreat");
+    ctx_.after_retreat = done ? AfterRetreat::Done : AfterRetreat::Next;   // no retreat (2026-12-09), same next step
+    return after_retreat(done ? "L4" : "L3", "placed");
   }
   if (e.fault.code == FaultCode::F31_PLACE_MISSED) {  // L5
     ctx_.holding = false;
