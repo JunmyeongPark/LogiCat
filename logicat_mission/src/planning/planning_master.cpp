@@ -521,8 +521,8 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
         p.pose.orientation = quaternion_from_yaw(q.yaw);
         path.poses.push_back(p);
       }
-      RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here, back out %zu poses "
-        "the way it came in, then plan again", *along, back->size());
+      report_action("reverse_out", false, "path collides %.2f m along its start: no room to turn here, back out %zu "
+        "poses the way it came in, then plan again", *along, back->size());
       arm_deadline(Module::Plan, timeouts_.clear_move);
       came_in_.clear();   // once: the next room check starts from where it backed out to
       tracker_->follow_reverse(path, [this, id, at = *r](bool ok, const std::string & why) {

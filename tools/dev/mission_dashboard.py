@@ -89,6 +89,10 @@ BEHAVIOURS = [
     dict(key='goal_turn_warn', label='목표 회전 원 경고', key_path=True,
          text='도착 뒤 회전 원 안 기록 물체를 옮겨도 못 비킴: 그대로 계획(회전이 물체를 쓸 수 있음)',
          pattern=r'turning circle at the goal and no move'),
+    # main #19 (2026-12-09), after that regression: not taken in it either
+    dict(key='reverse_out', label='들어온 길로 후진', key_path=True,
+         text='곧게 이동해도 돌 자리가 없음(함 앞 주머니): 들어온 경로를 거꾸로 따라 반 바퀴 돌 수 있는 곳까지 후진한 뒤 재계획(한 번)',
+         pattern=r'no room to turn here, back out [0-9]+ poses'),
     dict(key='straight_stuck_warn', label='곧게 이동 불가 경고', key_path=False,
          text='벽 앞 갇힘인데 곧게 이동해도 돌 자리가 없음',
          pattern=r'no straight move gives room to turn'),
