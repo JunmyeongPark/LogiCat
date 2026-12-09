@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 
@@ -324,13 +326,13 @@ void PlanningMaster::enter(const Transition & t)
           if (const auto moved = goal_room_to_turn(*goal, targets_->floor_objects(), free, p)) {
             const double d = std::hypot(moved->x - goal->x, moved->y - goal->y);
             if (d > 1e-6) {
-              RCLCPP_INFO(get_logger(), "goal moved %.2f m along its heading: a recorded object lies within the "
-                "turning circle there", d);
+              report_action("goal_moved", false, "goal moved %.2f m along its heading: a recorded object lies "
+                "within the turning circle there", d);
             }
             plan_goal = *moved;
           } else {
-            RCLCPP_WARN(get_logger(), "a recorded object lies within the turning circle at the goal and no move "
-              "along its heading clears it: plan anyway (the turn there may sweep it)");
+            report_action("goal_turn_warn", true, "a recorded object lies within the turning circle at the goal "
+              "and no move along its heading clears it: plan anyway (the turn there may sweep it)");
           }
         }
         auto plan = [this, id, g = plan_goal]() {
@@ -468,7 +470,7 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
       }
     default: {
         const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
-        RCLCPP_INFO(get_logger(), "%s: drive %s %.2f m before planning", what.c_str(),
+        report_action("clear_before_plan", false, "%s: drive %s %.2f m before planning", what.c_str(),
           clear_move_name(tc.move), tc.distance);
         arm_deadline(Module::Plan, timeouts_.clear_move);
         tracker_->drive_straight(d, [this, id, next, at = *r](bool ok, const std::string & why) {
@@ -538,14 +540,14 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
   }
   if (tc.move != ClearMove::Forward && tc.move != ClearMove::Backward) {
     if (tc.move == ClearMove::Blocked) {
-      RCLCPP_WARN(get_logger(), "path collides %.2f m along its start and no straight move gives room to turn",
-        *along);
+      report_action("straight_stuck_warn", true,
+        "path collides %.2f m along its start and no straight move gives room to turn", *along);
     }
     return false;  // None: the robot can turn here, the collision is something else
   }
   ++map_room_moves_;
-  RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here (wall or box), drive %s "
-    "%.2f m and plan again", *along, clear_move_name(tc.move), tc.distance);
+  report_action("straight_replan", false, "path collides %.2f m along its start: no room to turn here (wall or box), "
+    "drive %s %.2f m and plan again", *along, clear_move_name(tc.move), tc.distance);
   arm_deadline(Module::Plan, timeouts_.clear_move);
   const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
   tracker_->drive_straight(d, [this, id, at = *r](bool ok, const std::string & why) {
@@ -578,8 +580,8 @@ bool PlanningMaster::straight_approach_instead(uint64_t id)
   if (!poses) {
     return false;
   }
-  RCLCPP_INFO(get_logger(), "path collides %.2f m along (past its start): check a straight approach instead",
-    *along);
+  report_action("straight_approach", false,
+    "path collides %.2f m along (past its start): check a straight approach instead", *along);
   planner_->check_path(id, *poses);
   arm_deadline(Module::Plan, timeouts_.plan);
   return true;
@@ -619,8 +621,8 @@ void PlanningMaster::put_down_behind(uint64_t id)
     turn_and_drop();
     return;
   }
-  RCLCPP_INFO(get_logger(), "put-down: back up %.2f m first, so the turn and the retreat keep clear of the objects",
-    back);
+  report_action("putdown_backup", false,
+    "put-down: back up %.2f m first, so the turn and the retreat keep clear of the objects", back);
   tracker_->drive_straight(-back, [this, id, turn_and_drop](bool ok, const std::string & why) {
       if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
         return;
@@ -708,6 +710,28 @@ void PlanningMaster::cancel_all()
 }
 
 // ---- state line (9.5) and /mission/state ------------------------------------------------------------------
+
+void PlanningMaster::report_action(const char * key, bool warn, const char * format, ...)
+{
+  char buf[512];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(buf, sizeof(buf), format, args);
+  va_end(args);
+  if (warn) {
+    RCLCPP_WARN(get_logger(), "%s", buf);
+  } else {
+    RCLCPP_INFO(get_logger(), "%s", buf);
+  }
+  MissionEvent e;
+  e.header.stamp = now();
+  e.machine = MissionEvent::MACHINE_MISSION;
+  e.from_state = sm_->state();
+  e.to_state = e.from_state;
+  e.reason = std::string("act/") + key + ": " + buf;
+  e.state_line = state_line();
+  event_pub_->publish(e);
+}
 
 std::string PlanningMaster::state_line() const
 {

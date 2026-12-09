@@ -285,7 +285,7 @@ class World(Node):
         self.follow_goal = 0
         self.drives = 0
         self.motion = 'idle'   # WORLD_DEBUG: what moves the robot now
-        self.events, self.mission, self.hw = [], None, None
+        self.events, self.actions, self.mission, self.hw = [], [], None, None
         self.virtual = None              # --external: last /virtual_detect/world
         cb = ReentrantCallbackGroup()
         w, h = spec.get('size', (2.0, 2.3))
@@ -1173,7 +1173,8 @@ class World(Node):
         if m.machine == MissionEvent.MACHINE_HARDWARE:
             return
         line = f'{STATES.get(m.from_state, "?")} -> {STATES.get(m.to_state, "?")}  {m.reason}'
-        self.events.append(m.reason.split(':')[0])
+        key = m.reason.split(':')[0]
+        (self.actions if key.startswith('act/') else self.events).append(key)   # act/<key>: behaviour, no row
         print(f'  {line}', flush=True)
 
 
@@ -1279,8 +1280,10 @@ def run(name, timeout, ws_env, spec=None, hold=False):
         swept = sum(rec for _, rec in w.bumped)   # recorded ones (finding 4: room to turn)
         result.update(ok=bool(m and m.state == MissionState.DONE and placed == 3 and at_home), placed=placed,
                       state=STATES.get(m.state, '?') if m else '?', home=at_home, bumps=bumps, swept=swept,
-                      rows=list(w.events))
+                      rows=list(w.events), actions=list(w.actions))
         print(f'  rows: {" ".join(w.events)}')
+        if w.actions:
+            print(f'  actions: {" ".join(a[4:] for a in w.actions)}')
         print(f'  final {result["state"]}, placed {placed}/3, back home {at_home}, drove into {bumps} '
               f'object(s) ({swept} recorded), line "{m.state_line if m else ""}"', flush=True)
         if hold:   # keep the world (and the viewer's picture) until Ctrl+C

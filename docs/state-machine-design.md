@@ -471,6 +471,8 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 
 FAULT 진입 동작: Nav2 목표 취소, `diff_drive_controller` 비활성화(바퀴 정지), 팔 토크 유지, `HwState.faults` 발행. 감시 항목이 정상으로 돌아와도 스스로 나가지 않는다(래치).
 
+기록(2026-12-09): 모든 행을 `/mission/events`에 남기고 이유는 행 ID로 시작한다(`H1: /hw/start`). 거부 H2·H7도 이벤트로 남기며 `from = to`다. 처음부터 한 번도 못 받은 항목(준비 안 됨)은 고장이 아니라 `HwState.warnings`에 `not ready: <항목>`으로 낸다. 행이 없는 하위 SM 동작은 `act/<종류>: <설명>` 이벤트(`from = to`)로 남긴다. 인터페이스(`logicat_interfaces`)는 바꾸지 않았다.
+
 ### 9.4 파라미터 (초기값)
 
 | 이름 | 값 | 근거 |

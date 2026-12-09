@@ -70,6 +70,10 @@ private:
   void check_deadline();
   void watch_grip();
   void cancel_all();
+  // A behaviour without a transition row of its own (straight move before replanning, goal moved for the turn, ...):
+  // logs the text and puts it on /mission/events with from_state == to_state and the reason "act/<key>: <text>",
+  // so tools count it by key instead of by the log text (tools/dev/mission_dashboard.py BEHAVIOURS).
+  void report_action(const char * key, bool warn, const char * format, ...) __attribute__((format(printf, 4, 5)));
   std::string state_line() const;
   void publish_state(bool force);
 

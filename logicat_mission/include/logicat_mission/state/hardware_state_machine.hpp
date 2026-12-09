@@ -13,6 +13,11 @@
 // A monitor that never produced data is "not ready": it blocks /hw/start but is not a fault, so this node may
 // start before the bringup. FAULT cancels Nav2 and arm goals, deactivates the drive controller (halts the wheels),
 // keeps the arm torque on, and latches until /hw/reset.
+//
+// /mission/events (machine = MACHINE_HARDWARE): the reason starts with the row ID, "H1: /hw/start". The refused rows
+// H2 and H7 are events too, with from_state == to_state. HwState.warnings carries what would block /hw/start (IDLE)
+// or /hw/reset (FAULT) as "not ready: <item>" (kNotReadyPrefix): monitors without data yet and, in IDLE, the
+// start-only checks (map -> odom, camera, mission) that fail.
 #pragma once
 
 #include <deque>
@@ -39,6 +44,13 @@
 
 namespace logicat_mission
 {
+
+// HwState.warnings entries that say what blocks /hw/start or /hw/reset start with this.
+inline constexpr const char * kNotReadyPrefix = "not ready: ";
+
+// Row of an entry into FAULT (docs/state-machine-design.md 9.3): H5 when every fault comes from the mission
+// (recoverable == false, detail "mission unrecoverable: ..."), else H4 (a monitor, also the emergency stop).
+std::string fault_row(const std::vector<FaultCode> & faults);
 
 class HardwareStateMachine : public rclcpp::Node
 {
@@ -80,9 +92,11 @@ private:
   void on_start(std_srvs::srv::Trigger::Response & r);
   void on_stop(std_srvs::srv::Trigger::Response & r);
   void on_reset(std_srvs::srv::Trigger::Response & r);
-  void set_state(uint8_t s, const std::string & reason);
+  void set_state(uint8_t s, const std::string & row, const std::string & reason);
+  // H2 / H7: the request is refused, the state stays (an event with from_state == to_state).
+  void refuse(const std::string & row, const std::vector<FaultCode> & faults, const std::string & message);
   std::string state_line() const;
-  void publish_event(uint8_t from, const FaultCode & f, const std::string & reason);
+  void publish_event(uint8_t from, const FaultCode & f, const std::string & row, const std::string & reason);
   void publish_state(bool force);
   static std::vector<std::string> describe(const std::vector<FaultCode> & faults);
 
