@@ -8,252 +8,276 @@ namespace logicat_mission
 
 namespace
 {
-DriveModeIds declare_mode(rclcpp::Node & node, const std::string & mode, const DriveModeIds & def)
-{
-  const std::string p = "path_tracker." + mode + ".";
-  return {
-    node.declare_parameter(p + "controller_id", def.controller_id),
-    node.declare_parameter(p + "goal_checker_id", def.goal_checker_id),
-    node.declare_parameter(p + "progress_checker_id", def.progress_checker_id)};
-}
-
 PathTrackerConfig read_config(rclcpp::Node & node)
 {
   PathTrackerConfig c;
-  c.follow_path_action = node.declare_parameter("path_tracker.follow_path_action", c.follow_path_action);
-  c.backup_action = node.declare_parameter("path_tracker.backup_action", c.backup_action);
-  c.spin_action = node.declare_parameter("path_tracker.spin_action", c.spin_action);
-  c.drive_on_heading_action = node.declare_parameter("path_tracker.drive_on_heading_action", c.drive_on_heading_action);
-  c.normal = declare_mode(node, "normal", c.normal);
-  c.approach = declare_mode(node, "approach", c.approach);
-  c.reverse = declare_mode(node, "reverse", c.reverse);
   c.approach_distance = node.declare_parameter("path_tracker.approach_distance", c.approach_distance);
   c.retreat_distance = node.declare_parameter("path_tracker.retreat_distance", c.retreat_distance);
-  c.retreat_speed = node.declare_parameter("path_tracker.retreat_speed", c.retreat_speed);
   c.unstick_angle = node.declare_parameter("path_tracker.unstick_angle", c.unstick_angle);
-  c.clear_speed = node.declare_parameter("path_tracker.clear_speed", c.clear_speed);
-  c.command_topic = node.declare_parameter("path_tracker.stuck.command_topic", c.command_topic);
-  c.output_topic = node.declare_parameter("path_tracker.stuck.output_topic", c.output_topic);
-  c.stamped = node.declare_parameter("path_tracker.stuck.stamped", c.stamped);
   c.stuck_time = node.declare_parameter("path_tracker.stuck.time", c.stuck_time);
-  // Same service as the planner's footprint check (declared by path_planner, which is created first).
-  if (node.has_parameter("path_planner.is_path_valid_service")) {
-    c.is_path_valid_service = node.get_parameter("path_planner.is_path_valid_service").as_string();
-  }
   c.recheck_period = node.declare_parameter("path_tracker.recheck.period", c.recheck_period);
   c.recheck_confirm = static_cast<int>(node.declare_parameter("path_tracker.recheck.confirm",
     static_cast<int64_t>(c.recheck_confirm)));
   c.recheck_lookahead = node.declare_parameter("path_tracker.recheck.lookahead", c.recheck_lookahead);
+  c.recheck_skip = node.declare_parameter("path_tracker.recheck.skip", c.recheck_skip);
+  c.response_timeout = node.declare_parameter("path_tracker.response_timeout", c.response_timeout);
   return c;
 }
 
 bool moving(double v, double w) {return std::fabs(v) > 0.005 || std::fabs(w) > 0.02;}
+
+std::vector<Pose2D> to_poses(const nav_msgs::msg::Path & path)
+{
+  std::vector<Pose2D> out;
+  out.reserve(path.poses.size());
+  for (const auto & p : path.poses) {
+    out.push_back(Pose2D{p.pose.position.x, p.pose.position.y, yaw_of(p.pose.orientation)});
+  }
+  return out;
+}
 }  // namespace
 
-PathTracker::PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot)
-: node_(node), sink_(std::move(sink)), robot_(robot), config_(read_config(node)),
-  follow_(node, config_.follow_path_action), backup_(node, config_.backup_action),
-  spin_(node, config_.spin_action), drive_(node, config_.drive_on_heading_action),
-  last_command_moving_(0, 0, node.get_clock()->get_clock_type()),
+PathTracker::PathTracker(
+  rclcpp::Node & node, EventSink sink, RobotState & robot, const ObstacleGrid & grid, PlanningIO & io)
+: node_(node), sink_(std::move(sink)), robot_(robot), grid_(grid), io_(io), config_(read_config(node)),
+  sent_at_(0, 0, node.get_clock()->get_clock_type()),
+  last_commanding_(0, 0, node.get_clock()->get_clock_type()),
   last_output_moving_(0, 0, node.get_clock()->get_clock_type()),
-  stuck_since_(0, 0, node.get_clock()->get_clock_type())
+  stuck_since_(0, 0, node.get_clock()->get_clock_type()),
+  last_recheck_(0, 0, node.get_clock()->get_clock_type())
 {
-  const auto qos = rclcpp::QoS(10);
-  if (config_.stamped) {
-    using T = geometry_msgs::msg::TwistStamped;
-    command_sub_ = node_.create_subscription<T>(config_.command_topic, qos,
-        [this](T::ConstSharedPtr m) {on_command(m->twist.linear.x, m->twist.angular.z);});
-    output_sub_ = node_.create_subscription<T>(config_.output_topic, qos,
-        [this](T::ConstSharedPtr m) {on_output(m->twist.linear.x, m->twist.angular.z);});
-  } else {
-    using T = geometry_msgs::msg::Twist;
-    command_sub_ = node_.create_subscription<T>(config_.command_topic, qos,
-        [this](T::ConstSharedPtr m) {on_command(m->linear.x, m->angular.z);});
-    output_sub_ = node_.create_subscription<T>(config_.output_topic, qos,
-        [this](T::ConstSharedPtr m) {on_output(m->linear.x, m->angular.z);});
-  }
-  stuck_timer_ = node_.create_wall_timer(std::chrono::milliseconds(100), [this]() {watch_stuck();});
-  valid_client_ = node_.create_client<nav2_msgs::srv::IsPathValid>(config_.is_path_valid_service);
-  if (config_.recheck_period > 0.0) {
-    recheck_timer_ = node_.create_wall_timer(
-      std::chrono::duration<double>(config_.recheck_period), [this]() {recheck_path();});
-  }
+  // Ids continue from the clock so a restarted mission_node never reuses the id of a goal control still runs.
+  next_id_ = static_cast<uint32_t>((node.now().nanoseconds() / 1000000) & 0x3fffffff);
 }
 
-// ---- path re-check while driving ---------------------------------------------------------------------------
+// ---- sending ---------------------------------------------------------------------------------------------
 
-// Only in NORMAL mode: in APPROACH the goal stands right at an object or a bin, whose cells may touch the
-// footprint, and the robot is slow enough for the collision monitor.
-void PathTracker::recheck_path()
+uint32_t PathTracker::send(TrackGoal g, Kind kind, Done done)
 {
-  if (!following_ || mode_ != MissionState::MODE_NORMAL || recheck_pending_ || path_.poses.empty() ||
-    !valid_client_->service_is_ready())
-  {
+  if (goal_id_ != 0) {
+    stopped_.insert(goal_id_);   // replaced: control ends it CANCELED
+  }
+  g.id = ++next_id_;
+  goal_id_ = g.id;
+  kind_ = kind;
+  done_ = std::move(done);
+  sent_at_ = io_.now();
+  status_seen_ = false;
+  commanding_ = false;
+  stuck_reported_ = false;
+  stuck_since_ = rclcpp::Time(0, 0, sent_at_.get_clock_type());
+  blocked_in_row_ = 0;
+  io_.send_track(g);
+  return g.id;
+}
+
+void PathTracker::stop_current()
+{
+  if (goal_id_ == 0) {
     return;
   }
-  auto req = std::make_shared<nav2_msgs::srv::IsPathValid::Request>();
-  // From 0.10 m ahead of the pose nearest the robot: the poses right at the robot carry the path's heading while
-  // the robot may still be turning onto it (the collision monitor covers that).
-  req->path = path_;
-  if (const auto r = robot_.pose()) {
-    size_t near = 0;
-    double best = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < path_.poses.size(); ++i) {
-      const double d = std::hypot(path_.poses[i].pose.position.x - r->x, path_.poses[i].pose.position.y - r->y);
-      if (d < best) {
-        best = d;
-        near = i;
-      }
-    }
-    size_t first = near;
-    while (first + 1 < path_.poses.size() &&
-      std::hypot(path_.poses[first].pose.position.x - r->x, path_.poses[first].pose.position.y - r->y) < 0.10)
-    {
-      ++first;
-    }
-    req->path.poses.erase(req->path.poses.begin(), req->path.poses.begin() + static_cast<long>(first));
+  stopped_.insert(goal_id_);
+  TrackGoal g;
+  g.mode = TrackGoal::STOP;
+  g.id = ++next_id_;
+  io_.send_track(g);
+  goal_id_ = 0;
+  kind_ = Kind::None;
+  done_ = nullptr;
+  if (stopped_.size() > 64) {
+    stopped_.erase(stopped_.begin());
   }
-  req->max_cost = 254;               // same rule as the planner's footprint check
-  req->consider_unknown_as_obstacle = false;
-  req->footprint = "";
-  req->stop_at_first_collision = true;
-  req->max_lookahead_distance = config_.recheck_lookahead;
-  recheck_pending_ = true;
-  const uint64_t id = request_id_;
-  valid_client_->async_send_request(
-    req, [this, id](rclcpp::Client<nav2_msgs::srv::IsPathValid>::SharedFuture f) {
-      recheck_pending_ = false;
-      const auto res = f.get();
-      if (id != request_id_ || !following_ || mode_ != MissionState::MODE_NORMAL || !res || !res->success) {
-        return;
-      }
-      invalid_in_row_ = res->is_valid ? 0 : invalid_in_row_ + 1;
-      if (invalid_in_row_ < config_.recheck_confirm) {
-        return;
-      }
-      const std::string at = res->invalid_pose_indices.empty() ? std::string("?") :
-        std::to_string(res->invalid_pose_indices.front());
-      RCLCPP_WARN(node_.get_logger(), "path blocked ahead (pose %s of %zu): stop and replan", at.c_str(),
-        path_.poses.size());
-      follow_.cancel();
-      report(EventType::TrackResult, TrackOutcome::PathBlocked, 0, "path blocked at pose " + at);
-    });
 }
 
-// ---- following -----------------------------------------------------------------------------------------
-
-void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach)
+void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double /*path_length*/, bool approach)
 {
-  cancel();
   request_id_ = request_id;
   running_ = true;
-  path_ = path;
-  use_approach_ = approach;
-  invalid_in_row_ = 0;
-  stuck_reported_ = false;
-  stuck_since_ = rclcpp::Time(0, 0, node_.get_clock()->get_clock_type());
-  if (approach && path_length <= config_.approach_distance) {
-    follow(config_.approach, MissionState::MODE_APPROACH);
-  } else {
-    follow(config_.normal, MissionState::MODE_NORMAL);
-  }
-}
-
-void PathTracker::follow(const DriveModeIds & ids, uint8_t mode)
-{
-  mode_ = mode;
-  following_ = true;
-  FollowPath::Goal g;
-  g.path = path_;
-  g.controller_id = ids.controller_id;
-  g.goal_checker_id = ids.goal_checker_id;
-  g.progress_checker_id = ids.progress_checker_id;
-  const uint64_t id = request_id_;
-  RCLCPP_INFO(node_.get_logger(), "follow path (%zu poses) with %s / %s / %s", path_.poses.size(),
-    ids.controller_id.c_str(), ids.goal_checker_id.c_str(), ids.progress_checker_id.c_str());
-  // A second send() preempts the running Nav2 goal: controller_server takes the new ids with the same path.
-  follow_.send(
-    g,
-    [this, id](const ActionCall<FollowPath>::Result & r) {
-      if (id != request_id_) {
-        return;
-      }
-      following_ = false;
-      if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
-        report(EventType::TrackResult, TrackOutcome::Arrived, 0, "");
-      } else {
-        report(EventType::TrackResult, TrackOutcome::Nav2Failed, r.result ? r.result->error_code : 0,
-          r.result ? r.result->error_msg : "");
-      }
-    },
-    [this, id](const std::string & why) {
-      if (id == request_id_) {
-        following_ = false;
-        report(EventType::Error, TrackOutcome::Nav2Failed, 0, why);
-      }
-    },
-    [this, id](ActionCall<FollowPath>::FeedbackPtr f) {
-      if (id != request_id_ || !use_approach_ || mode_ != MissionState::MODE_NORMAL) {
-        return;
-      }
-      const auto & t = f->tracking_feedback;
-      const double remaining = t.remaining_path_length > 0.0 ? t.remaining_path_length : t.distance_to_goal;
-      if (remaining <= config_.approach_distance) {
-        follow(config_.approach, MissionState::MODE_APPROACH);
-      }
-    });
+  path_ = to_poses(path);
+  approach_ = approach;
+  mode_ = MissionState::MODE_NORMAL;
+  TrackGoal g;
+  g.mode = TrackGoal::NORMAL;
+  g.path = path;
+  g.approach_distance = approach ? static_cast<float>(config_.approach_distance) : 0.0f;
+  g.precise_end = approach;
+  RCLCPP_INFO(node_.get_logger(), "track: follow %zu poses%s", path.poses.size(),
+    approach ? ", APPROACH for the last part" : "");
+  send(g, Kind::Follow);
 }
 
 void PathTracker::start_retreat(uint64_t request_id)
 {
-  cancel();
   request_id_ = request_id;
   running_ = true;
+  path_.clear();
   mode_ = MissionState::MODE_RETREAT;
-  BackUp::Goal g;
-  g.target.x = config_.retreat_distance;
-  g.speed = config_.retreat_speed;
-  g.time_allowance = rclcpp::Duration::from_seconds(3.0 * config_.retreat_distance / config_.retreat_speed + 5.0);
-  const uint64_t id = request_id;
-  backup_.send(
-    g,
-    [this, id](const ActionCall<BackUp>::Result & r) {
-      if (id != request_id_) {
+  TrackGoal g;
+  g.mode = TrackGoal::STRAIGHT;
+  g.distance = static_cast<float>(-config_.retreat_distance);
+  send(g, Kind::Retreat);
+}
+
+void PathTracker::drive_straight(double distance, Done done)
+{
+  RCLCPP_INFO(node_.get_logger(), "room to turn: drive %s %.2f m", distance >= 0.0 ? "forward" : "backward",
+    std::fabs(distance));
+  TrackGoal g;
+  g.mode = TrackGoal::STRAIGHT;
+  g.distance = static_cast<float>(distance);
+  send(g, Kind::Motion, std::move(done));
+}
+
+void PathTracker::follow_reverse(const nav_msgs::msg::Path & path, Done done)
+{
+  RCLCPP_INFO(node_.get_logger(), "back out along the way in (%zu poses)", path.poses.size());
+  TrackGoal g;
+  g.mode = TrackGoal::REVERSE;
+  g.path = path;
+  g.precise_end = true;
+  send(g, Kind::Motion, std::move(done));
+}
+
+void PathTracker::spin(double angle, bool retry_other_side, std::function<void()> done)
+{
+  RCLCPP_INFO(node_.get_logger(), "unstick: spin %.0f deg", angle * 180.0 / M_PI);
+  TrackGoal g;
+  g.mode = TrackGoal::SPIN;
+  g.angle = static_cast<float>(angle);
+  send(g, Kind::Motion, [this, angle, retry_other_side, done](bool ok, const std::string & why) {
+      if (!ok && retry_other_side) {
+        spin(-angle, false, done);
         return;
       }
-      if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
-        report(EventType::TrackResult, TrackOutcome::Arrived, 0, "");
-      } else {
-        report(EventType::TrackResult, TrackOutcome::BackupFailed, r.result ? r.result->error_code : 0,
-          r.result ? r.result->error_msg : "");
+      if (!ok) {
+        RCLCPP_WARN(node_.get_logger(), "unstick: %s, plan anyway", why.c_str());
       }
-    },
-    [this, id](const std::string & why) {
-      if (id == request_id_) {
-        report(EventType::Error, TrackOutcome::BackupFailed, 0, why);
-      }
+      done();
     });
+}
+
+void PathTracker::unstick(std::function<void()> done)
+{
+  spin(freer_side() * config_.unstick_angle, true, std::move(done));
+}
+
+void PathTracker::turn_around(Done done)
+{
+  auto attempt = std::make_shared<std::function<void(double, bool)>>();
+  *attempt = [this, done, attempt](double angle, bool retry) {
+      RCLCPP_INFO(node_.get_logger(), "turn around: spin %.0f deg", angle * 180.0 / M_PI);
+      TrackGoal g;
+      g.mode = TrackGoal::SPIN;
+      g.angle = static_cast<float>(angle);
+      send(g, Kind::Motion, [done, attempt, angle, retry](bool ok, const std::string &) {
+          if (ok) {
+            done(true, "");
+          } else if (retry) {
+            (*attempt)(-angle, false);
+          } else {
+            done(false, "spin refused both ways");
+          }
+        });
+    };
+  (*attempt)(M_PI, true);
 }
 
 void PathTracker::cancel()
 {
   running_ = false;
-  following_ = false;
   mode_ = MissionState::MODE_NONE;
-  follow_.cancel();
-  backup_.cancel();
-  spin_.cancel();
-  drive_.cancel();
+  stop_current();
 }
 
-void PathTracker::report(EventType type, TrackOutcome outcome, uint16_t nav2_error, const std::string & detail)
+// ---- answers -----------------------------------------------------------------------------------------------
+
+void PathTracker::on_status(const TrackStatus & s)
+{
+  if (s.id != goal_id_ || kind_ == Kind::None) {
+    return;   // an old goal (replaced or stopped) or someone else's
+  }
+  status_seen_ = true;
+  switch (s.state) {
+    case TrackStatus::RUNNING:
+      commanding_ = s.commanding;
+      if (commanding_) {
+        last_commanding_ = io_.now();
+      }
+      if (kind_ == Kind::Follow) {
+        mode_ = s.mode == TrackStatus::MODE_APPROACH ? MissionState::MODE_APPROACH : MissionState::MODE_NORMAL;
+      }
+      return;
+    case TrackStatus::SUCCEEDED:
+      finish(true, 0, "", false);
+      return;
+    case TrackStatus::FAILED:
+      finish(false, s.error_code, s.detail.empty() ? "control failed" : s.detail, false);
+      return;
+    default:   // CANCELED although we did not stop it (e-stop, another planner)
+      finish(false, 0, "canceled by control" + (s.detail.empty() ? std::string() : ": " + s.detail), true);
+      return;
+  }
+}
+
+void PathTracker::finish(bool ok, uint16_t code, const std::string & detail, bool canceled_by_other)
+{
+  const Kind kind = kind_;
+  Done done = std::move(done_);
+  kind_ = Kind::None;
+  goal_id_ = 0;
+  done_ = nullptr;
+  commanding_ = false;
+  if (kind == Kind::Motion) {
+    if (done) {
+      done(ok, ok ? "" : detail + (code ? " (" + std::to_string(code) + ")" : ""));
+    }
+    return;
+  }
+  if (ok) {
+    report(EventType::TrackResult, TrackOutcome::Arrived, 0, "");
+  } else if (canceled_by_other) {
+    report(EventType::Error, kind == Kind::Retreat ? TrackOutcome::BackupFailed : TrackOutcome::Nav2Failed, 0,
+      detail);
+  } else {
+    report(EventType::TrackResult, kind == Kind::Retreat ? TrackOutcome::BackupFailed : TrackOutcome::Nav2Failed,
+      code, detail);
+  }
+}
+
+void PathTracker::on_cmd_vel(double v, double w, const rclcpp::Time & received)
+{
+  if (moving(v, w)) {
+    last_output_moving_ = received;
+  }
+}
+
+void PathTracker::tick()
+{
+  const auto now = io_.now();
+  if (kind_ != Kind::None && !status_seen_ && config_.response_timeout > 0.0 &&
+    (now - sent_at_).seconds() > config_.response_timeout)
+  {
+    const bool follow = kind_ != Kind::Motion;
+    stop_current();
+    if (follow) {
+      report(EventType::Error, TrackOutcome::Nav2Failed, 0, "control does not answer");
+    }
+    return;
+  }
+  watch_stuck();
+  if (config_.recheck_period > 0.0 && (now - last_recheck_).seconds() >= config_.recheck_period) {
+    last_recheck_ = now;
+    recheck_path();
+  }
+}
+
+void PathTracker::report(EventType type, TrackOutcome outcome, uint16_t code, const std::string & detail)
 {
   if (!running_) {
     return;
   }
   if (type != EventType::TrackStuck) {
     running_ = false;
-    following_ = false;
     mode_ = MissionState::MODE_NONE;
   }
   Event e;
@@ -261,33 +285,72 @@ void PathTracker::report(EventType type, TrackOutcome outcome, uint16_t nav2_err
   e.module = Module::Track;
   e.request_id = request_id_;
   e.track = outcome;
-  e.nav2_error = nav2_error;
+  e.nav2_error = code;
   e.detail = detail;
   sink_(e);
 }
 
-// ---- stuck detection (docs 4.3): the controller asks to move, nothing reaches the wheels -----------------
+// ---- re-check of the path ahead (K14), only in NORMAL mode -----------------------------------------------------
 
-void PathTracker::on_command(double v, double w)
+void PathTracker::recheck_path()
 {
-  if (moving(v, w)) {
-    last_command_moving_ = node_.now();
+  if (kind_ != Kind::Follow || mode_ != MissionState::MODE_NORMAL || path_.empty()) {
+    return;
   }
+  size_t first = 0;
+  if (const auto r = robot_.pose()) {
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < path_.size(); ++i) {
+      const double d = std::hypot(path_[i].x - r->x, path_[i].y - r->y);
+      if (d < best) {
+        best = d;
+        first = i;
+      }
+    }
+    while (first + 1 < path_.size() && std::hypot(path_[first].x - r->x, path_[first].y - r->y) < config_.recheck_skip) {
+      ++first;
+    }
+  }
+  // Leave out the APPROACH part at the end (it stands right at the object or bin on purpose).
+  size_t last = path_.size();
+  if (approach_) {
+    double tail = 0.0;
+    while (last > first + 1 && tail < config_.approach_distance) {
+      tail += std::hypot(path_[last - 1].x - path_[last - 2].x, path_[last - 1].y - path_[last - 2].y);
+      --last;
+    }
+  }
+  std::vector<Pose2D> ahead;
+  double along = 0.0;
+  for (size_t i = first; i < last; ++i) {
+    if (i > first) {
+      along += std::hypot(path_[i].x - path_[i - 1].x, path_[i].y - path_[i - 1].y);
+    }
+    if (config_.recheck_lookahead >= 0.0 && along > config_.recheck_lookahead) {
+      break;
+    }
+    ahead.push_back(path_[i]);
+  }
+  const auto blocked = grid_.first_blocked(ahead);
+  blocked_in_row_ = blocked ? blocked_in_row_ + 1 : 0;
+  if (blocked_in_row_ < config_.recheck_confirm) {
+    return;
+  }
+  const size_t at = first + *blocked;
+  RCLCPP_WARN(node_.get_logger(), "path blocked ahead (pose %zu of %zu): stop and replan", at, path_.size());
+  stop_current();
+  report(EventType::TrackResult, TrackOutcome::PathBlocked, 0, "path blocked at pose " + std::to_string(at));
 }
 
-void PathTracker::on_output(double v, double w)
-{
-  if (moving(v, w)) {
-    last_output_moving_ = node_.now();
-  }
-}
+// ---- stuck (docs 4.3): control commands motion, nothing reaches the wheels ---------------------------------------
 
 void PathTracker::watch_stuck()
 {
-  const auto now = node_.now();
-  const bool commanding = last_command_moving_.nanoseconds() != 0 && (now - last_command_moving_).seconds() < 0.3;
+  const auto now = io_.now();
+  const bool commanding = commanding_ && last_commanding_.nanoseconds() != 0 &&
+    (now - last_commanding_).seconds() < 0.3;
   const bool blocked = last_output_moving_.nanoseconds() == 0 || (now - last_output_moving_).seconds() > 0.3;
-  if (!following_ || !commanding || !blocked) {
+  if (kind_ != Kind::Follow || !commanding || !blocked) {
     stuck_since_ = rclcpp::Time(0, 0, now.get_clock_type());
     return;
   }
@@ -295,13 +358,13 @@ void PathTracker::watch_stuck()
     stuck_since_ = now;
   } else if (!stuck_reported_ && (now - stuck_since_).seconds() >= config_.stuck_time) {
     stuck_reported_ = true;
-    RCLCPP_WARN(node_.get_logger(), "stuck: %s moves, %s has been zero for %.1f s", config_.command_topic.c_str(),
-      config_.output_topic.c_str(), config_.stuck_time);
+    RCLCPP_WARN(node_.get_logger(), "stuck: control commands motion, /cmd_vel has been zero for %.1f s",
+      config_.stuck_time);
     report(EventType::TrackStuck, TrackOutcome::Nav2Failed, 0, "stuck");
   }
 }
 
-// ---- unstick (K6, P6) ------------------------------------------------------------------------------------
+// ---- unstick (K6, P6) ------------------------------------------------------------------------------------------
 
 double PathTracker::freer_side() const
 {
@@ -309,8 +372,7 @@ double PathTracker::freer_side() const
   if (!scan) {
     return 1.0;
   }
-  // Bearing of the scan frame in base_link (the LDS may be mounted turned).
-  double offset = 0.0;
+  double offset = 0.0;   // bearing of the scan frame in base_link (the LDS may be mounted turned)
   if (const auto t = robot_.lookup(robot_.base_frame(), scan->header.frame_id,
       rclcpp::Time(0, 0, node_.get_clock()->get_clock_type())))
   {
@@ -332,114 +394,6 @@ double PathTracker::freer_side() const
     (a > 0 ? left : right) = std::min(a > 0 ? left : right, r);
   }
   return left >= right ? 1.0 : -1.0;
-}
-
-void PathTracker::unstick(std::function<void()> done)
-{
-  spin(freer_side() * config_.unstick_angle, true, std::move(done));
-}
-
-void PathTracker::turn_around(std::function<void(bool, const std::string &)> done)
-{
-  auto attempt = std::make_shared<std::function<void(double, bool)>>();
-  *attempt = [this, done, attempt](double angle, bool retry) {
-      Spin::Goal g;
-      g.target_yaw = static_cast<float>(angle);
-      g.time_allowance = rclcpp::Duration::from_seconds(15.0);
-      RCLCPP_INFO(node_.get_logger(), "turn around: spin %.0f deg", angle * 180.0 / M_PI);
-      spin_.send(
-        g,
-        [this, done, attempt, angle, retry](const ActionCall<Spin>::Result & r) {
-          if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
-            done(true, "");
-          } else if (retry) {
-            (*attempt)(-angle, false);
-          } else {
-            done(false, "spin refused both ways");
-          }
-        },
-        [done](const std::string & why) {done(false, why);});
-    };
-  (*attempt)(M_PI, true);
-}
-
-void PathTracker::drive_straight(double distance, std::function<void(bool, const std::string &)> done)
-{
-  const double d = std::fabs(distance);
-  RCLCPP_INFO(node_.get_logger(), "room to turn: drive %s %.2f m", distance >= 0.0 ? "forward" : "backward", d);
-  const auto result = [done](auto code, uint16_t error, const std::string & msg) {
-      if (code == rclcpp_action::ResultCode::SUCCEEDED) {
-        done(true, "");
-      } else {
-        done(false, "refused or stopped (" + std::to_string(error) + " " + msg + ")");
-      }
-    };
-  if (distance >= 0.0) {
-    DriveOnHeading::Goal g;
-    g.target.x = d;
-    g.speed = static_cast<float>(config_.clear_speed);
-    g.time_allowance = rclcpp::Duration::from_seconds(3.0 * d / config_.clear_speed + 5.0);
-    drive_.send(
-      g,
-      [result](const ActionCall<DriveOnHeading>::Result & r) {
-        result(r.code, r.result ? r.result->error_code : 0, r.result ? r.result->error_msg : "");
-      },
-      [done](const std::string & why) {done(false, why);});
-    return;
-  }
-  BackUp::Goal g;
-  g.target.x = d;
-  g.speed = static_cast<float>(config_.retreat_speed);
-  g.time_allowance = rclcpp::Duration::from_seconds(3.0 * d / config_.retreat_speed + 5.0);
-  backup_.send(
-    g,
-    [result](const ActionCall<BackUp>::Result & r) {
-      result(r.code, r.result ? r.result->error_code : 0, r.result ? r.result->error_msg : "");
-    },
-    [done](const std::string & why) {done(false, why);});
-}
-
-void PathTracker::follow_reverse(const nav_msgs::msg::Path & path, std::function<void(bool, const std::string &)> done)
-{
-  FollowPath::Goal g;
-  g.path = path;
-  g.controller_id = config_.reverse.controller_id;
-  g.goal_checker_id = config_.reverse.goal_checker_id;
-  g.progress_checker_id = config_.reverse.progress_checker_id;
-  RCLCPP_INFO(node_.get_logger(), "back out along the way in (%zu poses) with %s", path.poses.size(),
-    g.controller_id.c_str());
-  follow_.send(
-    g,
-    [done](const ActionCall<FollowPath>::Result & r) {
-      if (r.code == rclcpp_action::ResultCode::SUCCEEDED) {
-        done(true, "");
-      } else {
-        done(false, "refused or stopped (" + std::to_string(r.result ? r.result->error_code : 0) + " " +
-          (r.result ? r.result->error_msg : std::string()) + ")");
-      }
-    },
-    [done](const std::string & why) {done(false, why);});
-}
-
-void PathTracker::spin(double angle, bool retry_other_side, std::function<void()> done)
-{
-  Spin::Goal g;
-  g.target_yaw = static_cast<float>(angle);
-  g.time_allowance = rclcpp::Duration::from_seconds(10.0);
-  RCLCPP_INFO(node_.get_logger(), "unstick: spin %.0f deg", angle * 180.0 / M_PI);
-  spin_.send(
-    g,
-    [this, angle, retry_other_side, done](const ActionCall<Spin>::Result & r) {
-      if (r.code != rclcpp_action::ResultCode::SUCCEEDED && retry_other_side) {
-        spin(-angle, false, done);
-        return;
-      }
-      done();
-    },
-    [this, done](const std::string & why) {
-      RCLCPP_WARN(node_.get_logger(), "unstick: %s, plan anyway", why.c_str());
-      done();
-    });
 }
 
 }  // namespace logicat_mission

@@ -20,9 +20,9 @@ std::vector<double> degrees_param(rclcpp::Node & node, const std::string & name,
 }
 }  // namespace
 
-Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets)
-: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets),
-  detect_(node, node.declare_parameter("perception.detect_action", std::string("/detect")))
+Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+  PlanningIO & io)
+: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets), io_(io)
 {
   angles_ = degrees_param(node_, "search.joint1_angles_deg", {-60.0, -30.0, 0.0, 30.0, 60.0});
   narrow_angles_ = degrees_param(node_, "search.narrow_angles_deg", {-15.0, 0.0, 15.0});
@@ -65,10 +65,8 @@ void Search::cancel()
     arm_.cancel();
   }
   running_ = false;
-  detect_.cancel();
-  if (settle_timer_) {
-    settle_timer_->cancel();
-  }
+  io_.cancel_detect(detect_token_);
+  io_.cancel_after(settle_token_);
 }
 
 void Search::next_step()
@@ -76,7 +74,7 @@ void Search::next_step()
   const uint64_t id = request_id_;
   if (step_ >= plan_.size()) {
     // Back to the drive pose before reporting; the next state drives.
-    arm_.move(arm_.drive_pose(), [this, id](bool ok, const std::string & why) {
+    arm_.to_pose("drive", [this, id](bool ok, const std::string & why) {
         if (id != request_id_ || !running_) {
           return;
         }
@@ -93,12 +91,8 @@ void Search::next_step()
         error("arm to observation pose: " + why);
         return;
       }
-      if (settle_timer_) {
-        settle_timer_->cancel();
-      }
-      settle_timer_ = node_.create_wall_timer(
-        std::chrono::duration<double>(settle_), [this, id]() {
-          settle_timer_->cancel();
+      io_.cancel_after(settle_token_);
+      settle_token_ = io_.after(settle_, [this, id]() {
           if (id == request_id_ && running_) {
             detect();
           }
@@ -117,7 +111,7 @@ void Search::detect()
   g.detect_bins = detect_bins_;
   g.frames = static_cast<uint8_t>(frames_);
   const uint64_t id = request_id_;
-  detect_.send(
+  detect_token_ = io_.detect(
     g,
     [this, id](const ActionCall<Detect>::Result & r) {
       if (id != request_id_ || !running_) {

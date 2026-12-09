@@ -17,4 +17,4 @@ detect_server:
     # It assumes the gripper is closed (about -0.003): close it before the floor/object checks.
     jaw_mask: ""
     default_frames: 5            # frames per request (median depth)
-    frame_timeout: 3.0           # s without a colour + depth pair -> the request fails
+    frame_timeout: 0.0           # s without a colour + depth pair -> H03; 0 = wait until frames come (no timeouts, 2026-12-09)

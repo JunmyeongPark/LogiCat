@@ -1,5 +1,5 @@
-// pick: wait until the base stands still, look at the object again, check it can be picked, call the
-// ExecutePick server (SmolVLA or IK, docs 4.5), confirm with the gripper, move to the carry pose.
+// pick: wait until the base stands still, look at the object again, check it can be picked (planning decides), then
+// ArmGoal PICK to control (IK now, a VLA policy later; plan 6-3), confirm with the gripper, ArmGoal POSE carry.
 // Result: Event PickResult
 //   stage Check:   reason NotFound / ClassUnknown / NotInReach (the object position is updated for C1),
 //                  NoView (no floor plane or TF in the re-observation: the object was not checked, C13)
@@ -11,8 +11,8 @@
 #include <string>
 
 #include "logicat_interfaces/action/detect.hpp"
-#include "logicat_interfaces/action/execute_pick.hpp"
 #include "logicat_mission/planning/action_call.hpp"
+#include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/planning/target_planner.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -25,14 +25,14 @@ namespace logicat_mission
 class Pick
 {
 public:
-  Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets);
+  Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+    PlanningIO & io);
 
   void start(uint64_t request_id, int32_t object_id);
   void cancel();
 
 private:
   using Detect = logicat_interfaces::action::Detect;
-  using ExecutePick = logicat_interfaces::action::ExecutePick;
   void wait_still();
   void observe();
   void check(const Detect::Result & r);
@@ -46,27 +46,25 @@ private:
   RobotState & robot_;
   ArmMotion & arm_;
   TargetPlanner & targets_;
-  ActionCall<Detect> detect_;
-  ActionCall<ExecutePick> exec_;
+  PlanningIO & io_;
+  uint64_t detect_token_{0};
+  uint64_t timer_token_{0};
 
   double reach_x_min_{0.13};
   double reach_x_max_{0.20};
   double reach_y_{0.05};
   double match_radius_{0.10};
   double still_time_{0.5};
-  double still_timeout_{5.0};
+  double still_timeout_{0.0};   // s, 0 = wait as long as it takes (no timeouts for now)
   double settle_{0.5};
   int frames_{0};
   double observe_joint1_{0.0};
   double grasp_height_ratio_{0.7};
-  double exec_timeout_{0.0};
-  std::map<std::string, int64_t> goal_current_;
 
   uint64_t request_id_{0};
   bool running_{false};
   int32_t object_id_{-1};
   rclcpp::Time wait_started_;
-  rclcpp::TimerBase::SharedPtr timer_;
 };
 
 }  // namespace logicat_mission

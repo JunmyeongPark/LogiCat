@@ -5,9 +5,9 @@
 | 파일 | 역할 | 결과 이벤트 | 설계 |
 |---|---|---|---|
 | `search.{hpp,cpp}` | SEARCH: 팔 회전 스캔, 검출을 `map`에 등록 | `SearchResult` | 4.4 |
-| `pick.{hpp,cpp}` | PICK: 집기 가능 검사 → `ExecutePick` → 확인 | `PickResult` | 4.5 |
-| `place.{hpp,cpp}` | PLACE: 놓기 가능 검사 → `ExecutePlace` | `PlaceResult` | 4.6 |
-| `arm_motion.{hpp,cpp}` | 팔·그리퍼 이동(`arm_controller`, `gripper_controller`). 주행·관측·운반 자세 | 콜백 | 4.4 |
+| `pick.{hpp,cpp}` | PICK: 집기 가능 검사(판단) → `ArmGoal` PICK(control이 실행) → 확인 | `PickResult` | 4.5 |
+| `place.{hpp,cpp}` | PLACE: 놓기 가능 검사(판단) → `ArmGoal` PLACE(control이 실행) | `PlaceResult` | 4.6 |
+| `arm_motion.{hpp,cpp}` | control 창구(팔): `ArmGoal`(POSE, PICK, PLACE, STOP) 보내고 `ArmStatus`를 콜백으로. 팔을 실제로 움직이는 건 control | 콜백 | 4.4 |
 | `floor_geometry.{hpp,cpp}` | 카메라 검출 → `map` 좌표(바닥 평면 사용) | – | 4.4 |
 
 구현 완료(2026-12-03). mock 미션 전체 시험에서 확인했습니다(`test/mission_mock_world.py`).
@@ -33,25 +33,23 @@
 
 ## pick
 
-1. 차체가 멈출 때까지 기다립니다. `/odom`이 `pick.still_linear`·`still_angular`(0.005 m/s, 0.01 rad/s) 미만으로 `still_time`(0.5 s) 이어져야 합니다. `still_timeout`(5 s)을 넘기면 Error입니다.
+1. 차체가 멈출 때까지 기다립니다. `/odom`이 `pick.still_linear`·`still_angular`(0.005 m/s, 0.01 rad/s) 미만으로 `still_time`(0.5 s) 이어져야 합니다. `still_timeout`을 0보다 크게 두면 그 시간을 넘길 때 Error입니다(기본 0 = 끝까지 기다림).
 2. 팔을 관측 자세(joint1 = `pick.observe_joint1_deg`)로 옮기고 `Detect`를 한 번 합니다. 기대 위치에서 `match_radius`(0.10 m) 안의 같은 물체를 찾습니다.
 3. **집기 가능 검사**를 합니다. 통과하지 못하면 `PickResult(stage = Check)`로 끝납니다.
    - 없음 → NotFound
    - 종류가 다르거나 unknown → ClassUnknown
    - 일부만 보임, 또는 바퀴축 앞 0.13–0.20 m·좌우 ±0.05 m 밖 → NotInReach. 새 관측 위치로 물체를 옮겨 두므로 C1 재접근이 그 위치를 씁니다.
    - 그리퍼에 이미 무언가 있음 → Error
-4. `ExecutePick`(`pick.action`, 기본 `/execute_pick`)을 부릅니다. 넘기는 값은 다음과 같습니다.
-   - 위치·yaw(`base_link`)
-   - 잡을 높이: 물체 높이 × `grasp_height_ratio` 0.7
-   - Goal Current: can 90, bottle 90, carton 60
-   - 과제 문장 "pick up the can"
+4. `ArmGoal` PICK을 control에 보냅니다(IK 방식, 나중에 VLA). 넘기는 값은 다음과 같습니다.
+   - 위치(`base_link`), 종류, 자세, yaw
+   - 물체 높이와 `grasp_height_ratio` 0.7
 5. **확인:** 실행기가 성공이라고 해도 그리퍼가 비었으면(닫힌 값 + 0.002 m 이하) F21로 바꿉니다. 잡았으면 팔을 운반 자세로 옮긴 뒤 성공을 냅니다.
 
 ## place
 
 1. 그리퍼가 비었으면 F22(놓기 전에 빠짐, L6)입니다.
 2. 재활용함이 그 종류를 받지 않으면 `Check, ClassMismatch`입니다(can → can, bottle → plastic, carton → paper). 상태 기계가 검출한 재활용함이면 L1, 설정 좌표면 L2로 처리합니다.
-3. `ExecutePlace`(`place.action`, 기본 `/execute_place`)에 재활용함 위치(`base_link`)와 과제 문장을 넘깁니다. 성공하면 팔을 주행 자세로 옮긴 뒤 성공을 냅니다.
+3. `ArmGoal` PLACE에 재활용함 위치(`base_link`)와 함 종류를 넣어 control에 보냅니다. 성공하면 `ArmGoal` POSE drive로 팔을 주행 자세로 옮긴 뒤 성공을 냅니다.
 
 재활용함을 다시 관측하는 검사(BinNotSeen)는 아직 하지 않습니다. 물체를 든 채로는 카메라가 가려질 수 있습니다(설계 9.6).
 
