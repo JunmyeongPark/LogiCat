@@ -15,6 +15,10 @@ The same answer can come from the dashboard (tools/dev/mission_dashboard.py): th
 JSON on /manual_executor/prompt (latched, {} when nothing waits) and the first answer from either the keyboard or
 /manual_executor/answer ({"id": ..., "key": "ok"|"f"|"c"|"x"}) wins.
 
+--auto SEC answers success by itself SEC seconds after the goal (dwell = "the arm did it"); a key or a
+dashboard answer within those seconds still wins. Each answer is published on /manual_executor/result
+({"kind", "key", "x", "y"}: x, y = the goal pose in base_link) for tools/dev/virtual_detect.py.
+
 Run in its own terminal (needs the keyboard), with the mission started with start_executor:=false and the
 longer pick/place timeouts of tools/dev/manual_mission.yaml (mission.yaml gives 45 s / 40 s):
 
@@ -77,6 +81,7 @@ class ManualExecutor(Node):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.prompt_pub = self.create_publisher(String, '/manual_executor/prompt', latched)
         self.create_subscription(String, '/manual_executor/answer', self.on_answer, 10, callback_group=cb)
+        self.result_pub = self.create_publisher(String, '/manual_executor/result', 10)
         self.publish_prompt({})
         common = dict(goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=cb)
         ActionServer(self, ExecutePick, '/execute_pick', execute_callback=self.pick, **common)
@@ -119,7 +124,12 @@ class ManualExecutor(Node):
     def _ask(self, gh, what):
         print(f'\n=== {what}\n    [Enter] 성공   f 실패   c 불가   x 모듈 오류  > ', end='', flush=True)
         t0 = time.monotonic()
+        if self.a.auto > 0:
+            print(f'(자동: {self.a.auto:.0f} s 뒤 성공) ', end='', flush=True)
         while True:
+            if self.a.auto > 0 and time.monotonic() - t0 >= self.a.auto:
+                print(f'\n    -> 성공 (자동, {self.a.auto:.1f} s)', flush=True)
+                return ''
             if gh.is_cancel_requested:
                 print('\n    (미션이 목표를 취소함)', flush=True)
                 raise Canceled()
@@ -161,10 +171,13 @@ class ManualExecutor(Node):
                 time.sleep(0.02)
         time.sleep(0.3)  # let /joint_states settle
 
-    def run(self, gh, kind, text, result):
+    def run(self, gh, kind, text, result, pose):
         with self.lock:
             try:
                 key = self.ask(gh, kind, text)
+                p = pose.pose.position
+                self.result_pub.publish(String(data=json.dumps(
+                    dict(kind=kind, key=key or 'ok', x=p.x, y=p.y, frame=pose.header.frame_id))))
                 if key == '':
                     if kind == 'pick':
                         self.move_gripper(self.a.hold, gh)
@@ -191,13 +204,13 @@ class ManualExecutor(Node):
         p = r.object_pose.pose.position
         text = (f'PICK {r.object_class} posture {r.posture}  at base_link x {p.x:.2f} y {p.y:.2f}  '
                 f'grasp_h {r.grasp_height:.3f}  "{r.task_text}"')
-        return self.run(gh, 'pick', text, ExecutePick.Result())
+        return self.run(gh, 'pick', text, ExecutePick.Result(), r.object_pose)
 
     def place(self, gh):
         r = gh.request
         p = r.place_pose.pose.position
         text = f'PLACE {r.object_class} -> {r.bin_class}  at base_link x {p.x:.2f} y {p.y:.2f} z {p.z:.2f}  "{r.task_text}"'
-        return self.run(gh, 'place', text, ExecutePlace.Result())
+        return self.run(gh, 'place', text, ExecutePlace.Result(), r.place_pose)
 
 
 def main():
@@ -206,6 +219,7 @@ def main():
     ap.add_argument('--open', type=float, default=0.0215, help='gripper open command [m]')
     ap.add_argument('--closed', type=float, default=-0.003, help='gripper closed command [m]')
     ap.add_argument('--grip-time', type=float, default=1.0, help='gripper move time [s]')
+    ap.add_argument('--auto', type=float, default=0.0, help='answer success by itself after this many s (0 = off)')
     ap.add_argument('--no-gripper', action='store_true', help='do not move the gripper (keys only)')
     args, ros_args = ap.parse_known_args()
     rclpy.init(args=[sys.argv[0]] + ros_args)

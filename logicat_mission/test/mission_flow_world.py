@@ -286,6 +286,7 @@ class World(Node):
         self.drives = 0
         self.motion = 'idle'   # WORLD_DEBUG: what moves the robot now
         self.events, self.mission, self.hw = [], None, None
+        self.virtual = None              # --external: last /virtual_detect/world
         cb = ReentrantCallbackGroup()
         w, h = spec.get('size', (2.0, 2.3))
         self.nx, self.ny = int(math.ceil(w / RES)), int(math.ceil(h / RES))
@@ -319,12 +320,15 @@ class World(Node):
         ActionServer(self, Spin, '/spin', self.spin, callback_group=cb, cancel_callback=lambda g: CancelResponse.ACCEPT)
         ActionServer(self, DriveOnHeading, '/drive_on_heading', self.drive_on_heading, callback_group=cb,
                      cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, Detect, '/detect', self.detect, callback_group=cb,
-                     cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, ExecutePick, '/execute_pick', self.execute_pick, callback_group=cb,
-                     cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, ExecutePlace, '/execute_place', self.execute_place, callback_group=cb,
-                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        if spec.get('external'):   # --external: tools/dev/virtual_detect.py + manual_executor.py --auto serve these
+            self.create_subscription(String, '/virtual_detect/world', self.on_virtual_world, latched, callback_group=cb)
+        else:
+            ActionServer(self, Detect, '/detect', self.detect, callback_group=cb,
+                         cancel_callback=lambda g: CancelResponse.ACCEPT)
+            ActionServer(self, ExecutePick, '/execute_pick', self.execute_pick, callback_group=cb,
+                         cancel_callback=lambda g: CancelResponse.ACCEPT)
+            ActionServer(self, ExecutePlace, '/execute_place', self.execute_place, callback_group=cb,
+                         cancel_callback=lambda g: CancelResponse.ACCEPT)
         for ctrl, names in (('arm_controller', ['joint1', 'joint2', 'joint3', 'joint4']),
                             ('gripper_controller', ['gripper_left_joint'])):
             ActionServer(self, FollowJointTrajectory, f'/{ctrl}/follow_joint_trajectory',
@@ -340,6 +344,21 @@ class World(Node):
                                  callback_group=cb)
         self.create_subscription(HwState, '/hw/state', lambda m: setattr(self, 'hw', m), latched, callback_group=cb)
         self.hw_start = self.create_client(Trigger, '/hw/start', callback_group=cb)
+
+    def on_virtual_world(self, msg):
+        """--external: mirror the object states of tools/dev/virtual_detect.py (same order as the world file)."""
+        d = json.loads(msg.data)
+        self.virtual = d
+        with self.lock:
+            for o, v in zip(self.objects.values(), d.get('objects', [])):
+                o.update(state=v['state'], x=v['x'], y=v['y'])
+
+    def write_virtual_world(self, path):
+        names = {POSTURE_STANDING: 'standing', POSTURE_LYING: 'lying'}
+        w = dict(objects=[dict(cls=o['cls'], x=o['x'], y=o['y'], h=o['h'], posture=names.get(o['posture'], 'standing'),
+                               yaw=math.degrees(o['yaw'])) for o in self.objects.values()],
+                 bins=[dict(tag=int(b[1]), x=b[2], y=b[3], yaw=b[4]) for b in self.bins])
+        path.write_text(yaml.safe_dump(w))
 
     # ---- grid ------------------------------------------------------------------------------------------------
     def rasterize(self, walls, bins):
@@ -1175,9 +1194,16 @@ def run(name, timeout, ws_env, spec=None, hold=False):
                               stderr=subprocess.DEVNULL, start_new_session=True)]
     rclpy.init()
     w = World(name, spec)
+    if spec.get('external'):
+        w.write_virtual_world(tmp / 'virtual_world.yaml')
+        print(f'  --external: start these now (same ROS_DOMAIN_ID, ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST):\n'
+              f'    python3 tools/dev/virtual_detect.py --world {tmp}/virtual_world.yaml\n'
+              f'    python3 tools/dev/manual_executor.py --auto 3\n  waiting for virtual_detect ...', flush=True)
     ex = MultiThreadedExecutor(num_threads=12)
     ex.add_node(w)
     threading.Thread(target=ex.spin, daemon=True).start()
+    while spec.get('external') and w.virtual is None:
+        time.sleep(0.2)
     time.sleep(1.0)
     procs.append(subprocess.Popen(['ros2', 'run', 'logicat_mission', 'mission_node', '--ros-args', '--params-file',
                                    str(REPO / 'logicat_mission/config/mission.yaml'), '--params-file',
@@ -1257,6 +1283,9 @@ def main():
     ap.add_argument('--timeout', type=float, default=600.0)
     ap.add_argument('--seed', type=int, default=None, help='p3_random layout (default: a new random seed, printed)')
     ap.add_argument('--hold', action='store_true', help='keep the world running after the end until Ctrl+C')
+    ap.add_argument('--external', action='store_true',
+                    help='no /detect, /execute_pick, /execute_place here: tools/dev/virtual_detect.py and '
+                         'manual_executor.py --auto (the real-robot dwell test) serve them')
     ap.add_argument('--why-tags', action='store_true', help='print why a bin tag within 0.8 m was not read')
     ap.add_argument('--bin-check-distance', type=float, default=None,
                     help='override target_planner.bin_check_distance [m] (default: mission.yaml)')
@@ -1267,7 +1296,7 @@ def main():
     a = ap.parse_args()
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
-    opts = dict(why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room,
+    opts = dict(external=a.external, why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room,
                 no_approach_turn=a.no_approach_turn)
     if a.scenario == 'p3_random':
         import random
