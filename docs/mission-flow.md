@@ -40,7 +40,7 @@
 | E2 | 탐색 지점·frontier가 남지 않음 | 시작 자세를 앎 | 시작 자세 PATH_PLANNING(task: home) |
 | E4 | PATH_PLANNING | 시작 자세까지 경로 없음 | DONE |
 | E5 | PATH_PLANNING | 시작 자세까지 경로 없음, 다시 계획 횟수 남음(`plan_attempts`) | 제자리 회전(unstick) 뒤 시작 자세 PATH_PLANNING(상자가 새로 생겼을 수 있음). 다 쓰면 E4 |
-| K12 | PATH_TRACKING | 마지막 물체를 넣고 후진 끝 | 시작 자세 PATH_PLANNING |
+| K12 | PLACE | 마지막 물체를 넣음(L4, 2026-12-09부터 후진 없이 바로), 시작 자세를 앎 | 시작 자세 PATH_PLANNING |
 | K13 | PATH_TRACKING | 시작 자세 도착 | DONE |
 | K14 | PATH_TRACKING | 주행 중 재검사에서 남은 경로가 막힘 | 즉시 PATH_PLANNING(같은 목표) |
 | P9 | PATH_PLANNING | 빈손, 탐색 지점·frontier·물체까지 경로 없음, 기록된 물체가 그 길을 막음 | 막은 물체 PATH_PLANNING(집어서 함으로: 길이 뚫림) |

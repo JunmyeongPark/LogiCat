@@ -403,7 +403,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | K2 | `track.result` | ARRIVED ∧ task OBJECT | – | PICK |
 | K3 | `track.result` | ARRIVED ∧ task BIN | – | PLACE |
 | K4 | `track.result` | ARRIVED ∧ task SEARCH_VIEWPOINT | – | SEARCH |
-| K5 | `track.result` | ARRIVED ∧ task RETREAT | `after_retreat`가 BIN이면 task = BIN / NEXT면 집을 물체가 있으면 task = OBJECT / DONE | PATH_PLANNING / SEARCH / DONE |
+| K5 | `track.result` | ARRIVED ∧ task RETREAT | `after_retreat`가 NEXT면 L3과 같게 다음 일 / BLOCKER면 X3. 2026-12-09(main #17)부터 RETREAT는 X2·X5 내려놓기 뒤에만 있다(C7·L3·L4는 후퇴 없이 바로 다음 일) | PATH_PLANNING / SEARCH |
 | K6 | `track.stuck` | task ≠ RETREAT ∧ `replans < track.max_replans` | 추종 취소, `unstick` 표시, `replans`++ | PATH_PLANNING |
 | K7 | `track.result` | NAV2_FAILED ∧ task ≠ RETREAT ∧ `replans < track.max_replans` | `replans`++ | PATH_PLANNING |
 | K8 | `track.timeout` | task ≠ RETREAT ∧ `replans < track.max_replans` | 추종 취소, `replans`++[D2] | PATH_PLANNING |
@@ -421,7 +421,7 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | C4 | `pick.result` | CHECK ∧ CANNOT_GRASP(F20) ∧ `attempt + 1 < plan.max_attempts` | `attempt`++(다른 방향에서 접근) | PATH_PLANNING |
 | C5 | `pick.result` | CHECK ∧ F20 ∧ 소진 | 물체를 UNREACHABLE로, 이어서 P3과 같게 | PATH_PLANNING / SEARCH |
 | C6 | `pick.result` | CHECK ∧ CLASS_UNKNOWN | S3·S4와 같게 | PATH_PLANNING / S5·S6 |
-| C7 | `pick.result` | EXECUTE ∧ success | `holding`, 물체 PICKED, 팔을 운반 자세로, task = RETREAT, `after_retreat` = BIN | PATH_TRACKING |
+| C7 | `pick.result` | EXECUTE ∧ success | `holding`, 물체 PICKED, 팔을 운반 자세로. 후퇴 없음(2026-12-09, main #17: 제자리에서 돌고, 돌 자리가 모자라면 PATH_PLANNING 진입에서 비킴). 함 재질을 알면 task = BIN / 모르면, 경로 단계이거나 정지 스캔을 끈 때(`search.scan_at_stops` false) 함 앞 지점(S13과 같은 규칙, 못 가면 S14·S16·S17) / 그 밖은 함 찾기(`search_bins`) | PATH_PLANNING / SEARCH |
 | C8 | `pick.result` | EXECUTE ∧ F21 ∧ `grasp_attempts < pick.max_attempts` | `grasp_attempts`++, 다시 요청 | PICK(다시) |
 | C9 | `pick.result` | EXECUTE ∧ F21 ∧ 소진 | 물체를 UNREACHABLE(집기 실패)로, 팔을 주행 자세로 | SEARCH(제자리) |
 | C10 | `pick.result` | fault가 H 코드 | – | FAULT |
@@ -436,8 +436,8 @@ WAIT로 갈 때(상위 SM이 RUN을 벗어남) context를 지우지 않는다. R
 | L1 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 재활용함 출처가 검출 | 그 재활용함 삭제, `detect_bins` | SEARCH |
 | L2 | `place.result` | CHECK ∧ (BIN_NOT_SEEN ∨ CLASS_MISMATCH) ∧ 출처가 설정 ∧ L10 안 됨(재질이 태그에서 온 것이 아님, 또는 다시 보기를 이미 씀) | fault F30(설정 좌표가 틀림) | FAULT |
 | L10 | `place.result` | L2 조건 ∧ 재질이 태그에서 옴 ∧ 다시 보기 남음(`limits.bin_view_retries` 1) | 그 함의 재질을 잊고 함 앞(`bin_check_distance` + `bin_check_retry_extra` 0.10 m)에서 넓게 스캔(F30 정책 (b), 2026-12-07) | PATH_PLANNING |
-| L3 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 < objects_goal` | `holding` 해제, 물체 PLACED, `objects_placed`++, task = RETREAT, `after_retreat` = NEXT | PATH_TRACKING |
-| L4 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 ≥ objects_goal` | 같음, `after_retreat` = DONE | PATH_TRACKING |
+| L3 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 < objects_goal` | `holding` 해제, 물체 PLACED, `objects_placed`++. 후퇴 없이(2026-12-09, main #17) 바로 다음 일: 정지 스캔을 하면 경로 단계가 아니고 집을 물체가 있을 때 task = OBJECT / 아니면 제자리 SEARCH. 정지 스캔을 끄면(`search.scan_at_stops` false, 실물 기본) 기록으로 정한다: 집을 물체가 있으면 task = OBJECT(행은 L3 그대로), 불명확 물체가 있으면 S3, 그 밖은 S5·S6 등 그 행 | PATH_PLANNING / SEARCH |
+| L4 | `place.result` | EXECUTE ∧ success ∧ `objects_placed + 1 ≥ objects_goal` | L3과 같이 놓은 것을 센다. 후퇴 없음. 시작 자세를 알면 task = HOME, phase RETURN(행은 K12) / 모르면 끝 | PATH_PLANNING(K12) / DONE |
 | L5 | `place.result` | EXECUTE ∧ F31 | `holding` 해제, 떨어진 물체를 새 물체(DETECTED)로, 함 중심(로봇 앞 `bin_distance`) 0.30 m 원의 탐색 영역을 "안 봄"으로. 바닥 내려놓기(X1·X4) 중이면 로봇 앞 `place.floor_x` 중심 0.25 m 원 | SEARCH(제자리) |
 | L6 | `place.result` | EXECUTE ∧ F22 | `holding` 해제, 물체를 DETECTED로, 탐색 영역은 L5와 같게 되돌림, fault F22 | FAULT |
 | L7 | `place.result` | fault가 H 코드 | – | FAULT |
@@ -566,7 +566,7 @@ flowchart LR
 
 ### 10.2 정상 흐름
 
-같은 상태(PATH_PLANNING, PATH_TRACKING)가 task에 따라 여러 번 나와서 상자를 나눠 그렸다. 후진(RETREAT)은 PATH_PLANNING을 거치지 않고 바로 PATH_TRACKING(`BackUp`)으로 간다.
+같은 상태(PATH_PLANNING, PATH_TRACKING)가 task에 따라 여러 번 나와서 상자를 나눠 그렸다. 2026-12-09(main #17)부터 집기·놓기 뒤 후진은 없다. 제자리에서 돌고, 돌 자리가 모자라면 PATH_PLANNING 진입에서 비킨다. 후진(RETREAT, Nav2 `BackUp`)은 X2·X5 내려놓기 뒤에만 남았다.
 
 ```mermaid
 flowchart TD
@@ -574,14 +574,14 @@ flowchart TD
     S -->|"S1 집을 물체 있음<br/>task = OBJECT"| PO["PATH_PLANNING<br/>물체 앞 접근 자세로 경로"]
     PO -->|"P1"| TO["PATH_TRACKING<br/>NORMAL → APPROACH"]
     TO -->|"K2 도착"| C["PICK<br/>검사 → ExecutePick"]
-    C -->|"C7 잡음<br/>task = RETREAT, 다음 BIN"| R1["PATH_TRACKING<br/>후진 0.20 m"]
-    R1 -->|"K5 task = BIN"| PB["PATH_PLANNING<br/>재활용함 앞 경로"]
+    C -->|"C7 잡음, 후퇴 없음<br/>task = BIN"| PB["PATH_PLANNING<br/>재활용함 앞 경로"]
     PB -->|"P1"| TBIN["PATH_TRACKING<br/>NORMAL → APPROACH"]
     TBIN -->|"K3 도착"| L["PLACE<br/>검사 → ExecutePlace"]
-    L -->|"L3 넣음 / L4 목표 개수 달성<br/>task = RETREAT"| R2["PATH_TRACKING<br/>후진 0.20 m"]
-    R2 -->|"K5 이미 찾은 물체 있음"| PO
-    R2 -->|"K5 집을 물체 없음"| S
-    R2 -->|"K5 L4 뒤"| D(["DONE"])
+    L -->|"L3 넣음, 찾아 둔 물체 있음<br/>task = OBJECT"| PO
+    L -->|"L3 넣음, 집을 물체 없음"| S
+    L -->|"L4 목표 개수 달성, 시작 자세를 앎<br/>K12 task = HOME"| PH["PATH_PLANNING → PATH_TRACKING<br/>시작 자세로(P1 → K13)"]
+    PH --> D(["DONE"])
+    L -->|"L4 시작 자세 모름"| D
     S -->|"S5 못 찾음<br/>task = SEARCH_VIEWPOINT"| PV["PATH_PLANNING → PATH_TRACKING<br/>다음 탐색 지점으로"]
     PV -->|"P1 → K4 도착"| S
     S -->|"S6 탐색 지점 소진"| D
@@ -591,13 +591,14 @@ flowchart TD
 
 ```
 시작     W3: WAIT → SEARCH
-물체 1   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L3 → K5   → SEARCH
-물체 2   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L3 → K5   → SEARCH
-물체 3   S1 → P1 → K2 → C7 → K5 → P1 → K3 → L4 → K5   → DONE
+물체 1   S1 → P1 → K2 → C7 → P1 → K3 → L3   → SEARCH
+물체 2   S1 → P1 → K2 → C7 → P1 → K3 → L3   → SEARCH
+물체 3   S1 → P1 → K2 → C7 → P1 → K3 → L4   → DONE
 ```
 
-- 한 줄의 뜻: S1 → P1 → K2 물체까지 가기, C7 집음, K5 후진 끝, P1 → K3 재활용함까지 가기, L3·L4 넣음, K5 후진 끝.
-- 물체 1·2 뒤에 SEARCH로 가는 것은 시험에서 "이미 찾아 둔 물체 없음"으로 둔 경우다. 찾아 둔 물체가 있으면 K5에서 바로 PATH_PLANNING(task = OBJECT)으로 가고 S1을 건너뛴다.
+- 한 줄의 뜻: S1 → P1 → K2 물체까지 가기, C7 집음(후퇴 없이 바로 함으로), P1 → K3 재활용함까지 가기, L3·L4 넣음.
+- 물체 1·2 뒤에 SEARCH로 가는 것은 시험에서 "이미 찾아 둔 물체 없음"으로 둔 경우다. 찾아 둔 물체가 있으면 L3에서 바로 PATH_PLANNING(task = OBJECT)으로 가고 S1을 건너뛴다. 시작 자세를 알면 L4 뒤 K12 → P1 → K13으로 돌아온다.
+- 정지 스캔을 끈 실물 기본(`search.scan_at_stops` false)에서는 W3·K4·C9·R1·L3 등이 스캔 없이 기록으로 다음 일을 정한다. 그 결과 집을 물체·함으로 가면 행 ID는 S1·S2가 아니라 정한 행 그대로다(2026-12-09 고침, 전에는 S1·S2로 찍혀 L3이 안 보였다). 불명확 물체(S3)와 다음 탐색 지점(S5·S6)은 그 행으로 찍힌다.
 
 재활용함 위치를 모르면 K5(task = BIN) 대신 SEARCH(`detect_bins`)로 가서 재활용함부터 찾는다(9.2.3 공통 규칙).
 

@@ -81,14 +81,14 @@
       <tr><td>K2</td><td><code>track.result</code></td><td>ARRIVED, task OBJECT</td><td>없음</td><td>PICK</td></tr>
       <tr><td>K3</td><td><code>track.result</code></td><td>ARRIVED, task BIN</td><td>없음</td><td>PLACE</td></tr>
       <tr><td>K4</td><td><code>track.result</code></td><td>ARRIVED, task SEARCH_VIEWPOINT</td><td>없음</td><td>SEARCH</td></tr>
-      <tr><td>K5</td><td><code>track.result</code></td><td>ARRIVED, task RETREAT</td><td>after_retreat에 따라 BIN·OBJECT task 설정</td><td>PATH_PLANNING, SEARCH 또는 DONE</td></tr>
+      <tr><td>K5</td><td><code>track.result</code></td><td>ARRIVED, task RETREAT(2026-12-09부터 X2·X5 내려놓기 뒤만)</td><td>after_retreat NEXT면 L3과 같게 다음 일, BLOCKER면 X3</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
       <tr><td>K6</td><td><code>track.stuck</code></td><td>RETREAT 아님, 재계획 횟수 남음</td><td>추종 취소, unstick 표시, replans 증가</td><td>PATH_PLANNING</td></tr>
       <tr><td>K7</td><td><code>track.result</code></td><td>NAV2_FAILED, RETREAT 아님, 재계획 횟수 남음</td><td>replans 증가</td><td>PATH_PLANNING</td></tr>
       <tr><td>K8</td><td><code>track.timeout</code></td><td>RETREAT 아님, 재계획 횟수 남음</td><td>추종 취소, replans 증가 (D2)</td><td>PATH_PLANNING</td></tr>
       <tr><td>K9</td><td><code>track.stuck</code> / NAV2_FAILED / timeout</td><td>RETREAT 아님, 재계획 횟수 소진</td><td>timeout이면 추종 취소, F41 설정</td><td>FAULT</td></tr>
       <tr><td>K10</td><td><code>track.result</code> BACKUP_FAILED 또는 <code>track.timeout</code></td><td>task RETREAT</td><td>후퇴 생략 기록, K5의 후속 task 결정 적용</td><td>K5와 같음</td></tr>
       <tr><td>K11</td><td><code>track.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
-      <tr><td>K12</td><td>RETREAT 끝(<code>track.result</code> 도착, 또는 후진 실패·timeout)</td><td>L4 뒤 후진(목표 개수 채움), 시작 자세를 앎</td><td>task=HOME, phase RETURN</td><td>PATH_PLANNING</td></tr>
+      <tr><td>K12</td><td><code>place.result</code> 성공(L4, PLACE에서 바로: 2026-12-09부터 후진 없음)</td><td>목표 개수 채움, 시작 자세를 앎</td><td>task=HOME, phase RETURN</td><td>PATH_PLANNING</td></tr>
       <tr><td>K13</td><td><code>track.result</code> 도착</td><td>task=HOME</td><td>–</td><td>DONE</td></tr>
       <tr><td>K14</td><td><code>track.result</code> 앞 경로 막힘(주행 중 재검사)</td><td>RETREAT 아님, 이 task의 재계획 횟수 &lt; <code>blocked_replans</code>(5)</td><td>주행 요청 취소, 같은 목표로 바로 다시 계획</td><td>PATH_PLANNING</td></tr>
     </tbody></table></div></section>
@@ -100,7 +100,7 @@
       <tr><td>C4</td><td><code>pick.result</code></td><td>CHECK, CANNOT_GRASP(F20), 접근 시도 남음</td><td>attempt 증가</td><td>PATH_PLANNING</td></tr>
       <tr><td>C5</td><td><code>pick.result</code></td><td>CHECK, F20, 접근 시도 소진</td><td>물체 UNREACHABLE</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
       <tr><td>C6</td><td><code>pick.result</code></td><td>CHECK, CLASS_UNKNOWN</td><td>S3·S4의 재관측 규칙 적용</td><td>PATH_PLANNING 또는 S5·S6</td></tr>
-      <tr><td>C7</td><td><code>pick.result</code></td><td>EXECUTE, 성공</td><td>holding 설정, 물체 PICKED, 팔 운반 자세, task RETREAT, after_retreat=BIN</td><td>PATH_TRACKING</td></tr>
+      <tr><td>C7</td><td><code>pick.result</code></td><td>EXECUTE, 성공</td><td>holding 설정, 물체 PICKED, 팔 운반 자세. 후퇴 없음(2026-12-09). 함 재질을 알면 task=BIN, 모르면 경로 단계이거나 정지 스캔을 끈 때 함 앞 지점, 그 밖은 함 찾기</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
       <tr><td>C8</td><td><code>pick.result</code></td><td>EXECUTE, F21, grasp 시도 남음</td><td>grasp_attempts 증가, 집기 재요청</td><td>PICK 재시도</td></tr>
       <tr><td>C9</td><td><code>pick.result</code></td><td>EXECUTE, F21, 시도 소진</td><td>UNREACHABLE(집기 실패), 팔 주행 자세</td><td>SEARCH(제자리)</td></tr>
       <tr><td>C10</td><td><code>pick.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
@@ -112,8 +112,8 @@
     <section class="state" id="place"><div class="state-head"><h2>PLACE</h2><p>놓기 가능 검사 → ExecutePlace</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
       <tr><td>L1</td><td><code>place.result</code></td><td>CHECK, BIN_NOT_SEEN 또는 CLASS_MISMATCH, 검출 위치 출처</td><td>재활용함 제거, detect_bins 활성화</td><td>SEARCH</td></tr>
       <tr><td>L2</td><td><code>place.result</code></td><td>CHECK, BIN_NOT_SEEN 또는 CLASS_MISMATCH, 설정 위치 출처</td><td>F30(설정 좌표 오류)</td><td>FAULT</td></tr>
-      <tr><td>L3</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 미달</td><td>holding 해제, 물체 PLACED, 개수 증가, task RETREAT, after_retreat=NEXT</td><td>PATH_TRACKING</td></tr>
-      <tr><td>L4</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 달성</td><td>L3과 동일, after_retreat=DONE</td><td>PATH_TRACKING</td></tr>
+      <tr><td>L3</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 미달</td><td>holding 해제, 물체 PLACED, 개수 증가. 후퇴 없이 다음 일: 집을 물체가 있으면 task=OBJECT, 없으면 SEARCH(정지 스캔을 끄면 기록으로 정함, 행은 L3 그대로)</td><td>PATH_PLANNING 또는 SEARCH</td></tr>
+      <tr><td>L4</td><td><code>place.result</code></td><td>EXECUTE 성공, 목표 개수 달성</td><td>L3과 같이 셈, 후퇴 없음. 시작 자세를 알면 K12(task=HOME), 모르면 끝</td><td>PATH_PLANNING(K12) 또는 DONE</td></tr>
       <tr><td>L5</td><td><code>place.result</code></td><td>EXECUTE, F31</td><td>holding 해제, 떨어진 물체를 새 DETECTED로 등록</td><td>SEARCH(제자리)</td></tr>
       <tr><td>L6</td><td><code>place.result</code></td><td>EXECUTE, F22</td><td>G2와 같은 처리</td><td>FAULT</td></tr>
       <tr><td>L7</td><td><code>place.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
