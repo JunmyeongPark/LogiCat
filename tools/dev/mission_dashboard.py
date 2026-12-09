@@ -12,11 +12,16 @@ to a jsonl file outside the repo, by default ~/GIT/LogiCat/mission_events_<date>
     python3 src/tools/dev/mission_dashboard.py [--port 8765] [--read-only] [--append FILE]
     -> open http://127.0.0.1:8765/
 
-Row IDs: mission events carry them in the reason ("S17: ..."); hardware rows H1-H7 are read from the reason
-("/hw/start", "monitor: ...") and from the hardware node's "start refused" / "reset refused" log lines (H2, H7 have
-no event). Behaviours without a row (straight move before replanning, straight approach, goal moved for the turn)
-are read from planning_master's /rosout lines. The row list comes from the mission code, the row texts from
-docs/state-machine-design.md 9 and docs/mission-flow.md, both read at start.
+Row IDs and behaviours come from /mission/events (logicat_mission since 2026-12-09):
+- every transition carries its row at the start of the reason, "S17: ...", "H1: /hw/start", "H4: monitor: ...";
+- the refused rows H2 (/hw/start) and H7 (/hw/reset) are events with from_state == to_state;
+- behaviours without a row of their own (straight move before replanning, straight approach, goal moved for the turn,
+  ...) are mission events with from_state == to_state and the reason "act/<key>: <text>" (BEHAVIOURS keys).
+Older mission builds have none of this: then the hardware row is worked out from the states (hw_row), and H2, H7
+and the behaviours are read from the /rosout lines (patterns below). A refusal or behaviour that arrives both ways
+is counted once. HwState.warnings entries "not ready: ..." (what would block /hw/start or /hw/reset) are shown apart.
+The row list comes from the mission code, the row texts from docs/state-machine-design.md 9 and
+docs/mission-flow.md, both read at start.
 """
 import argparse
 import json
@@ -59,6 +64,9 @@ PHASE_NAMES = {0: 'ROUTE', 1: 'DELIVER', 2: 'EXPLORE', 3: 'RETURN'}
 MODE_NAMES = {0: 'NONE', 1: 'NORMAL', 2: 'APPROACH', 3: 'RETREAT'}
 SERVICES = ('/hw/start', '/hw/stop', '/hw/reset', '/mission/reset')
 ROW_RE = re.compile(r'^([A-Z]{1,2}\d{1,2}[a-z]?): (.*)$', re.S)
+ACT_RE = re.compile(r'^act/([a-z_]+): (.*)$', re.S)   # behaviour event of planning_master (report_action)
+NOT_READY = 'not ready: '                           # HwState.warnings prefix (hardware_state_machine.hpp)
+SAME_WINDOW = 5.0                                   # s: an event and its /rosout line are one occurrence
 
 # Mission rows: letter -> group (docs/state-machine-design.md 9.2.3, docs/mission-flow.md).
 GROUPS = [('G', '전체'), ('W', 'WAIT'), ('S', 'SEARCH'), ('P', 'PATH_PLANNING'), ('K', 'PATH_TRACKING'),
@@ -66,7 +74,8 @@ GROUPS = [('G', '전체'), ('W', 'WAIT'), ('S', 'SEARCH'), ('P', 'PATH_PLANNING'
           ('H', '상위 Hardware')]
 # Paths the fake-world regression never took (2026-12-07, 14 runs: 0 each): rows and behaviours to look for on a robot.
 KEY_ROWS = ('S17', 'L10', 'L11')
-# planning_master log lines for behaviours that have no row of their own (planning_master.cpp).
+# Behaviours that have no row of their own: key = "act/<key>" of the event (planning_master.cpp report_action),
+# pattern = their /rosout line, for mission builds before the events carried them.
 BEHAVIOURS = [
     dict(key='straight_replan', label='곧게 이동 후 재계획', key_path=True,
          text='벽·상자 앞 갇힘: 시작 0.30 m 안 충돌이고 제자리 반 바퀴가 안 되면 곧게 이동(전진 먼저) 뒤 같은 목표 재계획',
@@ -92,6 +101,7 @@ BEHAVIOURS = [
 ]
 for _b in BEHAVIOURS:
     _b['re'] = re.compile(_b['pattern'])
+BEHAVIOUR_BY_KEY = {b['key']: b for b in BEHAVIOURS}
 
 
 def load_catalog():
@@ -140,7 +150,7 @@ def stamp_s(h):
 
 
 def hw_row(from_s, to_s, reason, code):
-    """Hardware transition -> H row (docs/state-machine-design.md 9.3)."""
+    """Hardware transition -> H row (docs/state-machine-design.md 9.3), for events without the row in the reason."""
     if to_s == HwState.RUN:
         return 'H1'
     if from_s == HwState.RUN and to_s == HwState.IDLE:
@@ -166,6 +176,7 @@ class Dashboard(Node):
         self.mission = None
         self.net = dict(host='', rtt_ms=None, rtt_at=None, scan_ms=None)   # link to the robot (Pi)
         self.manual = None         # manual_executor prompt (tools/dev/manual_executor.py), None = not running
+        self.recent = {}           # (row or behaviour key, text) -> monotonic time: event and /rosout line once
         self.log_path = log_path
         if append and log_path.exists():
             self.replay(log_path)
@@ -222,13 +233,26 @@ class Dashboard(Node):
                 e['rows'][rec['row']] = e['rows'].get(rec['row'], 0) + 1
 
     # ---- subscriptions ----------------------------------------------------------------------------------------
+    def first_seen(self, what, text):
+        """Called with self.lock held. False if the same refusal / behaviour came the other way (event or /rosout)
+        within SAME_WINDOW s."""
+        now = time.monotonic()
+        for k in [k for k, t in self.recent.items() if now - t > SAME_WINDOW]:
+            del self.recent[k]
+        if (what, text) in self.recent:
+            return False
+        self.recent[(what, text)] = now
+        return True
+
     def on_hw(self, m):
+        warnings = [w for w in m.warnings if not w.startswith(NOT_READY)]
+        not_ready = [w[len(NOT_READY):] for w in m.warnings if w.startswith(NOT_READY)]
         with self.lock:
             self.last['/hw/state'] = time.monotonic()
             self.hw = dict(state=HW_NAMES.get(m.state, str(m.state)), battery=None if m.battery_voltage != m.battery_voltage
                            else round(float(m.battery_voltage), 2),
-                           faults=[dict(code=f.code, detail=f.detail) for f in m.faults], warnings=list(m.warnings),
-                           stamp=stamp_s(m.header))
+                           faults=[dict(code=f.code, detail=f.detail) for f in m.faults], warnings=warnings,
+                           not_ready=not_ready, stamp=stamp_s(m.header))
 
     def on_scan(self, m):
         delay = (self.get_clock().now().nanoseconds - (m.header.stamp.sec * 10**9 + m.header.stamp.nanosec)) / 1e6
@@ -293,40 +317,56 @@ class Dashboard(Node):
     def on_event(self, m):
         hardware = m.machine == MissionEvent.MACHINE_HARDWARE
         names = HW_NAMES if hardware else MS_NAMES
+        machine = 'hardware' if hardware else 'mission'
+        frm, to = names.get(m.from_state, str(m.from_state)), names.get(m.to_state, str(m.to_state))
         reason, row = m.reason, ''
-        if hardware:
-            row = hw_row(m.from_state, m.to_state, m.reason, m.fault.code)
+        act = None if hardware else ACT_RE.match(m.reason)
+        r = ROW_RE.match(m.reason)
+        if r:
+            row, reason = r.group(1), r.group(2)
+        elif hardware:
+            row = hw_row(m.from_state, m.to_state, m.reason, m.fault.code)   # mission builds before 2026-12-09
+        if act:
+            key, text = act.group(1), act.group(2)
+            b = BEHAVIOUR_BY_KEY.get(key, {})
+            rec = dict(kind='behaviour', machine=machine, key=key, label=b.get('label', key), reason=text,
+                       state_line=m.state_line, stamp=stamp_s(m.header))
+            once = ('act/' + key, text)
+        elif hardware and row in ('H2', 'H7'):
+            rec = dict(kind='refused', machine=machine, row=row, reason=reason, **{'from': frm}, to=to,
+                       fault=dict(code=m.fault.code, detail=m.fault.detail), stamp=stamp_s(m.header))
+            once = (row, reason)
         else:
-            r = ROW_RE.match(m.reason)
-            if r:
-                row, reason = r.group(1), r.group(2)
+            rec = dict(kind='event', machine=machine, **{'from': frm}, to=to, row=row, reason=reason,
+                       fault=dict(code=m.fault.code, detail=m.fault.detail), state_line=m.state_line,
+                       stamp=stamp_s(m.header))
+            once = None
         with self.lock:
             self.last['/mission/events'] = time.monotonic()
-            rec = self.write(dict(kind='event', machine='hardware' if hardware else 'mission',
-                                  **{'from': names.get(m.from_state, str(m.from_state))},
-                                  to=names.get(m.to_state, str(m.to_state)), row=row, reason=reason,
-                                  fault=dict(code=m.fault.code, detail=m.fault.detail), state_line=m.state_line,
-                                  stamp=stamp_s(m.header)))
-            self.add(rec)
+            if once is None or self.first_seen(*once):
+                self.add(self.write(rec))
 
     def on_log(self, m):
+        """Refusals and behaviours of mission builds whose events do not carry them (counted once, see first_seen)."""
         name = m.name.rsplit('.', 1)[-1]
-        rec = None
+        rec = once = None
         if name == 'hardware_state_machine':
             for prefix, row in (('start refused', 'H2'), ('reset refused', 'H7')):
                 if m.msg.startswith(prefix):
                     state = self.hw['state'] if self.hw else ''
                     rec = dict(kind='refused', machine='hardware', row=row, reason=m.msg,
                                **{'from': state}, to=state, stamp=stamp_s(m))
+                    once = (row, m.msg)
         elif name == 'planning_master':
             for b in BEHAVIOURS:
                 if b['re'].search(m.msg):
                     rec = dict(kind='behaviour', machine='mission', key=b['key'], label=b['label'], reason=m.msg,
                                state_line=self.mission['state_line'] if self.mission else '', stamp=stamp_s(m))
+                    once = ('act/' + b['key'], m.msg)
                     break
         with self.lock:
             self.last['/rosout'] = time.monotonic()
-            if rec:
+            if rec and self.first_seen(*once):
                 self.add(self.write(rec))
 
     # ---- services ---------------------------------------------------------------------------------------------
