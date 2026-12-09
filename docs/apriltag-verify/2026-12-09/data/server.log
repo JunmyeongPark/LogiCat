@@ -1,0 +1,386 @@
+[INFO] [1796781187.384500523] [detect_server]: /detect ready: color /camera/color/image_raw/compressed, depth /camera/aligned_depth_to_color/image_raw/compressedDepth, info /camera/color/camera_info, compressed True, jaw mask on, tag size 0.048 m
+/home/pa28/workspaces/LogiCat_ws/build/logicat_perception/logicat_perception/detect_server.py:69: RuntimeWarning: All-NaN slice encountered
+  med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+[INFO] [1796781196.904004184] [detect_server]:   obj 0: unknown shape, xyz (0.068, 0.009, 0.590) m, height 0.340 m, 48781 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781196.904199018] [detect_server]:   obj 1: unknown shape, xyz (-0.185, 0.066, 0.514) m, height 0.278 m, 4703 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781196.904349471] [detect_server]:   obj 2: cylinder standing d59 L103 mm fit 0.44, xyz (-0.315, 0.026, 0.684) m, height 0.101 m, 1795 px, edge True
+[INFO] [1796781196.904494075] [detect_server]:   obj 3: box 41x74x27 mm fit 0.94, xyz (-0.178, -0.153, 0.628) m, height 0.027 m, 1687 px, edge False
+[INFO] [1796781196.904635316] [detect_server]:   obj 4: unknown shape, xyz (-0.007, -0.082, 0.479) m, height 0.198 m, 1061 px, edge False
+[INFO] [1796781196.904774179] [detect_server]:   obj 5: cylinder lying d49 L103 mm fit 1.00, xyz (-0.062, -0.204, 0.596) m, height 0.029 m, 537 px, edge False
+[INFO] [1796781196.904910185] [detect_server]:   obj 6: cylinder lying d60 L89 mm fit 0.91, xyz (-0.331, -0.002, 0.689) m, height 0.065 m, 505 px, edge True
+[INFO] [1796781196.919902717] [detect_server]: detect: 6 (bottle, carton, unknown, unknown, unknown, bin_tag), camera 0.636 m, inliers 55%, 627 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781196_249
+[INFO] [1796781270.329160563] [detect_server]:   obj 0: unknown shape, xyz (0.056, 0.001, 0.573) m, height 0.333 m, 52090 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781270.329351797] [detect_server]:   obj 1: unknown shape, xyz (-0.183, 0.058, 0.526) m, height 0.271 m, 6601 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781270.329503339] [detect_server]:   obj 2: unknown shape, xyz (-0.238, -0.095, 0.513) m, height 0.188 m, 5996 px, edge False
+[INFO] [1796781270.332040848] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.638 m, inliers 56%, 469 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781269_836
+[INFO] [1796781272.536122743] [detect_server]:   obj 0: unknown shape, xyz (0.063, 0.009, 0.584) m, height 0.347 m, 50264 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781272.536314379] [detect_server]:   obj 1: unknown shape, xyz (-0.184, 0.063, 0.518) m, height 0.277 m, 5372 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781272.536460793] [detect_server]:   obj 2: unknown shape, xyz (-0.004, -0.084, 0.480) m, height 0.202 m, 1256 px, edge False
+[INFO] [1796781272.536604197] [detect_server]:   obj 3: cylinder lying d60 L56 mm fit 0.73, xyz (-0.150, -0.138, 0.622) m, height 0.027 m, 1138 px, edge False
+[INFO] [1796781272.536746003] [detect_server]:   obj 4: cylinder lying d60 L91 mm fit 0.56, xyz (-0.334, -0.001, 0.688) m, height 0.067 m, 997 px, edge True
+[INFO] [1796781272.536884711] [detect_server]:   obj 5: cylinder standing d51 L103 mm fit 0.71, xyz (-0.311, 0.028, 0.685) m, height 0.103 m, 473 px, edge False
+[INFO] [1796781272.537020077] [detect_server]:   obj 6: cylinder lying d60 L57 mm fit 1.00, xyz (-0.040, -0.206, 0.592) m, height 0.033 m, 431 px, edge False
+[INFO] [1796781272.539750062] [detect_server]: detect: 6 (unknown, unknown, unknown, bottle, unknown, bin_tag), camera 0.637 m, inliers 54%, 680 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781271_837
+[INFO] [1796781274.652245649] [detect_server]:   obj 0: unknown shape, xyz (0.067, 0.011, 0.589) m, height 0.345 m, 49144 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781274.652428162] [detect_server]:   obj 1: unknown shape, xyz (-0.183, 0.063, 0.519) m, height 0.276 m, 5589 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781274.652574244] [detect_server]:   obj 2: unknown shape, xyz (-0.001, -0.088, 0.477) m, height 0.199 m, 730 px, edge False
+[INFO] [1796781274.652724970] [detect_server]:   obj 3: unknown shape, xyz (-0.173, -0.143, 0.620) m, height 0.031 m, 325 px, edge False
+[INFO] [1796781274.655489234] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.637 m, inliers 56%, 589 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781274_039
+[INFO] [1796781723.496881021] [detect_server]:   obj 0: unknown shape, xyz (0.059, 0.004, 0.574) m, height 0.338 m, 51558 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781723.497063811] [detect_server]:   obj 1: unknown shape, xyz (-0.184, 0.058, 0.526) m, height 0.277 m, 6845 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781723.497211864] [detect_server]:   obj 2: unknown shape, xyz (-0.236, -0.093, 0.498) m, height 0.192 m, 4816 px, edge False
+[INFO] [1796781723.497352166] [detect_server]:   obj 3: cylinder standing d52 L102 mm fit 1.00, xyz (-0.039, -0.186, 0.579) m, height 0.098 m, 586 px, edge False
+[INFO] [1796781723.499803438] [detect_server]: detect: 3 (unknown, bottle, bin_tag), camera 0.638 m, inliers 52%, 528 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781722_969
+[INFO] [1796781725.636854214] [detect_server]:   obj 0: unknown shape, xyz (0.061, 0.004, 0.577) m, height 0.340 m, 50907 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781725.637039488] [detect_server]:   obj 1: unknown shape, xyz (-0.186, 0.059, 0.525) m, height 0.279 m, 6640 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781725.637188829] [detect_server]:   obj 2: unknown shape, xyz (-0.237, -0.099, 0.495) m, height 0.192 m, 3395 px, edge False
+[INFO] [1796781725.639584153] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.637 m, inliers 54%, 484 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781725_071
+[INFO] [1796781728.069916077] [detect_server]:   obj 0: unknown shape, xyz (0.062, 0.004, 0.579) m, height 0.340 m, 50705 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781728.070101286] [detect_server]:   obj 1: unknown shape, xyz (-0.187, 0.059, 0.526) m, height 0.279 m, 6653 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781728.070247743] [detect_server]:   obj 2: unknown shape, xyz (-0.237, -0.102, 0.490) m, height 0.192 m, 2399 px, edge False
+[INFO] [1796781728.070390512] [detect_server]:   obj 3: box 32x81x22 mm fit 1.00, xyz (-0.177, -0.160, 0.627) m, height 0.022 m, 1085 px, edge False
+[INFO] [1796781728.073110966] [detect_server]: detect: 3 (unknown, carton, bin_tag), camera 0.636 m, inliers 53%, 625 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781727_439
+[INFO] [1796781730.140547889] [detect_server]:   obj 0: unknown shape, xyz (0.063, 0.006, 0.580) m, height 0.340 m, 50443 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781730.141550963] [detect_server]:   obj 1: unknown shape, xyz (-0.187, 0.062, 0.521) m, height 0.281 m, 5886 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781730.141722927] [detect_server]:   obj 2: unknown shape, xyz (-0.236, -0.098, 0.490) m, height 0.193 m, 3294 px, edge False
+[INFO] [1796781730.141868247] [detect_server]:   obj 3: cylinder standing d56 L123 mm fit 0.95, xyz (-0.041, -0.182, 0.569) m, height 0.109 m, 877 px, edge False
+[INFO] [1796781730.144115404] [detect_server]: detect: 3 (unknown, can, bin_tag), camera 0.637 m, inliers 54%, 535 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781729_574
+[INFO] [1796781732.208172168] [detect_server]:   obj 0: unknown shape, xyz (0.069, 0.010, 0.587) m, height 0.340 m, 48745 px, edge True -> dropped (> max_object_height)
+[INFO] [1796781732.208360596] [detect_server]:   obj 1: unknown shape, xyz (-0.184, 0.061, 0.523) m, height 0.279 m, 6210 px, edge False -> dropped (> max_object_height)
+[INFO] [1796781732.208511297] [detect_server]:   obj 2: unknown shape, xyz (-0.236, -0.094, 0.494) m, height 0.193 m, 4399 px, edge False
+[INFO] [1796781732.208655844] [detect_server]:   obj 3: unknown shape, xyz (-0.006, -0.063, 0.498) m, height 0.203 m, 2842 px, edge False
+[INFO] [1796781732.208806934] [detect_server]:   obj 4: cylinder standing d54 L101 mm fit 0.96, xyz (-0.042, -0.185, 0.580) m, height 0.096 m, 584 px, edge False
+[INFO] [1796781732.210903380] [detect_server]: detect: 4 (unknown, unknown, bottle, bin_tag), camera 0.637 m, inliers 54%, 535 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796781731_609
+[INFO] [1796782625.982230569] [detect_server]:   obj 0: unknown shape, xyz (-0.002, 0.001, 0.606) m, height 0.317 m, 78892 px, edge True -> dropped (> max_object_height)
+[INFO] [1796782625.982415500] [detect_server]:   obj 1: unknown shape, xyz (-0.151, 0.051, 0.698) m, height 0.078 m, 384 px, edge False
+[INFO] [1796782625.982743602] [detect_server]: detect: 1 (unknown), camera 0.637 m, inliers 59%, 340 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782625_589
+[INFO] [1796782626.944228409] [detect_server]:   obj 0: unknown shape, xyz (-0.002, 0.001, 0.606) m, height 0.317 m, 78968 px, edge True -> dropped (> max_object_height)
+[INFO] [1796782626.944424620] [detect_server]:   obj 1: unknown shape, xyz (-0.149, 0.051, 0.700) m, height 0.077 m, 351 px, edge False
+[INFO] [1796782626.944775584] [detect_server]: detect: 1 (unknown), camera 0.637 m, inliers 59%, 289 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782626_590
+[INFO] [1796782627.966950792] [detect_server]:   obj 0: unknown shape, xyz (-0.002, 0.001, 0.606) m, height 0.317 m, 79013 px, edge True -> dropped (> max_object_height)
+[INFO] [1796782627.967382068] [detect_server]: detect: 0 (-), camera 0.637 m, inliers 59%, 349 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782627_624
+[INFO] [1796782962.177180225] [detect_server]:   obj 0: unknown shape, xyz (0.007, 0.041, 0.356) m, height 0.158 m, 21122 px, edge True
+[INFO] [1796782962.178336580] [detect_server]:   obj 1: unknown shape, xyz (-0.173, -0.300, 0.894) m, height 0.116 m, 18782 px, edge True
+[INFO] [1796782962.178480165] [detect_server]:   obj 2: unknown shape, xyz (0.237, -0.099, 0.607) m, height 0.105 m, 8539 px, edge False
+[INFO] [1796782962.178617997] [detect_server]:   obj 3: unknown shape, xyz (0.367, -0.287, 0.847) m, height 0.145 m, 6756 px, edge True
+[INFO] [1796782962.178754826] [detect_server]:   obj 4: box 148x54x38 mm fit 0.62, xyz (0.268, -0.387, 1.090) m, height 0.038 m, 1066 px, edge False
+[INFO] [1796782962.179076468] [detect_server]:   obj 5: cylinder lying d60 L63 mm fit 0.55, xyz (-0.164, -0.061, 0.630) m, height 0.020 m, 933 px, edge False
+[INFO] [1796782962.179310892] [detect_server]:   obj 6: cylinder lying d60 L150 mm fit 0.67, xyz (0.238, -0.428, 1.128) m, height 0.021 m, 326 px, edge True
+[INFO] [1796782962.179445703] [detect_server]:   obj 7: cylinder lying d49 L66 mm fit 1.00, xyz (-0.127, -0.093, 0.683) m, height 0.019 m, 200 px, edge False
+[INFO] [1796782962.189326102] [detect_server]: detect: 8 (unknown, unknown, unknown, unknown, carton, unknown, bottle, unknown), camera 0.350 m, inliers 58%, 788 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782961_334
+[INFO] [1796782964.518788246] [detect_server]:   obj 0: unknown shape, xyz (0.007, 0.040, 0.356) m, height 0.157 m, 21080 px, edge True
+[INFO] [1796782964.527405359] [detect_server]:   obj 1: unknown shape, xyz (-0.172, -0.299, 0.894) m, height 0.117 m, 19016 px, edge True
+[INFO] [1796782964.527586947] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.287, 0.845) m, height 0.144 m, 6680 px, edge True
+[INFO] [1796782964.527751494] [detect_server]:   obj 3: cylinder lying d60 L156 mm fit 0.42, xyz (0.242, -0.080, 0.648) m, height 0.070 m, 4690 px, edge False
+[INFO] [1796782964.527912728] [detect_server]:   obj 4: unknown shape, xyz (0.236, -0.129, 0.599) m, height 0.108 m, 1790 px, edge False
+[INFO] [1796782964.528051940] [detect_server]:   obj 5: box 73x43x21 mm fit 1.00, xyz (-0.146, -0.063, 0.666) m, height 0.021 m, 1132 px, edge False
+[INFO] [1796782964.528189860] [detect_server]:   obj 6: box 148x60x37 mm fit 0.67, xyz (0.270, -0.386, 1.089) m, height 0.037 m, 1040 px, edge False
+[INFO] [1796782964.528324813] [detect_server]:   obj 7: cylinder lying d60 L161 mm fit 0.78, xyz (0.239, -0.428, 1.128) m, height 0.021 m, 216 px, edge True
+[INFO] [1796782964.537910131] [detect_server]: detect: 8 (unknown, unknown, unknown, bottle, unknown, carton, carton, bottle), camera 0.349 m, inliers 59%, 787 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782963_702
+[INFO] [1796782966.751307436] [detect_server]:   obj 0: cylinder standing d54 L158 mm fit 0.63, xyz (0.003, 0.053, 0.386) m, height 0.156 m, 20933 px, edge True
+[INFO] [1796782966.751502387] [detect_server]:   obj 1: unknown shape, xyz (-0.172, -0.300, 0.894) m, height 0.117 m, 18940 px, edge True
+[INFO] [1796782966.751653110] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.288, 0.848) m, height 0.145 m, 6970 px, edge True
+[INFO] [1796782966.751799580] [detect_server]:   obj 3: cylinder standing d59 L109 mm fit 0.42, xyz (0.220, -0.081, 0.609) m, height 0.106 m, 6027 px, edge False
+[INFO] [1796782966.751943146] [detect_server]:   obj 4: unknown shape, xyz (0.245, -0.384, 1.079) m, height 0.037 m, 1527 px, edge False
+[INFO] [1796782966.752085738] [detect_server]:   obj 5: unknown shape, xyz (0.195, -0.125, 0.653) m, height 0.085 m, 1375 px, edge False
+[INFO] [1796782966.752229703] [detect_server]:   obj 6: cylinder lying d60 L61 mm fit 0.54, xyz (-0.168, -0.063, 0.633) m, height 0.019 m, 841 px, edge False
+[INFO] [1796782966.752374437] [detect_server]:   obj 7: cylinder lying d60 L52 mm fit 1.00, xyz (-0.114, -0.095, 0.676) m, height 0.019 m, 188 px, edge False
+[INFO] [1796782966.756770953] [detect_server]: detect: 8 (bottle, unknown, unknown, bottle, unknown, unknown, unknown, unknown), camera 0.348 m, inliers 59%, 677 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782966_004
+[INFO] [1796782968.977921454] [detect_server]:   obj 0: unknown shape, xyz (0.007, 0.040, 0.356) m, height 0.157 m, 20934 px, edge True
+[INFO] [1796782968.978134939] [detect_server]:   obj 1: unknown shape, xyz (-0.172, -0.299, 0.894) m, height 0.117 m, 19102 px, edge True
+[INFO] [1796782968.978287843] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.288, 0.846) m, height 0.144 m, 6807 px, edge True
+[INFO] [1796782968.978430888] [detect_server]:   obj 3: cylinder standing d52 L108 mm fit 0.41, xyz (0.227, -0.079, 0.607) m, height 0.105 m, 5984 px, edge False
+[INFO] [1796782968.978574900] [detect_server]:   obj 4: cylinder standing d57 L99 mm fit 0.57, xyz (0.221, -0.119, 0.670) m, height 0.097 m, 1576 px, edge False
+[INFO] [1796782968.978717447] [detect_server]:   obj 5: unknown shape, xyz (0.246, -0.382, 1.075) m, height 0.038 m, 1356 px, edge False
+[INFO] [1796782968.978858454] [detect_server]:   obj 6: box 72x42x21 mm fit 1.00, xyz (-0.147, -0.063, 0.667) m, height 0.021 m, 1080 px, edge False
+[INFO] [1796782968.993026538] [detect_server]: detect: 7 (unknown, unknown, unknown, bottle, bottle, unknown, carton), camera 0.348 m, inliers 59%, 671 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782968_239
+[INFO] [1796782971.330492373] [detect_server]:   obj 0: unknown shape, xyz (0.007, 0.041, 0.356) m, height 0.158 m, 21075 px, edge True
+[INFO] [1796782971.330679220] [detect_server]:   obj 1: unknown shape, xyz (-0.183, -0.305, 0.895) m, height 0.117 m, 17231 px, edge True
+[INFO] [1796782971.330826339] [detect_server]:   obj 2: unknown shape, xyz (0.236, -0.102, 0.608) m, height 0.105 m, 8445 px, edge False
+[INFO] [1796782971.330968935] [detect_server]:   obj 3: unknown shape, xyz (0.367, -0.288, 0.844) m, height 0.144 m, 6860 px, edge True
+[INFO] [1796782971.331110234] [detect_server]:   obj 4: cylinder lying d44 L131 mm fit 0.52, xyz (-0.028, -0.246, 0.896) m, height 0.028 m, 1672 px, edge False
+[INFO] [1796782971.331250711] [detect_server]:   obj 5: unknown shape, xyz (0.247, -0.382, 1.072) m, height 0.038 m, 1265 px, edge False
+[INFO] [1796782971.331391857] [detect_server]:   obj 6: cylinder lying d60 L61 mm fit 0.53, xyz (-0.165, -0.058, 0.627) m, height 0.020 m, 842 px, edge False
+[INFO] [1796782971.331530733] [detect_server]:   obj 7: cylinder lying d60 L69 mm fit 0.98, xyz (-0.126, -0.100, 0.683) m, height 0.020 m, 321 px, edge False
+[INFO] [1796782971.346964498] [detect_server]: detect: 8 (unknown, unknown, unknown, unknown, can, unknown, unknown, unknown), camera 0.350 m, inliers 59%, 769 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782970_574
+[ros2run]: Received signal:  Terminated
+[INFO] [1796782989.422733280] [detect_server]: /detect ready: color /camera/color/image_raw/compressed, depth /camera/aligned_depth_to_color/image_raw/compressedDepth, info /camera/color/camera_info, compressed True, jaw mask off, tag size 0.048 m
+/home/pa28/workspaces/LogiCat_ws/build/logicat_perception/logicat_perception/detect_server.py:69: RuntimeWarning: All-NaN slice encountered
+  med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+[INFO] [1796782999.056923982] [detect_server]:   obj 0: unknown shape, xyz (0.023, 0.047, 0.360) m, height 0.156 m, 32930 px, edge False
+[INFO] [1796782999.057120795] [detect_server]:   obj 1: unknown shape, xyz (-0.172, -0.299, 0.895) m, height 0.117 m, 19021 px, edge True
+[INFO] [1796782999.057268107] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.286, 0.844) m, height 0.144 m, 7103 px, edge True
+[INFO] [1796782999.057412761] [detect_server]:   obj 3: cylinder lying d60 L145 mm fit 0.40, xyz (0.244, -0.077, 0.644) m, height 0.069 m, 4761 px, edge False
+[INFO] [1796782999.057557298] [detect_server]:   obj 4: unknown shape, xyz (0.234, -0.128, 0.603) m, height 0.107 m, 1936 px, edge False
+[INFO] [1796782999.057701493] [detect_server]:   obj 5: box 135x56x40 mm fit 0.60, xyz (0.269, -0.382, 1.084) m, height 0.040 m, 1104 px, edge False
+[INFO] [1796782999.057840046] [detect_server]:   obj 6: cylinder lying d60 L62 mm fit 0.55, xyz (-0.163, -0.061, 0.630) m, height 0.020 m, 871 px, edge False
+[INFO] [1796782999.057978146] [detect_server]:   obj 7: cylinder lying d60 L146 mm fit 0.65, xyz (0.181, -0.415, 1.113) m, height 0.022 m, 301 px, edge True
+[INFO] [1796782999.058116329] [detect_server]:   obj 8: cylinder lying d55 L63 mm fit 1.00, xyz (-0.123, -0.096, 0.682) m, height 0.019 m, 182 px, edge False
+[INFO] [1796782999.061577484] [detect_server]: detect: 10 (unknown, unknown, unknown, can, unknown, carton, unknown, bottle, unknown, bin_tag), camera 0.348 m, inliers 54%, 693 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796782998_294
+[INFO] [1796783001.298793487] [detect_server]:   obj 0: unknown shape, xyz (0.036, 0.040, 0.352) m, height 0.157 m, 40567 px, edge True
+[INFO] [1796783001.299007176] [detect_server]:   obj 1: unknown shape, xyz (-0.174, -0.300, 0.894) m, height 0.117 m, 18852 px, edge True
+[INFO] [1796783001.299166044] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.287, 0.848) m, height 0.144 m, 7003 px, edge True
+[INFO] [1796783001.299319745] [detect_server]:   obj 3: cylinder lying d60 L146 mm fit 0.42, xyz (0.241, -0.076, 0.643) m, height 0.070 m, 5052 px, edge False
+[INFO] [1796783001.299468203] [detect_server]:   obj 4: unknown shape, xyz (0.237, -0.127, 0.600) m, height 0.107 m, 1834 px, edge False
+[INFO] [1796783001.299616835] [detect_server]:   obj 5: unknown shape, xyz (0.244, -0.384, 1.079) m, height 0.036 m, 1400 px, edge False
+[INFO] [1796783001.299761636] [detect_server]:   obj 6: cylinder lying d60 L63 mm fit 0.57, xyz (-0.163, -0.061, 0.631) m, height 0.020 m, 882 px, edge False
+[INFO] [1796783001.301120923] [detect_server]:   obj 7: cylinder lying d44 L64 mm fit 1.00, xyz (-0.126, -0.091, 0.684) m, height 0.019 m, 172 px, edge False
+[INFO] [1796783001.304336124] [detect_server]: detect: 9 (unknown, unknown, unknown, bottle, unknown, unknown, unknown, unknown, bin_tag), camera 0.348 m, inliers 54%, 697 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783000_562
+[INFO] [1796783003.684976626] [detect_server]:   obj 0: unknown shape, xyz (0.035, 0.039, 0.352) m, height 0.157 m, 40171 px, edge True
+[INFO] [1796783003.685214910] [detect_server]:   obj 1: unknown shape, xyz (-0.173, -0.300, 0.894) m, height 0.118 m, 19014 px, edge True
+[INFO] [1796783003.685377804] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.287, 0.846) m, height 0.144 m, 7153 px, edge True
+[INFO] [1796783003.685546395] [detect_server]:   obj 3: cylinder lying d60 L140 mm fit 0.43, xyz (0.243, -0.076, 0.643) m, height 0.069 m, 4919 px, edge False
+[INFO] [1796783003.685704467] [detect_server]:   obj 4: unknown shape, xyz (0.236, -0.128, 0.600) m, height 0.107 m, 1733 px, edge False
+[INFO] [1796783003.685860864] [detect_server]:   obj 5: box 144x55x40 mm fit 0.59, xyz (0.268, -0.383, 1.085) m, height 0.041 m, 1064 px, edge False
+[INFO] [1796783003.686013860] [detect_server]:   obj 6: cylinder lying d60 L58 mm fit 0.54, xyz (-0.158, -0.057, 0.624) m, height 0.020 m, 808 px, edge False
+[INFO] [1796783003.686173120] [detect_server]:   obj 7: cylinder lying d44 L162 mm fit 0.70, xyz (0.231, -0.421, 1.135) m, height 0.022 m, 322 px, edge True
+[INFO] [1796783003.686325170] [detect_server]:   obj 8: cylinder lying d55 L69 mm fit 1.00, xyz (-0.133, -0.097, 0.684) m, height 0.019 m, 304 px, edge False
+[INFO] [1796783003.689750910] [detect_server]: detect: 10 (unknown, unknown, unknown, can, unknown, carton, unknown, bottle, unknown, bin_tag), camera 0.348 m, inliers 53%, 793 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783002_897
+[INFO] [1796783005.990204402] [detect_server]:   obj 0: unknown shape, xyz (0.024, 0.047, 0.360) m, height 0.156 m, 33070 px, edge False
+[INFO] [1796783005.990405482] [detect_server]:   obj 1: unknown shape, xyz (-0.173, -0.299, 0.895) m, height 0.117 m, 18965 px, edge True
+[INFO] [1796783005.991106755] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.287, 0.846) m, height 0.144 m, 7165 px, edge True
+[INFO] [1796783005.991964350] [detect_server]:   obj 3: cylinder lying d60 L144 mm fit 0.43, xyz (0.240, -0.078, 0.645) m, height 0.070 m, 5102 px, edge False
+[INFO] [1796783005.992115728] [detect_server]:   obj 4: cylinder standing d57 L108 mm fit 0.55, xyz (0.224, -0.082, 0.610) m, height 0.107 m, 2850 px, edge False
+[INFO] [1796783005.992260325] [detect_server]:   obj 5: box 131x51x40 mm fit 0.65, xyz (0.264, -0.382, 1.083) m, height 0.040 m, 1090 px, edge False
+[INFO] [1796783005.992404100] [detect_server]:   obj 6: cylinder lying d60 L64 mm fit 0.53, xyz (-0.166, -0.062, 0.632) m, height 0.020 m, 919 px, edge False
+[INFO] [1796783005.992545401] [detect_server]:   obj 7: cylinder lying d49 L160 mm fit 0.63, xyz (0.232, -0.424, 1.133) m, height 0.022 m, 306 px, edge True
+[INFO] [1796783005.992686706] [detect_server]:   obj 8: cylinder lying d49 L65 mm fit 1.00, xyz (-0.125, -0.093, 0.683) m, height 0.019 m, 204 px, edge False
+[INFO] [1796783005.995767796] [detect_server]: detect: 10 (unknown, unknown, unknown, can, bottle, carton, unknown, bottle, unknown, bin_tag), camera 0.348 m, inliers 53%, 759 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783005_199
+[INFO] [1796783008.474075456] [detect_server]:   obj 0: unknown shape, xyz (0.036, 0.039, 0.352) m, height 0.156 m, 40670 px, edge True
+[INFO] [1796783008.474293254] [detect_server]:   obj 1: unknown shape, xyz (-0.173, -0.300, 0.894) m, height 0.117 m, 18942 px, edge True
+[INFO] [1796783008.474447590] [detect_server]:   obj 2: unknown shape, xyz (0.367, -0.287, 0.851) m, height 0.144 m, 6979 px, edge True
+[INFO] [1796783008.474594388] [detect_server]:   obj 3: cylinder lying d60 L136 mm fit 0.43, xyz (0.241, -0.077, 0.644) m, height 0.071 m, 5126 px, edge False
+[INFO] [1796783008.474742718] [detect_server]:   obj 4: cylinder standing d54 L107 mm fit 0.59, xyz (0.224, -0.080, 0.608) m, height 0.106 m, 2744 px, edge False
+[INFO] [1796783008.474889803] [detect_server]:   obj 5: unknown shape, xyz (0.245, -0.382, 1.075) m, height 0.038 m, 1423 px, edge False
+[INFO] [1796783008.475035878] [detect_server]:   obj 6: cylinder lying d60 L60 mm fit 0.57, xyz (-0.163, -0.062, 0.630) m, height 0.019 m, 828 px, edge False
+[INFO] [1796783008.475180840] [detect_server]:   obj 7: cylinder lying d55 L62 mm fit 1.00, xyz (-0.124, -0.096, 0.681) m, height 0.019 m, 153 px, edge False
+[INFO] [1796783008.478261597] [detect_server]: detect: 9 (unknown, unknown, unknown, can, bottle, unknown, unknown, unknown, bin_tag), camera 0.347 m, inliers 54%, 889 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783007_500
+[ros2run]: Received signal:  Terminated
+[INFO] [1796783211.591847965] [detect_server]: /detect ready: color /camera/color/image_raw/compressed, depth /camera/aligned_depth_to_color/image_raw/compressedDepth, info /camera/color/camera_info, compressed True, jaw mask on, tag size 0.048 m
+/home/pa28/workspaces/LogiCat_ws/build/logicat_perception/logicat_perception/detect_server.py:69: RuntimeWarning: All-NaN slice encountered
+  med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+[INFO] [1796783225.059004215] [detect_server]:   obj 0: unknown shape, xyz (-0.186, -0.307, 0.894) m, height 0.114 m, 16625 px, edge True
+[INFO] [1796783225.059206010] [detect_server]:   obj 1: cylinder standing d56 L158 mm fit 0.99, xyz (-0.023, 0.079, 0.352) m, height 0.155 m, 8625 px, edge True
+[INFO] [1796783225.059359615] [detect_server]:   obj 2: cylinder lying d60 L58 mm fit 0.66, xyz (-0.163, -0.062, 0.631) m, height 0.019 m, 881 px, edge False
+[INFO] [1796783225.061867918] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.351 m, inliers 62%, 549 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783224_492
+[INFO] [1796783297.862717399] [detect_server]:   obj 0: unknown shape, xyz (-0.184, -0.306, 0.894) m, height 0.115 m, 16804 px, edge True
+[INFO] [1796783297.862906096] [detect_server]:   obj 1: cylinder standing d50 L158 mm fit 0.99, xyz (-0.026, 0.052, 0.387) m, height 0.155 m, 8681 px, edge True
+[INFO] [1796783297.863053033] [detect_server]:   obj 2: cylinder lying d60 L60 mm fit 0.64, xyz (-0.164, -0.064, 0.632) m, height 0.019 m, 920 px, edge False
+[INFO] [1796783297.864927082] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.349 m, inliers 62%, 541 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783297_311
+[INFO] [1796783299.926914106] [detect_server]:   obj 0: unknown shape, xyz (-0.183, -0.306, 0.895) m, height 0.116 m, 16912 px, edge True
+[INFO] [1796783299.927110733] [detect_server]:   obj 1: cylinder standing d52 L156 mm fit 1.00, xyz (-0.020, 0.077, 0.352) m, height 0.153 m, 9015 px, edge True
+[INFO] [1796783299.927261367] [detect_server]:   obj 2: cylinder lying d60 L59 mm fit 0.61, xyz (-0.167, -0.065, 0.634) m, height 0.019 m, 840 px, edge False
+[INFO] [1796783299.929082363] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.347 m, inliers 62%, 481 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783299_413
+[INFO] [1796783301.981607361] [detect_server]:   obj 0: unknown shape, xyz (-0.184, -0.307, 0.895) m, height 0.115 m, 16832 px, edge True
+[INFO] [1796783301.981788970] [detect_server]:   obj 1: cylinder standing d48 L157 mm fit 0.97, xyz (-0.026, 0.051, 0.387) m, height 0.156 m, 9090 px, edge True
+[INFO] [1796783301.981932493] [detect_server]:   obj 2: cylinder lying d60 L60 mm fit 0.61, xyz (-0.165, -0.067, 0.636) m, height 0.019 m, 826 px, edge False
+[INFO] [1796783301.983533945] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.348 m, inliers 63%, 489 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783301_481
+[INFO] [1796783303.992464148] [detect_server]:   obj 0: unknown shape, xyz (-0.185, -0.307, 0.895) m, height 0.114 m, 16611 px, edge True
+[INFO] [1796783303.992658008] [detect_server]:   obj 1: cylinder standing d56 L157 mm fit 0.99, xyz (-0.024, 0.050, 0.389) m, height 0.155 m, 8874 px, edge True
+[INFO] [1796783303.992805059] [detect_server]:   obj 2: cylinder lying d60 L60 mm fit 0.62, xyz (-0.165, -0.067, 0.636) m, height 0.019 m, 811 px, edge False
+[INFO] [1796783303.994321352] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.349 m, inliers 62%, 460 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783303_482
+[INFO] [1796783305.989089157] [detect_server]:   obj 0: unknown shape, xyz (-0.182, -0.307, 0.895) m, height 0.115 m, 16941 px, edge True
+[INFO] [1796783305.989284743] [detect_server]:   obj 1: cylinder standing d56 L158 mm fit 1.00, xyz (-0.020, 0.077, 0.351) m, height 0.155 m, 9026 px, edge True
+[INFO] [1796783305.989434381] [detect_server]:   obj 2: cylinder lying d60 L61 mm fit 0.62, xyz (-0.161, -0.063, 0.630) m, height 0.020 m, 967 px, edge False
+[INFO] [1796783305.991356445] [detect_server]: detect: 3 (unknown, bottle, unknown), camera 0.349 m, inliers 62%, 466 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783305_484
+[INFO] [1796783363.704928427] [detect_server]:   obj 0: cylinder standing d50 L148 mm fit 0.87, xyz (-0.190, -0.031, 0.407) m, height 0.138 m, 6634 px, edge True
+[INFO] [1796783363.705124456] [detect_server]:   obj 1: cylinder standing d57 L89 mm fit 0.97, xyz (-0.179, 0.087, 0.522) m, height 0.086 m, 2257 px, edge False
+[INFO] [1796783363.705279905] [detect_server]:   obj 2: cylinder lying d44 L42 mm fit 1.00, xyz (-0.027, 0.069, 0.535) m, height 0.046 m, 1931 px, edge True
+[INFO] [1796783363.706910442] [detect_server]: detect: 4 (bottle, bottle, unknown, bin_tag), camera 0.430 m, inliers 38%, 477 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783363_193
+[INFO] [1796783365.748780495] [detect_server]:   obj 0: cylinder standing d59 L147 mm fit 0.88, xyz (-0.193, -0.031, 0.408) m, height 0.137 m, 6631 px, edge True
+[INFO] [1796783365.748966707] [detect_server]:   obj 1: unknown shape, xyz (-0.025, 0.131, 0.385) m, height 0.188 m, 2552 px, edge True
+[INFO] [1796783365.749119478] [detect_server]:   obj 2: cylinder lying d44 L41 mm fit 1.00, xyz (-0.029, 0.068, 0.534) m, height 0.047 m, 2053 px, edge True
+[INFO] [1796783365.749264162] [detect_server]:   obj 3: cylinder lying d60 L40 mm fit 0.99, xyz (-0.171, 0.035, 0.503) m, height 0.053 m, 1060 px, edge False
+[INFO] [1796783365.750778457] [detect_server]: detect: 5 (bottle, unknown, unknown, unknown, bin_tag), camera 0.432 m, inliers 37%, 506 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783365_227
+[INFO] [1796783367.717020477] [detect_server]:   obj 0: cylinder standing d57 L148 mm fit 0.86, xyz (-0.194, -0.032, 0.407) m, height 0.138 m, 6667 px, edge True
+[INFO] [1796783367.717207493] [detect_server]:   obj 1: cylinder lying d44 L42 mm fit 1.00, xyz (-0.026, 0.068, 0.537) m, height 0.045 m, 1777 px, edge True
+[INFO] [1796783367.717353561] [detect_server]:   obj 2: cylinder lying d60 L49 mm fit 0.96, xyz (-0.192, 0.035, 0.506) m, height 0.055 m, 1479 px, edge False
+[INFO] [1796783367.718858442] [detect_server]: detect: 4 (bottle, unknown, unknown, bin_tag), camera 0.426 m, inliers 38%, 432 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783367_229
+[INFO] [1796783370.090833546] [detect_server]:   obj 0: cylinder standing d58 L144 mm fit 0.93, xyz (-0.193, -0.027, 0.412) m, height 0.136 m, 6736 px, edge True
+[INFO] [1796783370.091014522] [detect_server]:   obj 1: cylinder lying d44 L41 mm fit 1.00, xyz (-0.026, 0.069, 0.538) m, height 0.043 m, 1662 px, edge True
+[INFO] [1796783370.091162103] [detect_server]:   obj 2: cylinder lying d60 L47 mm fit 0.98, xyz (-0.170, 0.034, 0.504) m, height 0.040 m, 1376 px, edge False
+[INFO] [1796783370.093385314] [detect_server]: detect: 4 (can, unknown, unknown, bin_tag), camera 0.428 m, inliers 38%, 507 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783369_531
+[INFO] [1796783372.127383983] [detect_server]:   obj 0: cylinder standing d57 L147 mm fit 0.85, xyz (-0.196, -0.033, 0.407) m, height 0.138 m, 6672 px, edge True
+[INFO] [1796783372.127566033] [detect_server]:   obj 1: cylinder lying d44 L43 mm fit 1.00, xyz (-0.027, 0.067, 0.537) m, height 0.046 m, 1670 px, edge True
+[INFO] [1796783372.127709930] [detect_server]:   obj 2: cylinder lying d55 L41 mm fit 0.97, xyz (-0.164, 0.035, 0.509) m, height 0.044 m, 1148 px, edge False
+[INFO] [1796783372.129239002] [detect_server]: detect: 4 (bottle, unknown, unknown, bin_tag), camera 0.426 m, inliers 38%, 484 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783371_632
+[INFO] [1796783624.587375291] [detect_server]:   obj 0: unknown shape, xyz (-0.267, -0.324, 0.931) m, height 0.115 m, 22205 px, edge True
+[INFO] [1796783624.587564340] [detect_server]:   obj 1: unknown shape, xyz (-0.100, 0.046, 0.474) m, height 0.041 m, 411 px, edge False
+[INFO] [1796783624.589695516] [detect_server]: detect: 2 (unknown, unknown), camera 0.351 m, inliers 74%, 677 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783623_882
+[INFO] [1796783702.968309067] [detect_server]:   obj 0: unknown shape, xyz (-0.262, -0.320, 0.927) m, height 0.116 m, 24085 px, edge True
+[INFO] [1796783702.968497722] [detect_server]:   obj 1: unknown shape, xyz (-0.099, 0.046, 0.471) m, height 0.042 m, 428 px, edge False
+[INFO] [1796783702.970444064] [detect_server]: detect: 2 (unknown, unknown), camera 0.351 m, inliers 73%, 364 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783702_573
+[INFO] [1796783749.764721775] [detect_server]:   obj 0: unknown shape, xyz (-0.265, -0.389, 1.046) m, height 0.087 m, 14301 px, edge True
+[INFO] [1796783749.767190228] [detect_server]: detect: 1 (unknown), camera 0.351 m, inliers 83%, 394 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796783749_374
+[INFO] [1796787624.233008587] [detect_server]:   obj 0: unknown shape, xyz (-0.069, 0.107, 1.052) m, height 0.158 m, 5719 px, edge True
+[INFO] [1796787624.234492997] [detect_server]: detect: 1 (unknown), camera 0.368 m, inliers 60%, 469 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787623_830
+[INFO] [1796787624.602038354] [detect_server]:   obj 0: unknown shape, xyz (-0.069, 0.106, 1.055) m, height 0.154 m, 5612 px, edge True
+[INFO] [1796787624.604022008] [detect_server]: detect: 1 (unknown), camera 0.369 m, inliers 62%, 367 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787624_164
+[INFO] [1796787625.313432762] [detect_server]:   obj 0: cylinder standing d56 L161 mm fit 0.44, xyz (-0.096, 0.121, 1.040) m, height 0.155 m, 3396 px, edge False
+[INFO] [1796787625.313628185] [detect_server]:   obj 1: cylinder standing d56 L160 mm fit 0.71, xyz (-0.028, 0.116, 1.074) m, height 0.157 m, 2000 px, edge True
+[INFO] [1796787625.315261238] [detect_server]: detect: 2 (bottle, bottle), camera 0.369 m, inliers 59%, 708 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787624_964
+[INFO] [1796787647.984951381] [detect_server]:   obj 0: unknown shape, xyz (-0.090, -0.193, 1.222) m, height 0.613 m, 20562 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787647.985151163] [detect_server]:   obj 1: unknown shape, xyz (-0.347, 0.086, 0.983) m, height 0.157 m, 3446 px, edge False
+[INFO] [1796787647.985311180] [detect_server]:   obj 2: cylinder lying d44 L96 mm fit 0.91, xyz (-0.201, 0.174, 1.068) m, height 0.042 m, 339 px, edge False
+[INFO] [1796787647.985466903] [detect_server]:   obj 3: cylinder standing d45 L165 mm fit 0.56, xyz (-0.091, 0.128, 0.986) m, height 0.165 m, 295 px, edge False
+[INFO] [1796787647.985616426] [detect_server]:   obj 4: cylinder standing d52 L149 mm fit 0.96, xyz (-0.124, 0.143, 0.939) m, height 0.149 m, 72 px, edge False
+[INFO] [1796787647.987407972] [detect_server]: detect: 5 (unknown, unknown, bottle, bottle, bin_tag), camera 0.372 m, inliers 33%, 562 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787647_414
+[INFO] [1796787654.311995431] [detect_server]:   obj 0: unknown shape, xyz (-0.095, -0.205, 1.213) m, height 0.620 m, 24137 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787654.312200677] [detect_server]:   obj 1: unknown shape, xyz (-0.333, 0.085, 1.006) m, height 0.154 m, 2417 px, edge False
+[INFO] [1796787654.314044581] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.371 m, inliers 34%, 768 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787653_852
+[INFO] [1796787677.671361668] [detect_server]:   obj 0: unknown shape, xyz (-0.514, -0.300, 1.296) m, height 0.580 m, 38043 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787677.671561784] [detect_server]:   obj 1: unknown shape, xyz (-0.201, -0.249, 1.059) m, height 0.598 m, 9723 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787677.671718471] [detect_server]:   obj 2: unknown shape, xyz (-0.368, 0.096, 0.847) m, height 0.136 m, 595 px, edge False
+[WARN] [1796787677.671896308] [detect_server]: detect: floor plane inliers 19%, camera 0.376 m above it
+[INFO] [1796787678.156187488] [detect_server]:   obj 0: unknown shape, xyz (-0.517, -0.296, 1.096) m, height 0.608 m, 23727 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787678.156396986] [detect_server]:   obj 1: unknown shape, xyz (-0.194, -0.285, 1.046) m, height 0.611 m, 9398 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787678.156559955] [detect_server]:   obj 2: cylinder standing d44 L154 mm fit 0.62, xyz (-0.368, 0.143, 0.929) m, height 0.153 m, 699 px, edge False
+[INFO] [1796787678.156715165] [detect_server]:   obj 3: unknown shape, xyz (-0.244, -0.030, 1.036) m, height 0.248 m, 317 px, edge False
+[INFO] [1796787678.156864645] [detect_server]:   obj 4: cylinder standing d51 L150 mm fit 0.82, xyz (-0.300, 0.148, 0.910) m, height 0.149 m, 305 px, edge False
+[WARN] [1796787678.157041094] [detect_server]: detect: floor plane inliers 23%, camera 0.372 m above it
+[ros2run]: Received signal:  Terminated
+[INFO] [1796787703.457140821] [detect_server]: /detect ready: color /camera/color/image_raw/compressed, depth /camera/aligned_depth_to_color/image_raw/compressedDepth, info /camera/color/camera_info, compressed True, jaw mask on, tag size 0.048 m
+/home/pa28/workspaces/LogiCat_ws/build/logicat_perception/logicat_perception/detect_server.py:69: RuntimeWarning: All-NaN slice encountered
+  med = np.nan_to_num(np.nanmedian(D, axis=0), nan=0.0)
+[INFO] [1796787717.396077272] [detect_server]:   obj 0: unknown shape, xyz (-0.106, -0.376, 1.190) m, height 0.645 m, 8074 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787717.396284304] [detect_server]:   obj 1: cylinder standing d51 L161 mm fit 0.41, xyz (-0.350, 0.149, 0.886) m, height 0.156 m, 2570 px, edge False
+[INFO] [1796787717.396442001] [detect_server]:   obj 2: unknown shape, xyz (-0.351, 0.102, 0.916) m, height 0.157 m, 1558 px, edge False
+[INFO] [1796787717.396594136] [detect_server]:   obj 3: cylinder standing d49 L103 mm fit 0.79, xyz (-0.154, 0.135, 1.152) m, height 0.096 m, 886 px, edge False
+[INFO] [1796787717.396744090] [detect_server]:   obj 4: unknown shape, xyz (-0.137, 0.004, 1.136) m, height 0.235 m, 657 px, edge False
+[INFO] [1796787717.398986179] [detect_server]: detect: 5 (bottle, unknown, bottle, unknown, bin_tag), camera 0.370 m, inliers 41%, 526 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787716_865
+[INFO] [1796787717.959342759] [detect_server]:   obj 0: unknown shape, xyz (-0.109, -0.373, 1.192) m, height 0.645 m, 8310 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787717.959536717] [detect_server]:   obj 1: unknown shape, xyz (-0.354, 0.110, 0.899) m, height 0.156 m, 5418 px, edge False
+[INFO] [1796787717.959689719] [detect_server]:   obj 2: cylinder standing d54 L107 mm fit 0.75, xyz (-0.151, 0.132, 1.162) m, height 0.100 m, 829 px, edge False
+[INFO] [1796787717.959836836] [detect_server]:   obj 3: unknown shape, xyz (-0.137, 0.003, 1.136) m, height 0.232 m, 658 px, edge False
+[INFO] [1796787717.961842551] [detect_server]: detect: 4 (unknown, bottle, unknown, bin_tag), camera 0.369 m, inliers 39%, 462 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787717_465
+[INFO] [1796787726.901357616] [detect_server]:   obj 0: unknown shape, xyz (-0.158, -0.331, 1.092) m, height 0.620 m, 13877 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787726.901547329] [detect_server]:   obj 1: unknown shape, xyz (-0.345, 0.142, 0.811) m, height 0.141 m, 4400 px, edge False
+[INFO] [1796787726.903573082] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.373 m, inliers 34%, 443 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787726_471
+[INFO] [1796787727.602299173] [detect_server]:   obj 0: unknown shape, xyz (-0.151, -0.343, 1.096) m, height 0.624 m, 12804 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787727.602500445] [detect_server]:   obj 1: unknown shape, xyz (-0.344, 0.137, 0.808) m, height 0.149 m, 4405 px, edge False
+[INFO] [1796787727.602655328] [detect_server]:   obj 2: unknown shape, xyz (-0.170, -0.100, 1.059) m, height 0.353 m, 788 px, edge False -> dropped (> max_object_height)
+[INFO] [1796787727.604641378] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.369 m, inliers 35%, 462 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787727_105
+[INFO] [1796787736.684357124] [detect_server]:   obj 0: unknown shape, xyz (-0.185, -0.302, 0.998) m, height 0.596 m, 14500 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787736.684552991] [detect_server]:   obj 1: box 22x65x140 mm fit 0.67, xyz (-0.305, 0.182, 0.730) m, height 0.139 m, 2757 px, edge False
+[INFO] [1796787736.686363499] [detect_server]: detect: 2 (carton, bin_tag), camera 0.370 m, inliers 44%, 466 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787736_212
+[INFO] [1796787737.491129211] [detect_server]:   obj 0: unknown shape, xyz (-0.184, -0.304, 0.996) m, height 0.596 m, 14425 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787737.491317382] [detect_server]:   obj 1: box 71x52x133 mm fit 0.65, xyz (-0.307, 0.185, 0.740) m, height 0.132 m, 2284 px, edge False
+[INFO] [1796787737.493328987] [detect_server]: detect: 2 (carton, bin_tag), camera 0.370 m, inliers 44%, 415 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787737_046
+[INFO] [1796787746.817879619] [detect_server]:   obj 0: unknown shape, xyz (-0.187, -0.239, 0.889) m, height 0.570 m, 11295 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787746.818082318] [detect_server]:   obj 1: unknown shape, xyz (-0.249, -0.127, 1.144) m, height 0.388 m, 1161 px, edge False -> dropped (> max_object_height)
+[INFO] [1796787746.818243274] [detect_server]:   obj 2: unknown shape, xyz (-0.097, 0.092, 0.495) m, height 0.222 m, 673 px, edge False
+[INFO] [1796787746.818393311] [detect_server]:   obj 3: unknown shape, xyz (-0.221, 0.001, 0.849) m, height 0.252 m, 600 px, edge False -> dropped (> max_object_height)
+[INFO] [1796787746.820316834] [detect_server]: detect: 1 (unknown), camera 0.369 m, inliers 52%, 527 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787746_286
+[INFO] [1796787747.309182969] [detect_server]:   obj 0: unknown shape, xyz (-0.181, -0.249, 0.889) m, height 0.570 m, 10486 px, edge True -> dropped (> max_object_height)
+[INFO] [1796787747.309368259] [detect_server]:   obj 1: unknown shape, xyz (-0.249, -0.125, 1.146) m, height 0.388 m, 1080 px, edge False -> dropped (> max_object_height)
+[INFO] [1796787747.309519741] [detect_server]:   obj 2: unknown shape, xyz (-0.298, -0.190, 1.006) m, height 0.430 m, 676 px, edge False -> dropped (> max_object_height)
+[INFO] [1796787747.309669087] [detect_server]:   obj 3: unknown shape, xyz (-0.223, 0.005, 0.849) m, height 0.248 m, 662 px, edge False
+[INFO] [1796787747.309815517] [detect_server]:   obj 4: unknown shape, xyz (-0.098, 0.096, 0.500) m, height 0.219 m, 573 px, edge False
+[INFO] [1796787747.311629021] [detect_server]: detect: 2 (unknown, unknown), camera 0.368 m, inliers 53%, 489 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787746_786
+[INFO] [1796787951.002610187] [detect_server]:   obj 0: unknown shape, xyz (-0.254, -0.149, 0.586) m, height 0.157 m, 15322 px, edge True
+[INFO] [1796787951.002815842] [detect_server]:   obj 1: cylinder standing d48 L137 mm fit 0.84, xyz (-0.146, 0.014, 0.456) m, height 0.130 m, 4219 px, edge False
+[INFO] [1796787951.004828278] [detect_server]: detect: 2 (unknown, can), camera 0.349 m, inliers 76%, 394 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787950_598
+[INFO] [1796787951.398589500] [detect_server]:   obj 0: unknown shape, xyz (-0.254, -0.149, 0.587) m, height 0.157 m, 15367 px, edge True
+[INFO] [1796787951.398792840] [detect_server]:   obj 1: cylinder standing d55 L139 mm fit 0.87, xyz (-0.167, -0.010, 0.487) m, height 0.133 m, 3891 px, edge False
+[INFO] [1796787951.401015015] [detect_server]: detect: 2 (unknown, can), camera 0.349 m, inliers 76%, 393 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787950_999
+[INFO] [1796787969.558450514] [detect_server]:   obj 0: unknown shape, xyz (-0.190, -0.180, 0.614) m, height 0.157 m, 18430 px, edge True
+[INFO] [1796787969.558644427] [detect_server]:   obj 1: cylinder standing d55 L162 mm fit 0.94, xyz (-0.070, -0.041, 0.508) m, height 0.161 m, 2255 px, edge False
+[INFO] [1796787969.560746724] [detect_server]: detect: 3 (unknown, bottle, bin_tag), camera 0.348 m, inliers 64%, 378 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787969_179
+[INFO] [1796787970.664587537] [detect_server]:   obj 0: unknown shape, xyz (-0.180, -0.174, 0.612) m, height 0.158 m, 22592 px, edge True
+[INFO] [1796787970.664777811] [detect_server]:   obj 1: cylinder lying d44 L44 mm fit 1.00, xyz (-0.161, 0.005, 0.545) m, height 0.022 m, 448 px, edge False
+[INFO] [1796787970.666865379] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.348 m, inliers 62%, 376 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787970_279
+[INFO] [1796787982.417266948] [detect_server]:   obj 0: unknown shape, xyz (-0.194, -0.272, 0.760) m, height 0.155 m, 16673 px, edge True
+[INFO] [1796787982.417469808] [detect_server]:   obj 1: cylinder standing d47 L144 mm fit 0.62, xyz (-0.071, -0.139, 0.661) m, height 0.141 m, 2493 px, edge False
+[INFO] [1796787982.417629547] [detect_server]:   obj 2: cylinder lying d49 L179 mm fit 0.81, xyz (-0.198, -0.107, 0.697) m, height 0.039 m, 1398 px, edge False
+[INFO] [1796787982.417786779] [detect_server]:   obj 3: unknown shape, xyz (-0.120, 0.046, 0.483) m, height 0.037 m, 449 px, edge False
+[INFO] [1796787982.420593150] [detect_server]: detect: 5 (unknown, can, bottle, unknown, bin_tag), camera 0.350 m, inliers 71%, 445 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787981_955
+[INFO] [1796787983.468987851] [detect_server]:   obj 0: unknown shape, xyz (-0.206, -0.269, 0.758) m, height 0.155 m, 15642 px, edge True
+[INFO] [1796787983.469192071] [detect_server]:   obj 1: cylinder standing d45 L142 mm fit 0.59, xyz (-0.065, -0.138, 0.663) m, height 0.138 m, 2426 px, edge False
+[INFO] [1796787983.469354790] [detect_server]:   obj 2: box 106x31x35 mm fit 0.63, xyz (-0.152, -0.094, 0.692) m, height 0.036 m, 1128 px, edge False
+[INFO] [1796787983.469510709] [detect_server]:   obj 3: unknown shape, xyz (-0.118, 0.044, 0.481) m, height 0.043 m, 576 px, edge False
+[INFO] [1796787983.472225804] [detect_server]: detect: 5 (unknown, can, carton, unknown, bin_tag), camera 0.350 m, inliers 71%, 477 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787982_955
+[INFO] [1796787994.711693564] [detect_server]:   obj 0: unknown shape, xyz (-0.194, -0.297, 0.915) m, height 0.122 m, 12964 px, edge True
+[INFO] [1796787994.714407493] [detect_server]: detect: 1 (unknown), camera 0.349 m, inliers 81%, 356 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787994_330
+[INFO] [1796787995.062520944] [detect_server]:   obj 0: unknown shape, xyz (-0.196, -0.297, 0.914) m, height 0.121 m, 13311 px, edge True
+[INFO] [1796787995.064815694] [detect_server]: detect: 1 (unknown), camera 0.349 m, inliers 81%, 348 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796787994_697
+[INFO] [1796788005.831899059] [detect_server]:   obj 0: unknown shape, xyz (-0.246, -0.353, 1.006) m, height 0.084 m, 9039 px, edge True
+[INFO] [1796788005.834408413] [detect_server]: detect: 1 (unknown), camera 0.348 m, inliers 89%, 395 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788005_438
+[INFO] [1796788006.166649534] [detect_server]:   obj 0: unknown shape, xyz (-0.253, -0.353, 1.004) m, height 0.083 m, 9488 px, edge True
+[INFO] [1796788006.168972301] [detect_server]: detect: 1 (unknown), camera 0.348 m, inliers 89%, 332 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788005_805
+[INFO] [1796788166.323533456] [detect_server]:   obj 0: unknown shape, xyz (-0.214, 0.151, 0.995) m, height 0.052 m, 301 px, edge False
+[INFO] [1796788166.325068583] [detect_server]: detect: 1 (unknown), camera 0.367 m, inliers 92%, 358 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788165_955
+[INFO] [1796788209.317933998] [detect_server]: detect: 0 (-), camera 0.368 m, inliers 93%, 384 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788208_919
+[INFO] [1796788217.648655947] [detect_server]: detect: 0 (-), camera 0.346 m, inliers 98%, 350 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788217_292
+[INFO] [1796788232.079114832] [detect_server]: detect: 0 (-), camera 0.371 m, inliers 96%, 335 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788231_702
+[INFO] [1796788240.225187930] [detect_server]: detect: 0 (-), camera 0.347 m, inliers 98%, 325 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788239_908
+[INFO] [1796788254.751325571] [detect_server]: detect: 0 (-), camera 0.371 m, inliers 82%, 442 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788254_285
+[INFO] [1796788263.022675725] [detect_server]: detect: 0 (-), camera 0.349 m, inliers 97%, 340 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788262_658
+[INFO] [1796788277.780145009] [detect_server]:   obj 0: unknown shape, xyz (-0.066, -0.196, 1.033) m, height 0.578 m, 7491 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788277.780369302] [detect_server]:   obj 1: unknown shape, xyz (-0.570, 0.038, 1.403) m, height 0.158 m, 2902 px, edge False
+[INFO] [1796788277.780537074] [detect_server]:   obj 2: unknown shape, xyz (-0.035, -0.057, 1.452) m, height 0.233 m, 712 px, edge False
+[INFO] [1796788277.782431300] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.370 m, inliers 56%, 523 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788277_235
+[INFO] [1796788286.070987740] [detect_server]:   obj 0: cylinder standing d55 L110 mm fit 0.76, xyz (-0.092, -0.307, 0.908) m, height 0.105 m, 2151 px, edge True
+[INFO] [1796788286.073858034] [detect_server]: detect: 1 (bottle), camera 0.348 m, inliers 96%, 365 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788285_708
+[INFO] [1796788300.894352664] [detect_server]:   obj 0: unknown shape, xyz (-0.065, 0.007, 0.842) m, height 0.536 m, 12328 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788300.894544804] [detect_server]:   obj 1: unknown shape, xyz (-0.557, 0.046, 1.190) m, height 0.148 m, 2946 px, edge True
+[INFO] [1796788300.896481226] [detect_server]: detect: 1 (unknown), camera 0.364 m, inliers 46%, 420 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788300_452
+[INFO] [1796788309.041063647] [detect_server]:   obj 0: cylinder standing d53 L155 mm fit 0.53, xyz (-0.091, -0.220, 0.751) m, height 0.150 m, 3927 px, edge True
+[INFO] [1796788309.041270081] [detect_server]:   obj 1: unknown shape, xyz (-0.052, -0.462, 1.157) m, height 0.041 m, 589 px, edge True
+[INFO] [1796788309.043954715] [detect_server]: detect: 2 (bottle, unknown), camera 0.347 m, inliers 93%, 407 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788308_625
+[INFO] [1796788323.692353570] [detect_server]:   obj 0: unknown shape, xyz (-0.075, -0.135, 0.688) m, height 0.492 m, 8849 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788323.692552270] [detect_server]:   obj 1: unknown shape, xyz (-0.057, 0.048, 1.100) m, height 0.258 m, 3226 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788323.692705875] [detect_server]:   obj 2: cylinder standing d57 L137 mm fit 0.79, xyz (-0.105, 0.191, 0.608) m, height 0.127 m, 1938 px, edge False
+[INFO] [1796788323.694264914] [detect_server]: detect: 1 (can), camera 0.371 m, inliers 54%, 477 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788323_202
+[INFO] [1796788331.905652005] [detect_server]:   obj 0: cylinder lying d55 L53 mm fit 0.43, xyz (-0.102, -0.073, 0.637) m, height 0.063 m, 3582 px, edge False
+[INFO] [1796788331.905846602] [detect_server]:   obj 1: unknown shape, xyz (-0.081, -0.168, 0.569) m, height 0.192 m, 3002 px, edge False
+[INFO] [1796788331.908523395] [detect_server]: detect: 2 (unknown, unknown), camera 0.346 m, inliers 90%, 443 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788331_441
+[INFO] [1796788346.942689097] [detect_server]:   obj 0: unknown shape, xyz (-0.083, -0.139, 0.503) m, height 0.463 m, 10268 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788346.942890144] [detect_server]:   obj 1: unknown shape, xyz (-0.684, -0.051, 1.452) m, height 0.285 m, 9855 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788346.943043362] [detect_server]:   obj 2: unknown shape, xyz (-0.074, 0.105, 0.934) m, height 0.186 m, 4950 px, edge True
+[INFO] [1796788346.943202510] [detect_server]:   obj 3: unknown shape, xyz (-0.064, -0.137, 0.700) m, height 0.404 m, 1181 px, edge False -> dropped (> max_object_height)
+[INFO] [1796788346.943349062] [detect_server]:   obj 4: unknown shape, xyz (-0.096, 0.089, 0.487) m, height 0.201 m, 410 px, edge False
+[INFO] [1796788346.944993067] [detect_server]: detect: 2 (unknown, unknown), camera 0.368 m, inliers 35%, 609 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788346_319
+[INFO] [1796788355.089328097] [detect_server]:   obj 0: unknown shape, xyz (-0.094, -0.072, 0.421) m, height 0.232 m, 9760 px, edge True
+[INFO] [1796788355.089520194] [detect_server]:   obj 1: cylinder standing d51 L129 mm fit 0.43, xyz (-0.091, -0.280, 0.856) m, height 0.122 m, 2478 px, edge True
+[INFO] [1796788355.089674018] [detect_server]:   obj 2: unknown shape, xyz (-0.165, -0.416, 1.088) m, height 0.067 m, 1860 px, edge True
+[INFO] [1796788355.092252138] [detect_server]: detect: 3 (unknown, can, unknown), camera 0.346 m, inliers 82%, 454 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788354_591
+[INFO] [1796788369.645895569] [detect_server]:   obj 0: cylinder standing d54 L80 mm fit 0.83, xyz (-0.048, -0.104, 0.370) m, height 0.077 m, 5696 px, edge True
+[INFO] [1796788369.646085685] [detect_server]:   obj 1: unknown shape, xyz (-0.027, 0.207, 0.897) m, height 0.055 m, 3180 px, edge True
+[INFO] [1796788369.647884002] [detect_server]: detect: 2 (bottle, unknown), camera 0.114 m, inliers 42%, 449 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788369_202
+[INFO] [1796788377.867943775] [detect_server]:   obj 0: unknown shape, xyz (-0.237, -0.338, 0.938) m, height 0.098 m, 6694 px, edge True
+[INFO] [1796788377.868150024] [detect_server]:   obj 1: cylinder standing d49 L165 mm fit 0.45, xyz (-0.099, -0.188, 0.700) m, height 0.165 m, 4313 px, edge False
+[INFO] [1796788377.868309562] [detect_server]:   obj 2: cylinder standing d44 L98 mm fit 0.51, xyz (-0.073, -0.344, 0.969) m, height 0.097 m, 1861 px, edge True
+[INFO] [1796788377.868461497] [detect_server]:   obj 3: cylinder lying d60 L122 mm fit 0.52, xyz (-0.011, -0.380, 1.051) m, height 0.068 m, 760 px, edge True
+[INFO] [1796788377.871746051] [detect_server]: detect: 4 (unknown, bottle, bottle, can), camera 0.346 m, inliers 60%, 498 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788377_375
+[INFO] [1796788392.404115739] [detect_server]:   obj 0: unknown shape, xyz (-0.014, 0.155, 0.441) m, height 0.056 m, 344 px, edge False
+[INFO] [1796788392.405600736] [detect_server]: detect: 1 (unknown), camera 0.112 m, inliers 41%, 357 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788392_019
+[INFO] [1796788400.538609574] [detect_server]:   obj 0: unknown shape, xyz (-0.173, -0.310, 0.890) m, height 0.100 m, 7927 px, edge True
+[INFO] [1796788400.538798185] [detect_server]:   obj 1: unknown shape, xyz (-0.031, -0.154, 0.651) m, height 0.195 m, 6908 px, edge True
+[INFO] [1796788400.540939060] [detect_server]: detect: 2 (unknown, unknown), camera 0.348 m, inliers 62%, 408 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788400_091
+[INFO] [1796788525.666342588] [detect_server]:   obj 0: unknown shape, xyz (-0.104, 0.018, 1.366) m, height 0.165 m, 2336 px, edge False
+[INFO] [1796788525.667756568] [detect_server]: detect: 1 (unknown), camera 0.372 m, inliers 84%, 389 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788525_249
+[INFO] [1796788533.732066859] [detect_server]: detect: 0 (-), camera 0.349 m, inliers 98%, 349 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788533_388
+[INFO] [1796788549.674941041] [detect_server]:   obj 0: unknown shape, xyz (-0.115, 0.034, 1.264) m, height 0.161 m, 2465 px, edge False
+[INFO] [1796788549.675138764] [detect_server]:   obj 1: unknown shape, xyz (-0.336, 0.001, 1.306) m, height 0.159 m, 1045 px, edge False
+[INFO] [1796788549.676855738] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.371 m, inliers 81%, 490 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788549_166
+[INFO] [1796788557.890999122] [detect_server]:   obj 0: unknown shape, xyz (-0.163, -0.440, 1.117) m, height 0.060 m, 2417 px, edge True
+[INFO] [1796788557.893506792] [detect_server]: detect: 1 (unknown), camera 0.349 m, inliers 96%, 414 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788557_472
+[INFO] [1796788575.575746281] [detect_server]:   obj 0: unknown shape, xyz (-0.455, 0.077, 1.142) m, height 0.150 m, 8416 px, edge False
+[INFO] [1796788575.577311611] [detect_server]: detect: 2 (unknown, bin_tag), camera 0.367 m, inliers 60%, 437 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788575_119
+[INFO] [1796788584.045784154] [detect_server]:   obj 0: cylinder standing d50 L113 mm fit 0.54, xyz (-0.236, -0.322, 0.922) m, height 0.107 m, 2248 px, edge True
+[INFO] [1796788584.045979246] [detect_server]:   obj 1: unknown shape, xyz (-0.336, -0.280, 0.924) m, height 0.059 m, 1203 px, edge True
+[INFO] [1796788584.048412847] [detect_server]: detect: 2 (bottle, unknown), camera 0.347 m, inliers 92%, 420 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788583_625
+[INFO] [1796788598.913600015] [detect_server]:   obj 0: unknown shape, xyz (-0.418, 0.100, 0.989) m, height 0.134 m, 7902 px, edge False
+[INFO] [1796788598.913822979] [detect_server]:   obj 1: unknown shape, xyz (-0.192, -0.114, 1.483) m, height 0.275 m, 5150 px, edge False -> dropped (> max_object_height)
+[INFO] [1796788598.913988868] [detect_server]:   obj 2: unknown shape, xyz (-0.122, 0.077, 1.394) m, height 0.047 m, 1398 px, edge False
+[INFO] [1796788598.915748792] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.368 m, inliers 45%, 517 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788598_369
+[INFO] [1796788607.501532415] [detect_server]:   obj 0: unknown shape, xyz (-0.411, -0.326, 0.895) m, height 0.110 m, 6831 px, edge True
+[INFO] [1796788607.501759435] [detect_server]:   obj 1: unknown shape, xyz (-0.223, -0.237, 0.782) m, height 0.137 m, 5436 px, edge True
+[INFO] [1796788607.504338776] [detect_server]: detect: 2 (unknown, unknown), camera 0.348 m, inliers 85%, 433 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788607_042
+[INFO] [1796788623.494619116] [detect_server]:   obj 0: unknown shape, xyz (-0.119, -0.044, 1.343) m, height 0.298 m, 15422 px, edge True -> dropped (> max_object_height)
+[INFO] [1796788623.494811402] [detect_server]:   obj 1: cylinder standing d55 L118 mm fit 0.51, xyz (-0.347, 0.143, 0.875) m, height 0.115 m, 2685 px, edge False
+[INFO] [1796788623.494963514] [detect_server]:   obj 2: box 53x23x107 mm fit 0.62, xyz (-0.410, 0.145, 0.882) m, height 0.107 m, 1140 px, edge False
+[INFO] [1796788623.496682496] [detect_server]: detect: 3 (bottle, carton, bin_tag), camera 0.370 m, inliers 33%, 481 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788623_020
+[INFO] [1796788631.882052200] [detect_server]:   obj 0: unknown shape, xyz (-0.300, -0.227, 0.752) m, height 0.148 m, 20012 px, edge True
+[INFO] [1796788631.882242916] [detect_server]:   obj 1: unknown shape, xyz (-0.105, -0.442, 1.134) m, height 0.046 m, 2619 px, edge True
+[INFO] [1796788631.884916658] [detect_server]: detect: 3 (unknown, unknown, bin_tag), camera 0.348 m, inliers 74%, 397 ms, saved /home/pa28/apriltag_verify/2026-12-09/1796788631_459
