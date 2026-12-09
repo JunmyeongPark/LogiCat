@@ -35,6 +35,32 @@ from chunk_smooth import smooth_path  # noqa: E402
 from logicat_teleop import leader_follower as lf  # noqa: E402
 from vla_policy import VLAPolicy  # noqa: E402
 
+
+def wait_ticks(arm, goal, joints, timeout=8.0, tol=40):
+    t_end = time.monotonic() + timeout
+    while time.monotonic() < t_end:
+        now = arm.present_ticks()
+        if max(abs(int(now[j]) - int(goal[j])) for j in joints) <= tol:
+            return
+        time.sleep(0.05)
+
+
+WRIST_STRAIGHT = 0.0   # rad, joint4 in line with the arm (URDF zero, mine offsets)
+
+
+def to_rest(arm, off, limits):
+    """Fold to the rest pose without snagging on the body: joints 1-3 go to rest and the wrist straightens in line
+    with the arm, all at once; then the wrist turns to its rest angle."""
+    rest = np.clip(np.asarray(lf.REST_POSE, float), *limits)
+    folded = np.r_[rest[:3], WRIST_STRAIGHT]
+    lf.move_to(arm, off, folded, limits)   # 1. all at once (torque on, slow profile)
+    wait_ticks(arm, lf.q_to_ticks(np.r_[folded, 0.0], off), [0, 1, 2, 3])
+    goal = lf.q_to_ticks(np.r_[rest, 0.0], off)   # 2. wrist to its rest angle
+    goal[4] = arm.present_ticks()[4]
+    arm.goal(goal)
+    wait_ticks(arm, goal, [3])
+
+
 TASKS = {"can": "approach the can", "bottle": "approach the bottle", "carton": "approach the carton"}
 
 
@@ -78,7 +104,7 @@ def main():
     ap.add_argument("--scenario", default="", help="free label for the results table, e.g. can_center")
     ap.add_argument("--trials", type=int, default=100, help="stop after this many trials")
     ap.add_argument("--port", default="/dev/ttyACM0")
-    ap.add_argument("--robot", default="team", choices=sorted(lf.ROBOT_OFFSETS))
+    ap.add_argument("--robot", default="mine", choices=sorted(lf.ROBOT_OFFSETS))
     ap.add_argument("--camera-url", default="http://10.2.150.66:8080/stream")
     ap.add_argument("--hz", type=float, default=10.0, help="action rate; the policy was trained at 10")
     ap.add_argument("--replan", type=int, default=10, help="steps of a chunk executed before predicting again")
@@ -118,12 +144,18 @@ def main():
 
     try:
         for trial in range(a.trials):
-            print(f"\n[{name}] trial {trial + 1}: moving to the start pose ...", flush=True)
             if not a.dry_run:
-                lf.move_to(arm, off, np.asarray(a.start_pose), (lo, hi))
+                # like armdash: b (rest, folded) first, then x (start pose, joints 1-3 first, wrist last)
+                print(f"\n[{name}] trial {trial + 1}: rest pose ...", flush=True)
+                to_rest(arm, off, (lo, hi))
+                print(f"[{name}] trial {trial + 1}: start pose ...", flush=True)
+                lf.move_to(arm, off, np.asarray(a.start_pose), (lo, hi), wrist_last=True)
                 time.sleep(2.5)
             c = ask("place the object, Enter = run, q = quit: ", {"", "q"})
             if c == "q":
+                if not a.dry_run:
+                    print("quit: folding to the rest pose ...", flush=True)
+                    to_rest(arm, off, (lo, hi))
                 break
             q = lf.ticks_to_q(arm.present_ticks(), off)
             if not a.dry_run:
