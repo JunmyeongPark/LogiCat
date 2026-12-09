@@ -55,16 +55,15 @@
       <tr><td>S8</td><td><code>search.timeout</code></td><td>–</td><td>요청 취소, F12(detail: timeout)</td><td>FAULT</td></tr>
       <tr><td>S9</td><td><code>search.error</code></td><td>–</td><td>F90 설정 (D4)</td><td>FAULT</td></tr>
       <tr><td>S10</td><td><code>search.result</code></td><td>fault가 H 코드(예: H03 카메라 끊김)</td><td>그 코드 그대로 기록, 복구 안 함(결과 규칙 5 → R2)</td><td>FAULT</td></tr>
-      <tr><td>S11</td><td><code>search.result</code></td><td>경로 단계, 빈손, S12 아님, 경로 탐색 지점 남음</td><td>본 물체는 기록만, 다음 탐색 지점 선택</td><td>PATH_PLANNING</td></tr>
-      <tr><td>S12</td><td><code>search.result</code></td><td>경로 단계, 빈손, 세 종류를 다 봄, 함 가는 길에서 우회 ≤ <code>route_pick_detour</code>(0.5 m)인 물체 있음</td><td>그 물체 task=OBJECT(곧바로 집기)</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S11</td><td><code>search.result</code></td><td>경로 단계, 빈손, 경로 탐색 지점 남음</td><td>본 물체는 기록만, 다음 탐색 지점 선택</td><td>PATH_PLANNING</td></tr>
       <tr><td>S13</td><td><code>search.result</code></td><td>경로 단계, 들고 있음, 그 물체의 함 재질 모름</td><td>함 앞 지점 task, <code>bin_view_tries</code> 증가, detect_bins 켬</td><td>PATH_PLANNING (함 보기 횟수를 다 썼으면 S16·S17·S14)</td></tr>
       <tr><td>S14</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1), 또는 <code>search.result</code></td><td>함 보기 <code>bin_view_tries</code>(6)회를 다 씀(또는 남은 함 앞 지점 없음)이고 S16 아님, 또는 경로 단계가 끝났는데 함 태그를 다 못 읽음. 그리고 S17을 이미 씀</td><td>fault F30, 복구 없음(R2)</td><td>FAULT</td></tr>
-      <tr><td>S15</td><td><code>search.result</code></td><td>경로 단계, 빈손, S12 아님, 경로 탐색 지점을 다 씀, 함 태그를 아직 못 읽음</td><td>함 앞 지점 task(S13과 같음)</td><td>PATH_PLANNING (함 보기 횟수를 다 썼으면 S16·S17·S14)</td></tr>
+      <tr><td>S15</td><td><code>search.result</code></td><td>경로 단계, 빈손, 경로 탐색 지점을 다 씀, 함 태그를 아직 못 읽음</td><td>함 앞 지점 task(S13과 같음)</td><td>PATH_PLANNING (함 보기 횟수를 다 썼으면 S16·S17·S14)</td></tr>
       <tr><td>S16</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1)</td><td>함 보기 횟수를 다 씀, 남은 함 앞 지점이 있는데 기록된 물체(UNREACHABLE 포함)가 그 길을 막음</td><td>fault F42, 복구 없음(R2)</td><td>FAULT</td></tr>
       <tr><td>S17</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1), 또는 <code>search.result</code></td><td>S14 조건, 다시 보기 남음(<code>limits.bin_view_retries</code> 1)</td><td>함 앞 지점을 다시 열고 한 번만, <code>bin_check_retry_extra</code>(0.10 m) 더 멀리서 넓은 스캔(F30 정책 (b), 2026-12-07)</td><td>PATH_PLANNING</td></tr>
     </tbody></table></div></section>
 
-    <section class="state" id="planning"><div class="state-head"><h2>PATH_PLANNING</h2><p>진입 시 필요하면 unstick 회전 시도 후 경로 요청. RETREAT는 이 상태를 거치지 않음</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+    <section class="state" id="planning"><div class="state-head"><h2>PATH_PLANNING</h2><p>진입 시 필요하면 unstick 회전 시도 후 경로 요청. 회전 공간이 없으면 들어온 경로를 따라 후진해 다시 계획할 수 있음. RETREAT는 이 상태를 거치지 않음</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
       <tr><td>P1</td><td><code>plan.result</code></td><td>경로 있음, footprint 검사 통과</td><td>unstick 표시 해제</td><td>PATH_TRACKING</td></tr>
       <tr><td>P2</td><td><code>plan.result</code></td><td>실패, START_OCCUPIED 아님, task OBJECT/BIN, 접근 시도 남음</td><td>attempt 증가</td><td>PATH_PLANNING 재시도</td></tr>
       <tr><td>P3</td><td><code>plan.result</code></td><td>실패, task OBJECT, 시도 소진</td><td>물체 UNREACHABLE, 다른 집을 물체가 있으면 대상 변경</td><td>PATH_PLANNING 또는 SEARCH</td></tr>

@@ -143,7 +143,7 @@ planning_master:
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
-      route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
+      route_pick_detour: 0.5 # m: legacy; route phase no longer picks objects (PR #18)
       # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start (keep for the maze)
       obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
       # An object that may have moved (docs/coverage-invalidation-design.md 3): the floor within this circle counts as

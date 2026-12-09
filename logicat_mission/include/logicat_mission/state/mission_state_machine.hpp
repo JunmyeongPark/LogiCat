@@ -49,7 +49,7 @@ public:
   // does not come from a tag (bin_classes in the config): nothing to read again.
   virtual bool recheck_bin(int32_t /*bin_index*/) {return false;}
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
-  // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
+  // Legacy route-pick query retained for the target planner; the route phase no longer picks objects (PR #18).
   virtual Task on_route_object_task() const = 0;
   // Recorded pickable object (not held) that blocks the way to the goal of `t`: on the last planned path, or with
   // a small detour on the way to the goal. -1 if none (P9, X1). With `include_unpickable`, objects marked
