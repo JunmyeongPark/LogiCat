@@ -110,7 +110,7 @@ private:
   std::optional<Transition> plan_failed(const std::string & row, const std::string & why);
   std::optional<Transition> cannot_grasp(const std::string & row, const std::string & why);
   std::optional<Transition> unclear_object(int32_t object_id, const std::string & row);
-  std::optional<Transition> after_retreat(const std::string & row);
+  std::optional<Transition> after_retreat(const std::string & row, const std::string & what = "retreated");
   // Without scanning at stops: what to do next from what was recorded while driving (unclear object first).
   std::optional<Transition> decide(const std::string & row);
   void update_phase();
