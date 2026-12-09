@@ -876,38 +876,21 @@ TEST_F(MissionFlow, S11_route_records_objects_and_drives_on)
   EXPECT_EQ(phase(), MS::PHASE_ROUTE);
 }
 
-TEST_F(MissionFlow, S12_third_object_picked_at_once_then_bin_view)
+// Tags first (2026-12-09): even with every class seen and one on the way, the route phase does not pick.
+TEST_F(MissionFlow, route_phase_does_not_pick_until_the_tags_are_read)
 {
   to_search();
   q.pickable = true;
   q.all_found = true;
-  q.next_id = 5;
-  expect(search(), "S12", MS::PATH_PLANNING);
-  EXPECT_EQ(sm.context().task.target_id, 5);
-  expect(plan(true), "P1", MS::PATH_TRACKING);
-  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
-  q.bin_known = false;  // bin materials not read yet: the rest of the route is skipped, to a bin front
-  expect(pick_exec(true), "C7", MS::PATH_PLANNING);
-  EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
-  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
-  EXPECT_TRUE(sm.context().search_bins);
-  drive_and_scan();
-  EXPECT_EQ(q.checked.size(), 1u);  // that bin front was scanned
-  q.bins_ok = true;  // tags read
-  q.bin_known = true;
-  expect(search(), "S2", MS::PATH_PLANNING);
-  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
-  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
-}
-
-TEST_F(MissionFlow, S12_off_route_object_is_left_for_later)
-{
-  to_search();
-  q.pickable = true;
-  q.all_found = true;
-  q.on_route = false;  // every class seen, but each would be a long detour: keep driving to the bins
+  q.on_route = true;
   expect(search(), "S11", MS::PATH_PLANNING);
   EXPECT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+  EXPECT_EQ(phase(), MS::PHASE_ROUTE);
+  drive_and_scan();
+  q.bins_ok = true;  // all three tags read: deliver what was recorded
+  expect(search(), "S1", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
 }
 
 TEST_F(MissionFlow, S13_holding_in_route_goes_from_bin_front_to_bin_front)
@@ -927,7 +910,7 @@ TEST_F(MissionFlow, S13_holding_in_route_goes_from_bin_front_to_bin_front)
 // F10 at a bin front (the tag-only scan sees no objects) while holding: the held object still has to go somewhere.
 TEST_F(MissionFlow, S2_after_empty_bin_front_scan_when_the_tags_are_read)
 {
-  q.gripper = true;  // holding, bins unread (as after S12 -> C7 -> K5)
+  q.gripper = true;  // holding, bins unread (as after P9 -> C7)
   q.bin_known = false;
   expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
   drive_and_scan();
