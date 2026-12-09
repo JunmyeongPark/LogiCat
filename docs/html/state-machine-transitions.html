@@ -28,7 +28,7 @@
       <h2>찾기</h2>
       <div class="toolbar"><input id="filter" type="search" placeholder="상태, 이벤트, 전이 ID, fault 코드 검색" aria-label="전이표 검색"><button id="clear" type="button">초기화</button><small id="count" aria-live="polite"></small></div>
       <nav aria-label="상태별 목차">
-        <a href="#common">공통</a><a href="#wait">WAIT</a><a href="#search">SEARCH</a><a href="#planning">PATH_PLANNING</a><a href="#tracking">PATH_TRACKING</a><a href="#pick">PICK</a><a href="#place">PLACE</a><a href="#fault">FAULT</a><a href="#done">DONE</a><a href="#hardware">상위 SM</a><a href="#rules">결과 규칙</a><a href="#decisions">D1–D8</a>
+        <a href="#common">공통</a><a href="#wait">WAIT</a><a href="#search">SEARCH</a><a href="#planning">PATH_PLANNING</a><a href="#tracking">PATH_TRACKING</a><a href="#pick">PICK</a><a href="#place">PLACE</a><a href="#explore">탐색 끝·복귀(E)</a><a href="#floor">바닥 내려놓기(X)</a><a href="#fault">FAULT</a><a href="#done">DONE</a><a href="#hardware">상위 SM</a><a href="#rules">결과 규칙</a><a href="#decisions">D1–D8</a>
       </nav>
     </section>
 
@@ -54,6 +54,14 @@
       <tr><td>S7</td><td><code>search.result</code></td><td>F12</td><td>fault F12 설정</td><td>FAULT</td></tr>
       <tr><td>S8</td><td><code>search.timeout</code></td><td>–</td><td>요청 취소, F12(detail: timeout)</td><td>FAULT</td></tr>
       <tr><td>S9</td><td><code>search.error</code></td><td>–</td><td>F90 설정 (D4)</td><td>FAULT</td></tr>
+      <tr><td>S10</td><td><code>search.result</code></td><td>fault가 H 코드(예: H03 카메라 끊김)</td><td>그 코드 그대로 기록, 복구 안 함(결과 규칙 5 → R2)</td><td>FAULT</td></tr>
+      <tr><td>S11</td><td><code>search.result</code></td><td>경로 단계, 빈손, S12 아님, 경로 탐색 지점 남음</td><td>본 물체는 기록만, 다음 탐색 지점 선택</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S12</td><td><code>search.result</code></td><td>경로 단계, 빈손, 세 종류를 다 봄, 함 가는 길에서 우회 ≤ <code>route_pick_detour</code>(0.5 m)인 물체 있음</td><td>그 물체 task=OBJECT(곧바로 집기)</td><td>PATH_PLANNING</td></tr>
+      <tr><td>S13</td><td><code>search.result</code></td><td>경로 단계, 들고 있음, 그 물체의 함 재질 모름</td><td>함 앞 지점 task, <code>bin_view_tries</code> 증가, detect_bins 켬</td><td>PATH_PLANNING (함 보기 횟수를 다 썼으면 S16·S17·S14)</td></tr>
+      <tr><td>S14</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1), 또는 <code>search.result</code></td><td>함 보기 <code>bin_view_tries</code>(6)회를 다 씀(또는 남은 함 앞 지점 없음)이고 S16 아님, 또는 경로 단계가 끝났는데 함 태그를 다 못 읽음. 그리고 S17을 이미 씀</td><td>fault F30, 복구 없음(R2)</td><td>FAULT</td></tr>
+      <tr><td>S15</td><td><code>search.result</code></td><td>경로 단계, 빈손, S12 아님, 경로 탐색 지점을 다 씀, 함 태그를 아직 못 읽음</td><td>함 앞 지점 task(S13과 같음)</td><td>PATH_PLANNING (함 보기 횟수를 다 썼으면 S16·S17·S14)</td></tr>
+      <tr><td>S16</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1)</td><td>함 보기 횟수를 다 씀, 남은 함 앞 지점이 있는데 기록된 물체(UNREACHABLE 포함)가 그 길을 막음</td><td>fault F42, 복구 없음(R2)</td><td>FAULT</td></tr>
+      <tr><td>S17</td><td>함 앞 지점을 고를 때(S13·S15, 함 앞 지점 경로 없음 P4, 함 재질 모름 K5·W2·R1), 또는 <code>search.result</code></td><td>S14 조건, 다시 보기 남음(<code>limits.bin_view_retries</code> 1)</td><td>함 앞 지점을 다시 열고 한 번만, <code>bin_check_retry_extra</code>(0.10 m) 더 멀리서 넓은 스캔(F30 정책 (b), 2026-12-07)</td><td>PATH_PLANNING</td></tr>
     </tbody></table></div></section>
 
     <section class="state" id="planning"><div class="state-head"><h2>PATH_PLANNING</h2><p>진입 시 필요하면 unstick 회전 시도 후 경로 요청. RETREAT는 이 상태를 거치지 않음</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
@@ -65,6 +73,8 @@
       <tr><td>P6</td><td><code>plan.result</code></td><td>Nav2 START_OCCUPIED, 최초 발생 (D3)</td><td>unstick 표시</td><td>PATH_PLANNING 재시도</td></tr>
       <tr><td>P7</td><td><code>plan.timeout</code></td><td>–</td><td>요청 취소, 경로 실패와 동일 처리 (D1)</td><td>P2–P5 규칙에 따름</td></tr>
       <tr><td>P8</td><td><code>plan.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+      <tr><td>P9</td><td><code>plan.result</code> 실패 · <code>plan.timeout</code></td><td>빈손, task가 탐색 지점이나 물체(물체는 접근 방향 P2를 다 쓴 뒤), 기록된 물체가 그 길을 막음(목표 물체 자신 제외)</td><td>막은 물체 task=OBJECT(집어서 함에 넣으면 길이 뚫림)</td><td>PATH_PLANNING</td></tr>
+      <tr><td>P10</td><td><code>plan.result</code> 실패 · <code>plan.timeout</code></td><td>task=BIN, 접근 방향 <code>plan_attempts</code>를 다 씀, X1 안 됨(바꿔 들기 다 씀, 또는 막은 물체가 UNREACHABLE), 기록된 물체가 함 가는 길을 막음</td><td>fault F42(P5의 F40 대신), 복구 없음(R2)</td><td>FAULT</td></tr>
     </tbody></table></div></section>
 
     <section class="state" id="tracking"><div class="state-head"><h2>PATH_TRACKING</h2><p>OBJECT·BIN은 접근 거리에서 APPROACH, SEARCH_VIEWPOINT는 NORMAL, RETREAT는 Nav2 BackUp</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
@@ -79,6 +89,9 @@
       <tr><td>K9</td><td><code>track.stuck</code> / NAV2_FAILED / timeout</td><td>RETREAT 아님, 재계획 횟수 소진</td><td>timeout이면 추종 취소, F41 설정</td><td>FAULT</td></tr>
       <tr><td>K10</td><td><code>track.result</code> BACKUP_FAILED 또는 <code>track.timeout</code></td><td>task RETREAT</td><td>후퇴 생략 기록, K5의 후속 task 결정 적용</td><td>K5와 같음</td></tr>
       <tr><td>K11</td><td><code>track.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+      <tr><td>K12</td><td>RETREAT 끝(<code>track.result</code> 도착, 또는 후진 실패·timeout)</td><td>L4 뒤 후진(목표 개수 채움), 시작 자세를 앎</td><td>task=HOME, phase RETURN</td><td>PATH_PLANNING</td></tr>
+      <tr><td>K13</td><td><code>track.result</code> 도착</td><td>task=HOME</td><td>–</td><td>DONE</td></tr>
+      <tr><td>K14</td><td><code>track.result</code> 앞 경로 막힘(주행 중 재검사)</td><td>RETREAT 아님, 이 task의 재계획 횟수 &lt; <code>blocked_replans</code>(5)</td><td>주행 요청 취소, 같은 목표로 바로 다시 계획</td><td>PATH_PLANNING</td></tr>
     </tbody></table></div></section>
 
     <section class="state" id="pick"><div class="state-head"><h2>PICK</h2><p>차체 정지 확인 → 재관측 → 집기 가능 검사 → ExecutePick</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
@@ -94,6 +107,7 @@
       <tr><td>C10</td><td><code>pick.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
       <tr><td>C11</td><td><code>pick.timeout</code></td><td>–</td><td>요청·실행기 취소, F90(detail: timeout) (D6)</td><td>FAULT</td></tr>
       <tr><td>C12</td><td><code>pick.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+      <tr><td>C13</td><td><code>pick.result</code></td><td>CHECK 단계, NO_VIEW(다시 관측에 바닥 평면·TF 없음)</td><td>fault F12. 물체 위치는 그대로 둠(확인을 못 했을 뿐 잃어버린 것으로 보지 않음, 2026-12-04 전에는 C3)</td><td>FAULT</td></tr>
     </tbody></table></div></section>
 
     <section class="state" id="place"><div class="state-head"><h2>PLACE</h2><p>놓기 가능 검사 → ExecutePlace</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
@@ -106,6 +120,24 @@
       <tr><td>L7</td><td><code>place.result</code></td><td>결과 fault가 H 코드</td><td>–</td><td>FAULT</td></tr>
       <tr><td>L8</td><td><code>place.timeout</code></td><td>–</td><td>요청 취소, F90(detail: timeout) (D6)</td><td>FAULT</td></tr>
       <tr><td>L9</td><td><code>place.error</code></td><td>–</td><td>F90 설정</td><td>FAULT</td></tr>
+      <tr><td>L10</td><td><code>place.result</code></td><td>CHECK 단계 실패, 함 위치가 설정에서 옴, 그 함 재질이 태그에서 옴, 다시 보기 남음(<code>limits.bin_view_retries</code> 1)</td><td>그 함 재질을 잊고 함 앞 지점에서 한 번만, 더 멀리서 넓은 스캔으로 태그를 다시 읽음(F30 정책 (b))</td><td>PATH_PLANNING</td></tr>
+      <tr><td>L11</td><td><code>place.result</code></td><td>실행 단계 fault F30(실행기가 이 자리에서 못 넣음), 바닥 내려놓기 아님, task=BIN, 들고 있는 물체당 1번(<code>limits.place_retries</code>), 접근 방향 남음</td><td>다음 접근 방향(attempt 증가)으로 다시 계획</td><td>PATH_PLANNING</td></tr>
+      <tr><td>L12</td><td><code>place.result</code></td><td>실행 단계 fault F30, L11 안 됨(이미 씀 또는 접근 방향 다 씀)</td><td>fault F30, 복구 없음(R2)</td><td>FAULT</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="explore"><div class="state-head"><h2>탐색 끝·집 복귀 (E)</h2><p>남은 탐색 지점이 없을 때 frontier 탐색, 그다음 시작 자세로 돌아감. 시작 자세를 모르면 그 자리에서 DONE</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>현재 상태</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>E1</td><td>다음 탐색 지점을 고를 때(SEARCH S5·S6, PATH_PLANNING P4, 기록으로 정할 때 K4·C9·R1·W3)</td><td>남은 탐색 지점 없음</td><td>빈손, 놓은 개수 &lt; 목표, frontier 주행 <code>frontier_goals</code>(20)·건너뜀 <code>frontier_skips</code>(30) 한도 안, frontier 남음</td><td>task=frontier 지점(id −1), 경로 단계가 아니면 phase EXPLORE</td><td>PATH_PLANNING</td></tr>
+      <tr><td>E2</td><td>다음 탐색 지점을 고를 때(SEARCH S5·S6, PATH_PLANNING P4, 기록으로 정할 때 K4·C9·R1·W3)</td><td>남은 탐색 지점 없음</td><td>E1 아님, 경로 단계 아님(경로 단계면 함 앞 지점으로: S14·S16·S17 규칙), 시작 자세를 앎</td><td>task=HOME, phase RETURN</td><td>PATH_PLANNING</td></tr>
+      <tr><td>E4</td><td>PATH_PLANNING</td><td><code>plan.result</code> 실패 · <code>plan.timeout</code></td><td>task=HOME, E5 안 됨(다시 계획 횟수 다 씀)</td><td>시작 자세까지 못 감, 그 자리에서 끝</td><td>DONE</td></tr>
+      <tr><td>E5</td><td>PATH_PLANNING</td><td><code>plan.result</code> 실패 · <code>plan.timeout</code></td><td>task=HOME, attempt + 1 &lt; <code>plan_attempts</code>(8)</td><td>attempt 증가, unstick(제자리 회전) 뒤 다시 계획(상자가 새로 생겼을 수 있음)</td><td>PATH_PLANNING</td></tr>
+    </tbody></table></div></section>
+
+    <section class="state" id="floor"><div class="state-head"><h2>바닥에 내려놓기 (X)</h2><p>들고 있는 물체를 뒤로 돌아 바닥에 내려놓음: 길을 막은 물체와 바꿔 들기(X1–X3), 회전할 자리 만들기(X4·X5)</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>현재 상태</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
+      <tr><td>X1</td><td>PATH_PLANNING</td><td><code>plan.result</code> 실패 · <code>plan.timeout</code></td><td>들고 있음, task=BIN(접근 방향 다 쓴 뒤)이나 탐색 지점(함 앞 지점 등), 바꿔 들기 <code>swaps</code>(2) 남음, 기록된 물체가 그 길을 막음(들고 있는 물체 제외)</td><td>바꿔 들기 횟수 증가, 막은 물체를 다음 대상으로 기억, 바닥 내려놓기</td><td>PLACE(돌아서 바닥에 내려놓기)</td></tr>
+      <tr><td>X2</td><td>PLACE</td><td><code>place.result</code> 성공</td><td>X1의 내려놓기</td><td>물체를 바닥에 놓인 것으로 기록(위치 앎), holding 해제, 후진</td><td>PATH_TRACKING(후진, 끝나면 X3)</td></tr>
+      <tr><td>X3</td><td>PATH_TRACKING</td><td>RETREAT 끝(<code>track.result</code> 도착, 또는 후진 실패·timeout)</td><td>X2 뒤</td><td>막은 물체 task=OBJECT</td><td>PATH_PLANNING</td></tr>
+      <tr><td>X4</td><td>PATH_PLANNING</td><td><code>plan.result</code> put_down(planning_master가 회전 원 안에 기록된 물체가 있고 앞으로 비킬 자리도 없을 때 요청)</td><td>들고 있음, 이 물체를 회전 때문에 내려놓은 적 없음(<code>turn_drops</code>)</td><td><code>turn_drops</code>에 기록, 바닥 내려놓기</td><td>PLACE(후진한 뒤 돌아서 바닥에 내려놓기)</td></tr>
+      <tr><td>X5</td><td>PLACE</td><td><code>place.result</code> 성공</td><td>X4의 내려놓기</td><td>물체를 바닥에 놓인 것으로 기록, holding 해제, 후진</td><td>PATH_TRACKING(후진, 끝나면 K5: 다음 할 일)</td></tr>
     </tbody></table></div></section>
 
     <section class="state" id="fault"><div class="state-head"><h2>FAULT</h2><p>진입 시 진행 요청 취소, 차체 정지, fault_count 증가·기록, 복구 동작 요청</p></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>이벤트</th><th>가드</th><th>동작</th><th>다음 상태</th></tr></thead><tbody>
@@ -147,7 +179,7 @@
       <tr><td>D7</td><td>중단 후 RUN 재개 시 holding 판단</td><td>context보다 그리퍼 실측을 우선</td></tr>
       <tr><td>D8</td><td>DONE 중 상위 SM 중단 후 재개</td><td>DONE 유지, 새 미션은 mission.reset으로 시작</td></tr>
     </tbody></table></div></section>
-    <footer>기준 문서: <code>src/docs/state-machine-design.md</code> §9 · 이 파일은 저장소에서 독립적으로 열 수 있는 HTML 요약본입니다.</footer>
+    <footer>기준 문서: <code>src/docs/state-machine-design.md</code> §9, <code>src/docs/mission-flow.md</code> "새 전이" 표, 행 조건은 <code>logicat_mission/src/state/mission_state_machine.cpp</code> · 2026-12-09: 코드에 있는 행(G·W·S·P·K·C·L·R·E·X, H1–H7) 92개가 모두 이 표에 있습니다 · 이 파일은 저장소에서 독립적으로 열 수 있는 HTML 요약본입니다.</footer>
   </main>
   <script>
     const input=document.getElementById('filter'),clear=document.getElementById('clear'),count=document.getElementById('count');

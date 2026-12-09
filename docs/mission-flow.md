@@ -35,14 +35,17 @@
 | S12 | SEARCH | 경로 단계, 빈손, 세 종류를 다 봄, 우회 거리 ≤ `route_pick_detour`인 물체 있음 | 그 물체 PATH_PLANNING(곧바로 집기). 없으면 S11 |
 | S13 | SEARCH (또는 K5 · W2 · R1) | 경로 단계, 들고 있음, 함 재질 모름 | 마지막 탐색 지점(함을 보는 자리) |
 | S14 | SEARCH · PATH_PLANNING | 함 지점에서 스캔했는데 태그를 못 읽음, 또는 함 지점에 `bin_view_tries`번 못 감, 그리고 S17을 이미 씀 | FAULT F30(복구 없음) |
+| S16 | SEARCH · PATH_PLANNING (함 앞 지점을 고를 때) | 함 보기 `bin_view_tries`를 다 씀, 남은 함 앞 지점이 있는데 기록된 물체(UNREACHABLE 포함)가 그 길을 막음 | FAULT F42(복구 없음) |
 | S17 | SEARCH · PATH_PLANNING | S14 조건이지만 다시 보기가 남음(`limits.bin_view_retries` 1) | 함 앞을 `bin_check_retry_extra`(0.10 m) 더 멀리서, 함 보기 자세의 넓은 스캔으로 한 번 더 PATH_PLANNING(F30 정책 (b), 2026-12-07) |
 | E1 | 탐색 지점이 남지 않음 | 3개 미완료, 빈손, frontier 있음 | frontier PATH_PLANNING(task: viewpoint, id -1) |
 | E2 | 탐색 지점·frontier가 남지 않음 | 시작 자세를 앎 | 시작 자세 PATH_PLANNING(task: home) |
 | E4 | PATH_PLANNING | 시작 자세까지 경로 없음 | DONE |
+| E5 | PATH_PLANNING | 시작 자세까지 경로 없음, 다시 계획 횟수 남음(`plan_attempts`) | 제자리 회전(unstick) 뒤 시작 자세 PATH_PLANNING(상자가 새로 생겼을 수 있음). 다 쓰면 E4 |
 | K12 | PATH_TRACKING | 마지막 물체를 넣고 후진 끝 | 시작 자세 PATH_PLANNING |
 | K13 | PATH_TRACKING | 시작 자세 도착 | DONE |
 | K14 | PATH_TRACKING | 주행 중 재검사에서 남은 경로가 막힘 | 즉시 PATH_PLANNING(같은 목표) |
 | P9 | PATH_PLANNING | 빈손, 탐색 지점·frontier·물체까지 경로 없음, 기록된 물체가 그 길을 막음 | 막은 물체 PATH_PLANNING(집어서 함으로: 길이 뚫림) |
+| P10 | PATH_PLANNING | 들고 있음, 함까지 경로 없음(접근 방향 다 씀), X1 안 됨(바꿔 들기 다 씀, 또는 막은 물체가 UNREACHABLE), 기록된 물체가 그 길을 막음 | FAULT F42(복구 없음). 막은 물체가 없으면 P5(F40) |
 | S15 | SEARCH | 경로 단계, 탐색 지점은 다 썼는데 함 지점을 아직 못 봄(건너뛰었음) | 함 지점 다시(`bin_view_tries` 3회, 넘으면 S14) |
 | X1 | PATH_PLANNING | 들고 있음, 함·함 지점까지 경로 없음, 직전 경로 위에 기록된 물체 있음, 바꿔 들기 횟수 남음 | PLACE(돌아서 바닥에 내려놓기) |
 | X2 | PLACE | 바닥에 내려놓기 성공 | 후진 PATH_TRACKING |
