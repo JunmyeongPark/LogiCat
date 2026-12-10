@@ -180,14 +180,20 @@ def fit_one(uv, h, tol, rng):
     best = max(f["score"] for f in cands)
     near = [f for f in cands if f["score"] >= best - 0.05]  # a partial view often fits several shapes
     shapes = {(f["shape"], f["pose"]) for f in near}
+    # Tie-breaks look at the top face of the points the competing shapes explain, not of the whole cluster: with two
+    # touching items (a standing can beside a lying carton) the cluster's top is both tops together and reads as a box.
+    sel = np.logical_or.reduce([f["inliers"] for f in near])
+    if sel.sum() >= 60:
+        uv, h = uv[sel], h[sel]
     if ("box", "flat") in shapes and ("cylinder", "standing") in shapes:
         # both explain the points: look at the top face. Its convex hull fills ~1 of its min-area rect for a box,
         # pi/4 ~ 0.79 for a circle.
-        # A non-square top (our carton: ~58 x 40 mm) is a box; for a square-ish top use how full the rect is.
+        # A non-square top (our carton: ~58 x 40 / 51 x 36 mm, ~1.4) is a box; for a square-ish top use how full the
+        # rect is.
         top = top_face_stats(uv, h, tol)
         if top is not None:
             fill, aspect = top
-            want = "box" if aspect > 1.2 or fill > 0.9 else "cylinder"
+            want = "box" if aspect > 1.35 or fill > 0.9 else "cylinder"   # a slanted can top reads up to ~1.3
             near = [f for f in near if f["shape"] == want] or near
     if ("box", "flat") in shapes and ("cylinder", "lying") in shapes:
         # A box's top face is as wide as its footprint; a lying cylinder touches the top only along a narrow ridge.
