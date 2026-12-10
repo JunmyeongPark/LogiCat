@@ -282,6 +282,9 @@ def detected_pose(shape):
 LOOK_DOWN = (-0.34, -1.03, 2.00)
 LOOK_UP_J4 = -0.25        # wrist up from the observation pose: objects cut at the top edge come down into the image
 LOOK_ASIDE = 0.25         # rad past the object (joint1 to its right): it shows left of the jaw, ~145 px off centre
+# Nothing of the chosen class in sight: the closed jaw hides the floor just ahead and to the right (where an object in
+# front usually is). Turning joint1 right brings that floor out left of the jaw; then the same, camera down.
+SCAN = ((-0.30, None), (-0.30, LOOK_DOWN))
 LOOK_MAX_RANGE = 0.42     # m from the joint1 axis: a second look only for objects the arm could pick (the dataset
                           # ends at 0.31 +- 0.06 m); a far one cut at the top edge was a wall box (2026-12-10)
 
@@ -307,6 +310,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
     import math
     choice, looks, q_home = None, 0, np.array(q4, float)   # q_home: the detection pose to come back to
     want = None   # base_link xy of the partial object we are looking for
+    scanned = 0   # SCAN steps done for this choice
     while True:
         rx.depths.clear()        # every detection (also "r" after moving things) on 5 new depth frames, none from before
         t_w = time.monotonic()   # Wi-Fi can be slow to refill it
@@ -358,6 +362,14 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             score = p + (1.0 if dp == pose else 0.0)
             if best is None or score > best[0]:
                 best = (score, i, p, dp, o, base)
+        if best is None and want is None and not partials and look is not None and scanned < len(SCAN):
+            dj1, q234 = SCAN[scanned]
+            scanned += 1
+            q234 = tuple(q_home[1:]) if q234 is None else q234
+            print(f"  no {cls} in sight (behind the jaw?): joint1 {q_home[0] + dj1:+.3f}, joints 2-4 "
+                  f"{np.round(q234, 2).tolist()}, scanning ({scanned}/{len(SCAN)})", flush=True)
+            q4 = look(float(q_home[0] + dj1), q234)
+            continue
         if best is None and want is not None and look is not None and looks < max_looks:
             # still partial, or gone (behind the jaw / in its depth shadow): turn joint1 past it so it shows left of
             # the jaw, at the detection pose
@@ -387,9 +399,9 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
                 continue
         if best is None:
             print(f"no whole {cls} with probability >= {DETECT_MIN_PROB}: detecting again", flush=True)
-            if looks and look is not None:        # back to the detection pose (second looks do not add up)
+            if (looks or scanned) and look is not None:   # back to the detection pose (looks do not add up)
                 q4 = look(float(q_home[0]), tuple(q_home[1:]))
-            choice, looks, want = None, 0, None
+            choice, looks, want, scanned = None, 0, None, 0
             continue
         _, i, p, dp, o, b = best
         yaw, rng = math.atan2(b[1], b[0] - arm_ik.J1_X), math.hypot(b[0] - arm_ik.J1_X, b[1])
