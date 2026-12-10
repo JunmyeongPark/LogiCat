@@ -195,6 +195,13 @@ def fit_one(uv, h, tol, rng):
             fill, aspect = top
             want = "box" if aspect > 1.35 or fill > 0.9 else "cylinder"   # a slanted can top reads up to ~1.3
             near = [f for f in near if f["shape"] == want] or near
+    lying_cyl = [f for f in cands if (f["shape"], f["pose"]) == ("cylinder", "lying")]
+    box = [f for f in cands if (f["shape"], f["pose"]) == ("box", "flat")]
+    if lying_cyl and box and min(lying_cyl[0]["score"], box[0]["score"]) >= best - 0.10:
+        # a lying box ~45 mm wide sits inside a ~25 mm radius cylinder's 8 mm tolerance (scores 0.99 vs 0.91): let the
+        # top face decide over a wider margin for this pair
+        near = [f for f in near if (f["shape"], f["pose"]) not in (("box", "flat"), ("cylinder", "lying"))] + lying_cyl + box
+        shapes = {(f["shape"], f["pose"]) for f in near}
     if ("box", "flat") in shapes and ("cylinder", "lying") in shapes:
         # A box's top face is as wide as its footprint; a lying cylinder touches the top only along a narrow ridge.
         ratio = top_width_ratio(uv, h, tol)
@@ -231,10 +238,51 @@ def top_face_stats(uv, h, tol):
     return hull / (w * l), max(w, l) / min(w, l)
 
 
-def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects=4, rng=None):
+def split_by_valley(uv, h, cell=0.005, rels=(0.7, 0.75, 0.8, 0.85, 0.9), min_share=0.15, min_points=30):
+    """Labels splitting a cluster at the valley between items of about the same height lying side by side, or None.
+
+    Points over rel x the cluster's top height, gridded on the floor, fall apart into one region per item when two
+    items touch side by side (a lying can beside a lying carton: tops ~5 cm; the seam, blurred by the depth, still
+    joins them at 0.8 and parts at 0.85 of the top, 2026-12-10). The levels in `rels` are tried from low to high; the
+    first that gives two or more sizeable regions wins, and every point joins the nearest one. One region at every
+    level (one item, or a tall item beside a low one) -> None, and the cluster is fitted as a whole."""
+    import cv2
+
+    top = np.percentile(h, 95)
+    for rel in rels:
+        hi = np.flatnonzero(h > rel * top)
+        if len(hi) < 2 * min_points:
+            return None
+        g = np.floor((uv[hi] - uv[hi].min(0)) / cell).astype(int)
+        img = np.zeros(g.max(0) + 1, np.uint8)
+        img[g[:, 0], g[:, 1]] = 1
+        n, lab = cv2.connectedComponents(img, connectivity=8)
+        lab_pt = lab[g[:, 0], g[:, 1]]
+        comps = [c for c in range(1, n) if (lab_pt == c).sum() >= max(min_points, min_share * len(hi))]
+        if len(comps) >= 2:
+            break
+    else:
+        return None
+    seeds = [uv[hi[lab_pt == c]] for c in comps]
+    d = np.stack([np.min(np.linalg.norm(uv[:, None] - s[None, :: max(1, len(s) // 200)], axis=2), 1) for s in seeds], 1)
+    return d.argmin(1)
+
+
+def fit_objects(P, floor, tol=0.008, min_inliers=0.4, min_points=60, max_objects=4, rng=None, split=True):
     """P: N x 3 camera points of one detected cluster. Returns a list of fitted objects (dicts) and leftover mask."""
     rng = rng or np.random.default_rng(0)
     uv, h = floor.to_floor(P)
+    if split:
+        keep0 = np.flatnonzero(h > 0.005)
+        lab = split_by_valley(uv[keep0], h[keep0]) if len(keep0) >= 2 * min_points else None
+        if lab is not None:   # side-by-side items: fit each part on its own (one straddling cylinder fitted both)
+            out = []
+            for c in np.unique(lab):
+                part = keep0[lab == c]
+                for f in fit_objects(P[part], floor, tol, min_inliers, min_points, max_objects, rng, split=False):
+                    f["point_idx"] = part[f["point_idx"]]
+                    out.append(f)
+            return out
     keep = h > 0.005
     idx = np.flatnonzero(keep)
     out = []

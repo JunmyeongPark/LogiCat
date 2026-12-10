@@ -11,6 +11,7 @@ Each scene: aligned depth (mm), color intrinsics K, robot (jaw) mask. Expected s
   carpet_canlie_cartonstand (2026-12-10, grey carpet, closed jaw, camera tilted down): lying crushed Coca-Cola can
           (box or lying cylinder) touching a standing Choco Emong carton
   carpet_canstand_cartonlie (same place): standing Coca-Cola can touching a lying Choco Emong carton
+  carpet_canlie_cartonlie (same place): lying white/green carton (left) touching a lying slim Coca-Cola can
 
     /usr/bin/python3 -m pytest tests/test_floor_shapes.py -q     (ROS env sourced: floor_objects imports rclpy)
 """
@@ -34,6 +35,7 @@ EXPECTED = {
     "sep4": [{("box", None), ("cylinder", "standing")}, ("box", None), ("cylinder", "standing"), ("cylinder", "standing")],
     "carpet_canlie_cartonstand": [{("box", None), ("cylinder", "lying")}, ("box", None)],
     "carpet_canstand_cartonlie": [("cylinder", "standing"), ("box", None)],
+    "carpet_canlie_cartonlie": [("box", None), ("cylinder", "lying")],
 }
 ARGS = argparse.Namespace(min_height=0.015, max_range=1.5, ignore_bottom=0.0, step=4, edge_dz=0.02, group_m=0.03,
                           min_piece=30, min_pixels=300, edge_min_pixels=1500, min_range=0.35, fit=True)
