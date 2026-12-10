@@ -8,6 +8,15 @@
 namespace logicat_mission
 {
 
+namespace
+{
+// perception.plane_*: read by Search and Pick on the same node, declared once.
+double shared_param(rclcpp::Node & node, const std::string & name, double def)
+{
+  return node.has_parameter(name) ? node.get_parameter(name).as_double() : node.declare_parameter(name, def);
+}
+}  // namespace
+
 Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
   PlanningIO & io)
 : node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets), io_(io),
@@ -22,6 +31,10 @@ Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & 
   settle_ = node_.get_parameter("search.settle").as_double();
   frames_ = static_cast<int>(node_.get_parameter("search.frames").as_int());
   observe_joint1_ = node_.declare_parameter("pick.observe_joint1_deg", 0.0) * M_PI / 180.0;
+  plane_limits_.max_tilt =
+    shared_param(node_, "perception.plane_max_tilt_deg", plane_limits_.max_tilt * 180.0 / M_PI) * M_PI / 180.0;
+  plane_limits_.max_height_error =
+    shared_param(node_, "perception.plane_max_height_error", plane_limits_.max_height_error);
   grasp_height_ratio_ = node_.declare_parameter("pick.grasp_height_ratio", grasp_height_ratio_);
 }
 
@@ -126,11 +139,18 @@ void Pick::check(const Detect::Result & r)
   const logicat_interfaces::msg::Detection * best = nullptr;
   FloorPoint best_p;
   double best_d = match_radius_;
+  const auto pc = check_floor_plane(r.floor_plane, *tf, plane_limits_.max_tilt, plane_limits_.max_height_error);
+  const bool plane_ok = plane_limits_.max_tilt <= 0.0 || pc.ok;
+  if (!plane_ok) {
+    RCLCPP_WARN(node_.get_logger(), "pick check: floor plane %.0f deg / %.2f m off TF, positions by TF",
+      pc.tilt * 180.0 / M_PI, pc.height_error);
+  }
   for (const auto & d : r.detections) {
     if (d.object_class.rfind("bin_", 0) == 0) {
       continue;
     }
-    const auto p = floor_to_map(d.position, d.yaw, r.floor_plane, *tf);
+    const auto p = plane_ok ? floor_to_map(d.position, d.yaw, r.floor_plane, *tf) :
+      std::optional<FloorPoint>(tf_to_map(d.position, d.yaw, *tf));
     if (p && std::hypot(p->x - ox, p->y - oy) <= best_d) {
       best = &d;
       best_p = *p;

@@ -8,6 +8,9 @@ poses, duration from the joint that moves most). The module never talks to ROS: 
          duration = max(min_duration, largest joint change / speed)
   PICK   open -> approach (pre pose) -> descend (straight line) -> close -> check (F21: back up, fail) -> lift
          -> verify (F21 if lost). Out of reach: F20. pick_method 'vla' is a placeholder (F90 "vla not implemented")
+         pick_method 'dwell' (state-machine tests without grasping, 2026-12-10): the arm does not reach; the gripper goes
+         to `dwell_hold` (reads "holding" with nothing in the jaws), waits `dwell_time`, succeeds. PLACE then opens and
+         closes the gripper in place (reads empty). The F21 / F22 checks stay, so a gripper opened by hand still counts.
   PLACE  F22 if not holding -> reach (above the release point) -> F22 if dropped -> descend -> release (open)
          -> retract. Out of reach (even pulled 8 cm closer): F30
   GRIP   open or close the gripper only
@@ -36,7 +39,9 @@ F90_MODULE_ERROR = 'F90'
 
 @dataclass
 class ArmParams:
-    pick_method: str = 'ik'                                    # 'ik' or 'vla' (placeholder)
+    pick_method: str = 'ik'                                    # 'ik', 'vla' (placeholder) or 'dwell' (no reach)
+    dwell_hold: float = 0.010      # m, dwell: gripper position that reads "holding" (closed + margin .. open threshold)
+    dwell_time: float = 1.0        # s, dwell: "the arm did it"
     drive_pose: list = field(default_factory=lambda: [0.0, -0.446, -1.072, 1.985])
     observe_pose: list = field(default_factory=lambda: [0.0, -0.446, -1.072, 1.985])
     carry_pose: list = field(default_factory=lambda: [0.0, -1.0, 0.7, 0.3])
@@ -187,6 +192,11 @@ class ArmController:
         yield ('traj', 'gripper', names, points, times, None)
         yield ('wait', self.gripper.p.settle)
 
+    def _gripper_to(self, pos):
+        pos = min(max(pos, arm_ik.GRIP_MIN), arm_ik.GRIP_MAX)
+        yield ('traj', 'gripper', [self.gripper.p.joint], [[pos]], [self.gripper.p.gripper_time], None)
+        yield ('wait', self.gripper.p.settle)
+
     def _move_to(self, q):
         yield ('traj', 'arm', arm_ik.ARM_JOINTS, [q], [self.p.move_time], None)
 
@@ -231,6 +241,15 @@ class ArmController:
         yield from self._gripper_steps(g.grip_open)
 
     def _pick(self, g):
+        if self.p.pick_method == 'dwell':
+            self.phase = 'close'
+            yield from self._gripper_to(self.p.dwell_hold)
+            yield ('wait', self.p.dwell_time)
+            self.phase = 'verify'
+            if not self._holding():
+                raise ArmFault(F21_GRASP_MISSED, f'dwell: gripper reads empty ({self.gripper.position(self.robot):.4f} m)')
+            self.last_grasp_z = self.grasp_z(g)
+            return
         if self.p.pick_method == 'vla':
             raise ArmFault(F90_MODULE_ERROR, 'vla not implemented')
         if self.p.pick_method != 'ik':
@@ -268,6 +287,14 @@ class ArmController:
             raise ArmFault(F22_DROPPED, 'gripper empty before the place')
         if g.target is None:
             raise ArmFault(F30_CANNOT_PLACE, g.target_detail or 'no target')
+        if self.p.pick_method == 'dwell':   # no reach: release in place
+            yield ('wait', self.p.dwell_time)
+            if not self._holding():
+                raise ArmFault(F22_DROPPED, 'dropped before the release point')
+            self.phase = 'release'
+            yield from self._gripper_steps(True)
+            yield from self._gripper_steps(False)   # closed again: reads empty, ready for the next pick check
+            return
         x, y = g.target[0], g.target[1]
         if g.bin_class == 'floor':
             z = self.p.floor_release_z if self.p.floor_release_z > 0 else \

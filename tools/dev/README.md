@@ -108,21 +108,22 @@ python3 src/tools/dev/mission_dashboard.py --expect-domain <로봇 도메인>
   - **비상 정지**(빨간 큰 버튼): 확인 창 없이 바로 `/estop`(std_msgs/Empty)을 3번 발행합니다. hardware_state_machine이 H07 FAULT로 가서 모든 액션 목표를 취소하고 바퀴 컨트롤러를 끕니다. `/hw/reset`을 부를 때까지 유지되므로, 풀기는 "고장·비상 정지 풀기(`/hw/reset`)" 버튼입니다. `--read-only`여도 켜져 있습니다. 토픽 이름은 `--estop-topic`(기본 `/estop`, mission.yaml `estop_topic`).
   - **미션 정지**(`/hw/stop`): RUN → IDLE(H3), 미션은 요청을 모두 취소하고 차체를 세웁니다(G1). 바퀴 컨트롤러는 켜 둡니다. 다시 시작은 `/hw/start`.
   - PC나 대시보드가 안 되면 Pi에서 `real_estop.sh`를 씁니다.
-- 상위 상태기계(`/hw/state`): IDLE·RUN·FAULT, 활성 fault 코드(H01–H07, 한글 뜻), 경고, 배터리(10 s 중앙값), **시작(`/hw/start`)**·**고장·비상 정지 풀기(`/hw/reset`)** 버튼, H1–H7 지나간 횟수. 하드웨어 감시(H1–H7 점검, `real.launch.py hardware_only:=true`)도 이 화면으로 합니다. 준비 안 된 항목(토픽 아직 없음 등)은 `HwState`에 없어서 시작 거부(H2) 이유로만 보입니다.
+- 상위 상태기계(`/hw/state`): IDLE·RUN·FAULT, 활성 fault 코드(H01–H07, 한글 뜻), 경고, 배터리(10 s 중앙값), **시작(`/hw/start`)**·**고장·비상 정지 풀기(`/hw/reset`)** 버튼, H1–H7 지나간 횟수. 하드웨어 감시(H1–H7 점검, `real.launch.py hardware_only:=true`)도 이 화면으로 합니다. **준비 안 됨**: 한 번도 못 받은 항목(토픽 아직 없음, `map → odom` 없음 등)이라 시작(IDLE)이나 리셋(FAULT)을 막고 있는 것. 고장은 아니고, 다 사라져야 H1·H6이 됩니다.
 - 하위 상태기계(`/mission/state`): 상태, 단계(phase), 작업, 대상, 시도 횟수, 주행 모드, 물체 수(찾음·놓음·목표), 마지막 fault와 복구 가능 여부, 상태 줄, **미션 초기화(`/mission/reset`)** 버튼.
 - 상태기계 그림: 지금 상태를 강조하고, 실제로 지나간 전이만 선과 횟수로 그립니다. 선에 마우스를 올리면 행 ID별 횟수가 나옵니다. 파란 굵은 선은 마지막 전이입니다.
-- 가짜 세계 미검증 경로: 가짜 세계 회귀(2026-12-07, 14번)에서 한 번도 안 나온 경로(S17, L10, L11, 곧게 이동 후 재계획, 곧게 접근, 도착 뒤 목표 이동, 목표 회전 원 경고)가 실물에서 나왔는지. 목록은 `mission_dashboard.py`의 `KEY_ROWS`와 `BEHAVIOURS`(`key_path`)입니다.
+- 가짜 세계 미검증 경로: 가짜 세계 회귀(2026-12-07, 14번)에서 한 번도 안 나온 경로(S17, L10, L11, 곧게 이동 후 재계획, 곧게 접근, 도착 뒤 목표 이동, 목표 회전 원 경고, 그 뒤 main #19로 생긴 들어온 길로 후진)가 실물에서 나왔는지. 목록은 `mission_dashboard.py`의 `KEY_ROWS`와 `BEHAVIOURS`(`key_path`, 이벤트 종류는 `BEHAVIOUR_BY_KEY`)입니다.
 - 전이 행 체크: 코드에 있는 행(G·W·S·P·K·C·L·R·E·X, H1–H7)마다 지나간 횟수. 마우스를 올리면 설계 문서의 행 설명, 누르면 아래 기록을 그 행으로 거릅니다.
 - 전이 기록: `/mission/events` 시간순 표(위가 최신)와 동작 로그·거부·버튼 호출. 종류·글자로 거를 수 있습니다.
 - 연결: 토픽마다 마지막 수신 뒤 지난 시간과 발행자 수, 서비스 유무, 환경 변수, 기록 파일 위치.
 
 행 ID를 읽는 법
 - 하위: 미션 이벤트의 이유가 `S17: ...`처럼 행 ID로 시작합니다(planning_master).
-- 상위: 이벤트 이유(`/hw/start`, `/hw/stop`, `/hw/reset`, `monitor: ...`)와 fault 코드로 H1·H3·H4·H5·H6을 정합니다. 거부(H2·H7)는 이벤트가 없어서 hardware_state_machine의 `/rosout` 로그("start refused", "reset refused")로 셉니다.
-- 행이 없는 동작(곧게 이동·곧게 접근·목표 이동 등)은 planning_master의 `/rosout` 문구로 셉니다. 로그 문구가 바뀌면 `mission_dashboard.py`의 `BEHAVIOURS`도 고쳐야 합니다.
+- 상위: 이벤트 이유도 `H1: /hw/start`, `H4: monitor: ...`처럼 행 ID로 시작합니다(hardware_state_machine, 2026-12-09부터). 거부(H2·H7)도 이벤트로 나오고, 상태가 그대로라 `from`과 `to`가 같습니다(`IDLE → IDLE`, `FAULT → FAULT`).
+- 행이 없는 동작(곧게 이동·곧게 접근·목표 이동 등)도 미션 이벤트로 나옵니다. 이유가 `act/<종류>: <설명>`(예: `act/straight_replan: ...`)이고 상태는 그대로(`from == to`)라 전이로 세지 않습니다. 종류는 `planning_master.cpp`의 `report_action` 호출에 있습니다.
+- 예전 로그와 예전 빌드: 이유에 행 ID가 없으면 이유 글과 fault 코드로 H 행을 정하고, 거부·동작은 `/rosout` 문구로 셉니다. 같은 일이 이벤트와 `/rosout`에 둘 다 오면 5 s 안의 같은 글은 한 번만 셉니다.
 - 행 목록은 `logicat_mission` 코드에서, 행 설명은 `docs/state-machine-design.md` 9절과 `docs/mission-flow.md` 표에서 띄울 때 읽습니다.
 
-기록 파일(jsonl, 한 줄에 하나): `kind`가 `event`(전이: `machine`, `from`, `to`, `row`, `reason`, `fault`, `state_line`, `stamp`), `refused`(H2·H7), `behaviour`(동작 로그), `call`(버튼: `service`, `success`, `message`. 비상 정지는 `service`가 `/estop`), `start`·`stop`(대시보드 켬·끔)입니다. 모든 줄에 PC 시각 `wall`이 있습니다.
+기록 파일(jsonl, 한 줄에 하나): `kind`가 `event`(전이: `machine`, `from`, `to`, `row`, `reason`, `fault`, `state_line`, `stamp`), `refused`(H2·H7), `behaviour`(행 없는 동작: `act/` 이벤트, 예전 빌드는 동작 로그), `call`(버튼: `service`, `success`, `message`. 비상 정지는 `service`가 `/estop`), `start`·`stop`(대시보드 켬·끔)입니다. 모든 줄에 PC 시각 `wall`이 있습니다.
 
 주의
 - **시작(`/hw/start`)을 누르면 로봇이 바로 움직입니다**(바퀴·팔). 비상 정지 말고는 버튼마다 확인 창이 뜹니다.

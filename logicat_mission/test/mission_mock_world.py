@@ -377,7 +377,7 @@ def main():
                 break
             time.sleep(0.2)
         m = w.mission
-        rows = [r for n, r, _ in w.events if n == 'MS']
+        rows = [r for n, r, _ in w.events if n == 'MS' and not r.startswith('act/')]
         print(f'\nrows: {" ".join(rows)}')
         print(f'final: {STATES.get(m.state, "?") if m else "?"}, placed {m.objects_placed if m else 0}/3, '
               f'line "{m.state_line if m else ""}"')

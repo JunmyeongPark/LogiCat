@@ -33,7 +33,8 @@
 - **한 번도 받은 적 없는 항목은 "준비 안 됨"입니다.** 시작은 거부하지만 고장으로 보지는 않습니다. 그래서 bringup보다 먼저 띄워도 됩니다.
 - **FAULT에 들어가면** `cancel_actions`의 모든 action 목표를 취소하고, `diff_drive_controller`를 꺼서 바퀴를 세웁니다(끌 때 속도 0으로 멈춤). 팔은 토크를 유지합니다. 물체를 들고 있을 수 있어서 접지 않습니다.
 - **리셋은** 감시 항목이 정상인지 확인하고 바퀴 컨트롤러를 다시 켠 뒤 IDLE로 갑니다. 하나라도 비정상이면 거부하고, 응답 `message`에 이유를 적습니다.
-- 모든 전이는 `/mission/events`(`machine = MACHINE_HARDWARE`)에 남습니다.
+- 모든 전이는 `/mission/events`(`machine = MACHINE_HARDWARE`)에 남습니다. 이유는 `H1: /hw/start`처럼 행 ID로 시작합니다. 거부(H2 시작 거부, H7 리셋 거부)도 이벤트로 남기며, 상태가 그대로라 `from_state == to_state`입니다. H4·H5는 fault가 미션의 복구 불가(`mission unrecoverable: ...`)뿐이면 H5, 감시 위반이 하나라도 있으면 H4입니다(`fault_row()`).
+- **준비 안 됨**은 `HwState.warnings`에 `not ready: <항목>`(`kNotReadyPrefix`)으로 나옵니다. IDLE에서는 시작을, FAULT에서는 리셋을 막는 항목입니다. 인터페이스를 바꾸지 않으려고 경고 칸에 접두사로 넣었습니다.
 
 ## 미션 상태 기계
 
@@ -50,11 +51,14 @@
 |---|---|---|
 | 전체 | G1 상위 RUN 이탈, G2 운반 중 떨어뜨림, G3 리셋 | 구현 |
 | WAIT | W1–W3 | 구현 |
-| SEARCH, PATH_PLANNING, PATH_TRACKING, PICK, PLACE, FAULT | S1–S10, P1–P8, K1–K11, C1–C12, L1–L9, R1–R4 | 구현 (D1–D8 제안대로) |
+| SEARCH, PATH_PLANNING, PATH_TRACKING, PICK, PLACE, FAULT | S1–S17, P1–P10, K1–K14, C1–C13, L1–L12, R1–R4 | 구현 (D1–D8 제안대로) |
+| 집 복귀 | E1, E2, E4, E5 (E3 없음) | 구현 |
+| 바닥에 내려놓기(바꿔 들기·회전) | X1–X5 | 구현 |
 
 - 재시도 한도는 `MissionLimits`(파라미터 `planning_master.limits.*`)입니다. 횟수가 한도보다 작으면 한 번 더 시도합니다.
 - R2–R4(복구 불가)는 FAULT에 머물고 `Transition::run_entry = false`라 복구를 다시 하지 않습니다.
-- 시험: `test/test_mission_state_machine.cpp`(gtest 58개). 시험 이름이 행 ID로 시작합니다.
+- 시험: `test/test_mission_state_machine.cpp`(gtest 104개, 2026-12-09). 시험 이름이 행 ID로 시작합니다. 상위 상태기계의 H4·H5 구분과 준비 안 됨 접두사는 `test/test_hardware_rows.cpp`.
+- 행이 없는 동작(곧게 이동 후 재계획, 계획 전 비키기 등)은 `PlanningMaster::report_action()`이 로그와 함께 `/mission/events`에 `act/<종류>: <설명>`(`from == to`)으로 남깁니다. 전이가 아니라서 행 수에는 들어가지 않습니다.
 - S10(2026-12-03 추가): search 결과에 H 코드(H03 카메라 끊김)가 오면 F90으로 바꾸지 않고 그 코드로 FAULT에 가서 복구하지 않습니다(9.2.2 규칙 5).
 
 ### 행을 하나 구현하는 법

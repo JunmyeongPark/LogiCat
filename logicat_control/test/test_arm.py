@@ -261,6 +261,33 @@ def test_vla_method_f90():
     assert run.fake.requests == []
 
 
+def test_dwell_pick_and_place_without_reaching():
+    """pick_method dwell (state-machine tests, 2026-12-10): only the gripper moves; pick reads holding with nothing in
+    the jaws, place opens and closes it again (reads empty)."""
+    p = Params()
+    p.arm.pick_method = 'dwell'
+    run = ArmRun(FakeArm(gripper=-0.003, obj=False), params=p)
+    run.tick([pick_goal()])
+    end = run.until_end(1)
+    assert end.state == C.SUCCEEDED, end.fault_detail
+    assert all(r.joint_names == [arm_ik.GRIPPER_JOINT] for r in run.fake.requests)
+    assert run.fake.joints[arm_ik.GRIPPER_JOINT] == p.arm.dwell_hold
+    run.tick([ArmGoalData(2, PLACE, target=(0.25, 0.0, 0.0), bin_class='bin_can')])
+    end = run.until_end(2)
+    assert end.state == C.SUCCEEDED, end.fault_detail
+    assert all(r.joint_names == [arm_ik.GRIPPER_JOINT] for r in run.fake.requests)
+    assert run.fake.joints[arm_ik.GRIPPER_JOINT] == -0.003
+
+
+def test_dwell_place_f22_when_the_gripper_was_opened():
+    p = Params()
+    p.arm.pick_method = 'dwell'
+    run = ArmRun(FakeArm(gripper=-0.003, obj=False), params=p)
+    run.tick([ArmGoalData(2, PLACE, target=(0.25, 0.0, 0.0), bin_class='bin_can')])
+    end = run.until_end(2)
+    assert end.state == C.FAILED and end.fault_code == 'F22'
+
+
 def test_arm_running_status_10hz():
     run = ArmRun()
     run.tick([pick_goal()])

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "logicat_interfaces/action/detect.hpp"
+#include "logicat_mission/tasks/floor_geometry.hpp"
 #include "logicat_mission/planning/action_call.hpp"
 #include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
@@ -46,6 +47,9 @@ public:
   // Called for every scan step with a valid floor plane (coverage map of the explore phase).
   using ViewCallback = std::function<void(const geometry_msgs::msg::TransformStamped &, ViewKind)>;
   void set_view_callback(ViewCallback cb) {view_cb_ = std::move(cb);}
+  // True when a map wall or a LiDAR obstacle (box) lies near (x, y): an "unknown" sighting there is the foot of the
+  // wall or box, not a floor object (real maze 2026-12-10), and is not recorded. Unset = record everything.
+  void set_wall_check(std::function<bool(double, double)> cb) {wall_check_ = std::move(cb);}
 
 private:
   using Detect = logicat_interfaces::action::Detect;
@@ -68,6 +72,7 @@ private:
   std::vector<double> narrow_angles_;   // rad
   double settle_{0.5};
   int frames_{0};
+  PlaneLimits plane_limits_;   // perception.plane_max_tilt_deg / plane_max_height_error
 
   uint64_t request_id_{0};
   bool running_{false};
@@ -85,6 +90,7 @@ private:
   size_t bins_seen_{0};
   std::vector<std::string> found_;
   ViewCallback view_cb_;
+  std::function<bool(double, double)> wall_check_;
 };
 
 }  // namespace logicat_mission
