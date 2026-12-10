@@ -626,7 +626,9 @@ void PlanningMaster::enter(const Transition & t)
         tracker_->start_retreat(id);
         arm_deadline(Module::Track, timeouts_.retreat);
       } else {
-        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin;
+        // Bin fronts (tag reading) too: NORMAL ends within 0.25 m, the tag then falls outside the view (2026-12-10 run).
+        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin ||
+          c.task.target_id >= kBinCheck;
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
           update_grid();   // the camera layer leaves the target out from now on
