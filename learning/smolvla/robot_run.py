@@ -282,7 +282,8 @@ def detected_pose(shape):
 # (grid search; a can just ahead, depthless at 64 deg, was found whole, 2026-12-10). The robot's own plates come into
 # view then: see ROBOT_FRONT.
 LOOK_DOWN = (-0.42, -0.80, 2.02)
-ROBOT_FRONT, ROBOT_HALF_W = 0.09, 0.18   # base_link: an object centred inside is the robot's own body (bumper 0.10)
+ROBOT_FRONT, ROBOT_HALF_W = 0.07, 0.18   # base_link: centred inside = the robot's own plates (seen at x 0.04-0.06;
+                                         # a bottle standing against the bumper was at 0.08)
 LOOK_UP_J4 = -0.25        # wrist up from the observation pose: objects cut at the top edge come down into the image
 LOOK_ASIDE = 0.25         # rad past the object (joint1 to its right): it shows left of the jaw, ~145 px off centre
 # Nothing of the chosen class in sight: the closed jaw hides the floor just ahead and to the right (where an object in
