@@ -80,7 +80,9 @@ control_master:
       time_budget_factor: 3.0     # budget = base + factor * length / speed
 
     arm:
-      pick_method: ik             # ik | vla (vla: not implemented yet -> F90)
+      pick_method: ik             # ik | vla (vla: not implemented yet -> F90) | dwell (no reach, gripper only: state-machine tests)
+      dwell_hold: 0.010           # m, dwell: gripper position that reads "holding" with nothing in the jaws
+      dwell_time: 1.0             # s, dwell: "the arm did it"
       drive_pose: [0.0, -0.446, -1.072, 1.985]      # joint1..4 [rad], logicat_mission mission.yaml arm.*_pose
       observe_pose: [0.0, -0.446, -1.072, 1.985]
       carry_pose: [0.0, -1.0, 0.7, 0.3]
