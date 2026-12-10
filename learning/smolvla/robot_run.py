@@ -379,12 +379,12 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             continue
         if best is None and want is not None and look is not None and looks < max_looks:
             # still partial, or gone (behind the jaw / in its depth shadow): turn joint1 past it so it shows left of
-            # the jaw, at the detection pose
+            # the jaw, keeping the camera tilt it was seen with (from the detection pose it would be behind the jaw)
             yaw = math.atan2(want[1], want[0] - arm_ik.J1_X) - LOOK_ASIDE
             looks += 1
             print(f"  not found whole after the look: joint1 {yaw:+.3f} (object to the left of the jaw), "
                   f"looking again ({looks}/{max_looks})", flush=True)
-            q4 = look(yaw, tuple(q_home[1:]))
+            q4 = look(yaw, tuple(q4[1:]))
             continue
         if best is None and partials and look is not None and looks < max_looks:
             p, i, base, side = max(partials, key=lambda t: t[0])   # the partial one most like the chosen class
