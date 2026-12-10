@@ -134,6 +134,7 @@ flowchart LR
   MISSION -->|"/detect (액션)"| DETECT
   MISSION -.->|"/planning_grid, /coverage"| RVIZ
   RS ==>|"컬러 compressed · 깊이 compressedDepth<br/>· camera_info"| DETECT
+  RS ==>|camera_info| MISSION
   CONTROL ==>|"follow_joint_trajectory (액션)"| ARMC
   ARMC ==>|"/joint_states, /battery_state"| MISSION
   ARMC ==>|/joint_states| CONTROL
