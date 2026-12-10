@@ -16,6 +16,8 @@ from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import PoseStamped
+from logicat_interfaces.action import ExecutePick
 from logicat_interfaces.msg import ArmGoal, ArmStatus, FaultCode, TrackGoal, TrackStatus
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.action import ActionClient
@@ -98,7 +100,9 @@ class ControlMaster(Node):
                                 p('actions.arm', '/arm_controller/follow_joint_trajectory').value),
             'gripper': ActionClient(self, FollowJointTrajectory,
                                     p('actions.gripper', '/gripper_controller/follow_joint_trajectory').value),
+            'execute_pick': ActionClient(self, ExecutePick, p('actions.execute_pick', '/execute_pick').value),
         }
+        self.pick_ids = set()      # request ids sent to execute_pick (their results are ExecutePick results)
         self.create_timer(1.0 / self.params.core.rate, self.tick)
         lo, lat = self.params.longitudinal, self.params.lateral
         self.get_logger().info(
@@ -222,6 +226,12 @@ class ControlMaster(Node):
             elif kind == 'result':
                 self.handles.pop(rid, None)
                 r = payload.result
+                if rid in self.pick_ids:
+                    self.pick_ids.discard(rid)
+                    ok = payload.status == GoalStatus.STATUS_SUCCEEDED and r.success
+                    results.append(TrajResult(rid, ok, '' if ok else (r.fault.detail or f'execute_pick status {payload.status}'),
+                                              '' if ok else r.fault.code))
+                    continue
                 ok = payload.status == GoalStatus.STATUS_SUCCEEDED and \
                     r.error_code == FollowJointTrajectory.Result.SUCCESSFUL
                 results.append(TrajResult(rid, ok, '' if ok else
@@ -237,6 +247,9 @@ class ControlMaster(Node):
         return results
 
     def send_traj(self, req):
+        if req.controller == 'execute_pick':
+            self.send_pick(req)
+            return
         traj = JointTrajectory(joint_names=list(req.joint_names))
         for k, (q, t) in enumerate(zip(req.points, req.times)):
             pt = JointTrajectoryPoint(positions=[float(v) for v in q], time_from_start=duration(t))
@@ -244,6 +257,22 @@ class ControlMaster(Node):
                 pt.velocities = [float(v) for v in req.velocities]
             traj.points.append(pt)
         fut = self.traj_clients[req.controller].send_goal_async(FollowJointTrajectory.Goal(trajectory=traj))
+        fut.add_done_callback(lambda f, rid=req.id: self.on_goal_response(rid, f))
+
+    def send_pick(self, req):
+        """ExecutePick goal for the VLA pick server; the object in the arm base frame, yaw = long axis."""
+        k = req.pick
+        g = ExecutePick.Goal(object_class=k['object_class'], posture=int(k['posture']),
+                             grasp_height=float(k['grasp_z']))
+        g.object_pose = PoseStamped()
+        g.object_pose.header.frame_id = self.arm_frame
+        g.object_pose.header.stamp = self.get_clock().now().to_msg()
+        x, y, z = k['target']
+        g.object_pose.pose.position.x, g.object_pose.pose.position.y, g.object_pose.pose.position.z = x, y, z
+        yaw = float(k['yaw']) if not math.isnan(k['yaw']) else 0.0
+        g.object_pose.pose.orientation.z, g.object_pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        self.pick_ids.add(req.id)
+        fut = self.traj_clients['execute_pick'].send_goal_async(g)
         fut.add_done_callback(lambda f, rid=req.id: self.on_goal_response(rid, f))
 
     # ---- outputs ------------------------------------------------------------------------------------------------
