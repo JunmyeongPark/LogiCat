@@ -47,7 +47,7 @@ case "$CMD" in
     ok=1
     say "settings: $CONF"
     python3 -c "import numpy, yaml" 2>/dev/null && say "python: numpy yaml ok" || { warn "python: install python3-numpy python3-yaml"; ok=0; }
-    for p in nav2_bringup nav2_amcl nav2_map_server nav2_collision_monitor nav2_lifecycle_manager; do
+    for p in nav2_amcl nav2_map_server nav2_collision_monitor nav2_lifecycle_manager; do
       ros2 pkg prefix "$p" >/dev/null 2>&1 || { warn "ROS package missing: $p (sudo apt install ros-\$ROS_DISTRO-${p//_/-})"; ok=0; }
     done
     if [ -z "$MAP_ABS" ]; then warn "MAP is not set in the settings file"; ok=0
