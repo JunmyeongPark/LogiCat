@@ -157,6 +157,45 @@ Ctrl+C로 끕니다. 끈 뒤에도 바퀴 odom TF는 꺼진 채로 있으므로,
 | `/scan_filtered` | 몸 점을 지운 스캔 |
 | `/cmd_vel_smoothed` → `/cmd_vel` | 제어기는 `/cmd_vel_smoothed`로 보내면 collision_monitor를 거쳐 로봇에 감 |
 
+### 3-5. AMCL 움직임 모델: Omni (2026-12-10)
+
+`config/localization.yaml`의 `robot_model_type`을 `nav2_amcl::DifferentialMotionModel`에서 **`nav2_amcl::OmniMotionModel`** 로 바꿨습니다. 느리게 후진할 때 AMCL이 실제 이동을 절반 정도만 따라가는 문제 때문입니다.
+
+**증상** (waffle_mpx, `logicat_control` control_master REVERSE 0.05 m/s, big S 경로):
+- 바퀴 odom과 LiDAR 벽 거리는 둘 다 1.2~1.4 m 후진을 똑같이 쟀습니다.
+- 그런데 AMCL은 그중 **40~60 %만** 움직였다고 계산했습니다.
+- 그래서 제어기는 아직 곡선 전이라고 판단하고 계속 직진 후진해서, 뒷벽 쪽으로 갔습니다.
+
+**원인**: Differential 모델은 AMCL 갱신 사이의 이동이 **1 cm 미만이면 이동 방향을 로봇 정면으로** 처리합니다.
+- 전진할 때는 정면이 맞으니 문제가 없습니다.
+- 후진할 때는 뒤로 0.8 cm 간 것을 앞으로 0.8 cm 간 것으로 처리해서, 파티클을 반대로 옮깁니다.
+- 0.05 m/s로 4 Hz 갱신이면 한 번에 1.0~1.5 cm라서 이 경계에 걸립니다.
+
+**확인** (같은 bag을 새 AMCL에 재생하면서 설정만 바꿈):
+
+| 조건 | AMCL이 따라간 비율 |
+|---|---|
+| Differential, 10 Hz (갱신당 0.5 cm) | 37 % |
+| Differential, 실차 4 Hz (갱신당 1.0~1.5 cm) | 50~59 % |
+| **Omni, 4 Hz** | **96 %** (10 Hz에서도 98 %) |
+| 전진 미션 주행: Differential → Omni | 87 % → 90 % (나빠지지 않음) |
+
+AMCL을 더 자주 돌리면 갱신당 이동이 작아져서 오히려 나빠집니다. Omni는 odom이 준 이동(dx, dy)을 방향 그대로 쓰기 때문에 1 cm 규칙이 없습니다. 옆방향 노이즈는 기존 `alpha5`를 씁니다.
+
+**실차 후진 Pure Pursuit 결과** (Omni 적용 후):
+- 조건: big S 4.45 m 왕복, 두 구간 모두 후진, 0.08 m/s, control_master fixed L_d
+- 결과: 6개 구간 모두 성공했습니다. 각 구간 첫 0.3 m(출발 오프셋)는 점수에서 뺐습니다.
+
+| L_d | 두 구간 RMSE / 최대 | 끝점 오차 |
+|---|---|---|
+| 0.10 | 0.91 / 3.04 cm | 2.0 / 5.4 cm |
+| **0.12** | 0.97 / **2.56** cm | **1.6 / 1.8 cm** |
+| 0.15 | 1.08 / 2.78 cm | 5.1 / 2.9 cm |
+
+- 후진도 전진과 같은 **L_d 0.12**가 적당합니다. 후진 오차가 전진(12-04 big_s 0.8~1.2 cm)과 같은 수준입니다.
+- 멈춘 뒤 AMCL과 스캔-지도 매칭의 차이는 6번 중 5번이 0.0 cm였습니다.
+- 0.08 m/s면 갱신당 1 cm를 넘기 때문에 Differential로도 비슷하게 나옵니다. Omni가 꼭 필요한 건 0.05 m/s 이하로 느리게 후진할 때입니다(precise 도착, 좁은 곳 후진). 이 조건은 bag 재생으로만 확인했습니다.
+
 ---
 
 ## 4. 문제 해결
@@ -169,6 +208,7 @@ Ctrl+C로 끕니다. 끈 뒤에도 바퀴 odom TF는 꺼진 채로 있으므로,
 | RViz에서 로봇이 지도와 어긋남 | 시작 위치가 설정과 다름 | 2D Pose Estimate |
 | 로봇이 지그재그 / 늦게 반응 | 위치 추정이나 제어를 노트북에서 돌림 (Wi-Fi 지연 최대 1초) | 전부 Pi에서 실행 |
 | ros2_control `Overrun` 경고가 많음 | Pi CPU 부족 | 카메라 등 무거운 노드 끄기 |
+| 느리게 후진하면 AMCL이 덜 움직이고 경로를 벗어남 | `DifferentialMotionModel`의 1 cm 규칙 (3-5) | `robot_model_type: nav2_amcl::OmniMotionModel` (기본값) |
 | 주행 중 로봇 데이터가 1초 끊김 | OpenCR 통신 끊김 (실험 중 한 번, 배터리 교체 후 재발 없음) | 배터리, USB 케이블 확인 |
 
 ---
@@ -183,3 +223,4 @@ Ctrl+C로 끕니다. 끈 뒤에도 바퀴 odom TF는 꺼진 채로 있으므로,
 | **팀원 로봇에서 실행** | **안 함** |
 | coin_d4 LiDAR의 `YC_DESKEW` | 측정 안 함 (0으로 둠) |
 | 플래너 경로로 제어기 실행 | 연결 부분이 아직 없음 (2장) |
+| AMCL Omni 모델 (2026-12-10) | 실험한 로봇에서 후진 big S 왕복(0.08 m/s)으로 확인. 0.05 m/s 실차와 팀원 로봇은 안 함 |
