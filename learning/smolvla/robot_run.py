@@ -302,7 +302,8 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
     import math
     choice, looks, q_home = None, 0, np.array(q4, float)   # q_home: the detection pose to come back to
     while True:
-        t_w = time.monotonic()   # after a second look the depth buffer starts empty; Wi-Fi can be slow to refill it
+        rx.depths.clear()        # every detection (also "r" after moving things) on 5 new depth frames, none from before
+        t_w = time.monotonic()   # Wi-Fi can be slow to refill it
         while len(rx.depths) < rx.depths.maxlen and time.monotonic() - t_w < 15:
             time.sleep(0.05)
         if not rx.depths:
