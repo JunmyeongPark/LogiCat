@@ -26,7 +26,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
 from . import classify as C
@@ -92,6 +92,10 @@ class DetectServer(Node):
         # 0 = no timeout (2026-12-09 plan: no timeouts for now): wait until the frames arrive or the goal is canceled
         self.frame_timeout = p("frame_timeout", 0.0).value
         self.sync_slop = p("sync_slop", 0.02).value
+        # Colour/depth subscription reliability. best_effort (sensor data) is fine on one machine; over Wi-Fi a
+        # compressedDepth message (~56 KB, many UDP fragments) is dropped whole when one fragment is lost: on
+        # 2026-12-10 none arrived in 15 s with best_effort, 6.7 Hz with reliable. Real robot over Wi-Fi: reliable.
+        self.image_reliability = p("image_reliability", "best_effort").value
         self.min_plane_inliers = p("min_plane_inliers", 0.3).value
         self.min_camera_height = p("min_camera_height", 0.05).value
         self.max_object_height = p("max_object_height", 0.25).value  # taller clusters (bins, walls) are not objects
@@ -118,8 +122,9 @@ class DetectServer(Node):
 
         self.create_subscription(CameraInfo, self.info_topic, self.on_info, qos_profile_sensor_data)
         mtype = CompressedImage if self.compressed else Image
-        c = message_filters.Subscriber(self, mtype, self.color_topic, qos_profile=qos_profile_sensor_data)
-        d = message_filters.Subscriber(self, mtype, self.depth_topic, qos_profile=qos_profile_sensor_data)
+        image_qos = self.make_image_qos(self.image_reliability)
+        c = message_filters.Subscriber(self, mtype, self.color_topic, qos_profile=image_qos)
+        d = message_filters.Subscriber(self, mtype, self.depth_topic, qos_profile=image_qos)
         self.sync = message_filters.ApproximateTimeSynchronizer([c, d], queue_size=10, slop=self.sync_slop)
         self.sync.registerCallback(self.on_pair)
 
@@ -129,7 +134,18 @@ class DetectServer(Node):
                                    callback_group=ReentrantCallbackGroup())
         self.get_logger().info(f"/detect ready: color {self.color_topic}, depth {self.depth_topic}, "
                                f"info {self.info_topic}, compressed {self.compressed}, "
+                               f"image qos {self.image_reliability}, "
                                f"jaw mask {'on' if self.mask is not None else 'off'}, tag size {self.tag_size} m")
+
+    @staticmethod
+    def make_image_qos(reliability):
+        """'best_effort' = qos_profile_sensor_data (default), 'reliable' = the same depth, resent fragments."""
+        if reliability == "best_effort":
+            return qos_profile_sensor_data
+        if reliability == "reliable":
+            return QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=qos_profile_sensor_data.depth,
+                              reliability=ReliabilityPolicy.RELIABLE)
+        raise ValueError(f"image_reliability must be 'best_effort' or 'reliable', not {reliability!r}")
 
     def on_info(self, msg):
         self.K = list(msg.k)

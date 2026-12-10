@@ -54,7 +54,9 @@ def start(context):
             IncludeLaunchDescription(PythonLaunchDescriptionSource(
                 str(Path(share('realsense2_camera')) / 'launch/rs_launch.py')), launch_arguments={
                     'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'enable_sync': 'true',
-                    'config_file': str(Path(share('turtlebot3_manipulation_bringup'))/'config/d435_stereo.yaml') if arg('stereo').lower()=='true' else "''",
+                    # d435.yaml: colour JPEG quality 60 for the Wi-Fi link (see the file); stereo adds the emitter off.
+                    'config_file': str(Path(share('turtlebot3_manipulation_bringup')) / 'config' /
+                                       ('d435_stereo.yaml' if arg('stereo').lower() == 'true' else 'd435.yaml')),
                     'enable_infra1': arg('stereo'), 'enable_infra2': arg('stereo'),
                     'depth_module.infra_profile': '640,480,30',
                     'depth_module.depth_profile': '640,480,30', 'rgb_camera.color_profile': '640,480,30',

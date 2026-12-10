@@ -13,6 +13,9 @@ detect_server:
     depth_topic: /camera/aligned_depth_to_color/image_raw/compressedDepth
     info_topic: /camera/color/camera_info
     compressed: true             # false: raw sensor_msgs/Image topics (e.g. on the Pi itself)
+    # Over Wi-Fi: reliable (code default best_effort). Best effort lost every compressedDepth message on 2026-12-10
+    # (one lost UDP fragment drops the whole ~56 KB message); reliable got 6.7 Hz, ~0.3 s late.
+    image_reliability: reliable
     # Closed-jaw mask for 640 x 480 colour images. "" = the package's wrist_jaw_mask.png, "none" = no mask.
     # It assumes the gripper is closed (about -0.003): close it before the floor/object checks.
     jaw_mask: ""
