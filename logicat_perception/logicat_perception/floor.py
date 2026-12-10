@@ -15,7 +15,7 @@ import numpy as np
 from .shape_fit import Floor, describe, fit_objects, outline_points
 
 DEFAULTS = dict(min_height=0.015, max_range=1.5, ignore_bottom=0.0, edge_dz=0.02, group_m=0.03, min_piece=30,
-                min_pixels=300, min_range=0.35, fit=True, edge_min_pixels=1500, step=4)
+                min_pixels=300, min_range=0.27, fit=True, edge_min_pixels=1500, step=4)   # 0.35 lost a can just ahead seen camera-down
 
 
 def default_args(**kw):
