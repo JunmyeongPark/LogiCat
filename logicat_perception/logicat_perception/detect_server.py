@@ -96,6 +96,13 @@ class DetectServer(Node):
         # compressedDepth message (~56 KB, many UDP fragments) is dropped whole when one fragment is lost: on
         # 2026-12-10 none arrived in 15 s with best_effort, 6.7 Hz with reliable. Real robot over Wi-Fi: reliable.
         self.image_reliability = p("image_reliability", "best_effort").value
+        # always: colour/depth subscribed from the start. on_demand: subscribed when a goal arrives and dropped after
+        # image_linger s without goals, so the camera sends nothing over Wi-Fi while the robot drives (the realsense
+        # compressed publishers send only to subscribers). Consecutive goals (a SEARCH sweep) keep one subscription.
+        self.image_subscription = p("image_subscription", "always").value
+        if self.image_subscription not in ("always", "on_demand"):
+            raise ValueError(f"image_subscription must be 'always' or 'on_demand', not {self.image_subscription!r}")
+        self.image_linger = p("image_linger", 5.0).value
         self.min_plane_inliers = p("min_plane_inliers", 0.3).value
         self.min_camera_height = p("min_camera_height", 0.05).value
         self.max_object_height = p("max_object_height", 0.25).value  # taller clusters (bins, walls) are not objects
@@ -121,12 +128,16 @@ class DetectServer(Node):
         self.got = threading.Event()
 
         self.create_subscription(CameraInfo, self.info_topic, self.on_info, qos_profile_sensor_data)
-        mtype = CompressedImage if self.compressed else Image
-        image_qos = self.make_image_qos(self.image_reliability)
-        c = message_filters.Subscriber(self, mtype, self.color_topic, qos_profile=image_qos)
-        d = message_filters.Subscriber(self, mtype, self.depth_topic, qos_profile=image_qos)
-        self.sync = message_filters.ApproximateTimeSynchronizer([c, d], queue_size=10, slop=self.sync_slop)
-        self.sync.registerCallback(self.on_pair)
+        self.image_type = CompressedImage if self.compressed else Image
+        self.image_qos = self.make_image_qos(self.image_reliability)
+        self.sub_lock = threading.Lock()
+        self.image_subs = None  # (color, depth, synchronizer) while subscribed
+        self.active_goals = 0
+        self.last_goal_end = 0.0
+        if self.image_subscription == "always":
+            self.open_images()
+        else:
+            self.create_timer(0.5, self.close_idle_images)
 
         self.server = ActionServer(self, Detect, "detect", execute_callback=self.execute,
                                    goal_callback=lambda g: GoalResponse.ACCEPT,
@@ -134,7 +145,9 @@ class DetectServer(Node):
                                    callback_group=ReentrantCallbackGroup())
         self.get_logger().info(f"/detect ready: color {self.color_topic}, depth {self.depth_topic}, "
                                f"info {self.info_topic}, compressed {self.compressed}, "
-                               f"image qos {self.image_reliability}, "
+                               f"image qos {self.image_reliability}, images {self.image_subscription}"
+                               + (f" (linger {self.image_linger:.1f} s)" if self.image_subscription == "on_demand" else "")
+                               + ", "
                                f"jaw mask {'on' if self.mask is not None else 'off'}, tag size {self.tag_size} m")
 
     @staticmethod
@@ -146,6 +159,31 @@ class DetectServer(Node):
             return QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=qos_profile_sensor_data.depth,
                               reliability=ReliabilityPolicy.RELIABLE)
         raise ValueError(f"image_reliability must be 'best_effort' or 'reliable', not {reliability!r}")
+
+    def open_images(self):
+        """Subscribe colour + depth (synced) if not subscribed yet."""
+        with self.sub_lock:
+            if self.image_subs is not None:
+                return
+            c = message_filters.Subscriber(self, self.image_type, self.color_topic, qos_profile=self.image_qos)
+            d = message_filters.Subscriber(self, self.image_type, self.depth_topic, qos_profile=self.image_qos)
+            sync = message_filters.ApproximateTimeSynchronizer([c, d], queue_size=10, slop=self.sync_slop)
+            sync.registerCallback(self.on_pair)
+            self.image_subs = (c, d, sync)
+        if self.image_subscription == "on_demand":
+            self.get_logger().info("camera subscribed")
+
+    def close_idle_images(self):
+        """Timer (on_demand): drop the colour/depth subscriptions image_linger s after the last goal."""
+        with self.sub_lock:
+            if (self.image_subs is None or self.active_goals > 0
+                    or time.monotonic() - self.last_goal_end < self.image_linger):
+                return
+            c, d, _ = self.image_subs
+            self.image_subs = None
+            self.destroy_subscription(c.sub)
+            self.destroy_subscription(d.sub)
+        self.get_logger().info("camera unsubscribed (idle)")
 
     def on_info(self, msg):
         self.K = list(msg.k)
@@ -205,6 +243,19 @@ class DetectServer(Node):
         return frames[:n], len(frames)
 
     def execute(self, gh):
+        if self.image_subscription == "always":
+            return self.run_goal(gh)
+        with self.sub_lock:
+            self.active_goals += 1
+        try:
+            self.open_images()
+            return self.run_goal(gh)
+        finally:
+            with self.sub_lock:
+                self.active_goals -= 1
+                self.last_goal_end = time.monotonic()
+
+    def run_goal(self, gh):
         goal = gh.request
         res = Detect.Result()
         res.fault = fault("")

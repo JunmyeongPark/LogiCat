@@ -27,6 +27,9 @@ confidence); shorter lying → `unknown` (partial view). No VLM yet: `classify.p
 Parameters: `color_topic`, `depth_topic`, `info_topic`, `compressed`, `frame_id` ("" = image header), `jaw_mask`
 ("" = package mask, "none" = off), `default_frames`, `frame_timeout`, `sync_slop`, `image_reliability` (colour/depth subscription: `best_effort`
 default, `reliable` for the real robot over Wi-Fi, where best-effort compressedDepth messages are lost whole),
+`image_subscription` (`always` default; `on_demand` subscribes colour/depth only while goals run and drops them
+`image_linger` s (5.0) after the last goal, so the camera sends nothing over Wi-Fi while the robot drives; the first
+goal after a drop waits for the new subscription, ~0.5-1.5 s more),
 `min_plane_inliers`,
 `min_camera_height`, `max_object_height` (0.25 m; taller clusters such as bins are not objects), `tag_size`
 (**0.10 m temporary**: measure the printed tags), `tag_ids` ([30, 31, 32]; empty = any), `save_dir` ("" = off; else

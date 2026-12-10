@@ -58,8 +58,11 @@ def start(context):
                     'config_file': str(Path(share('turtlebot3_manipulation_bringup')) / 'config' /
                                        ('d435_stereo.yaml' if arg('stereo').lower() == 'true' else 'd435.yaml')),
                     'enable_infra1': arg('stereo'), 'enable_infra2': arg('stereo'),
-                    'depth_module.infra_profile': '640,480,30',
-                    'depth_module.depth_profile': '640,480,30', 'rgb_camera.color_profile': '640,480,30',
+                    # camera_fps: 30 colour + depth frames a second (~19 Mbit/s) filled the Wi-Fi to the PC and delayed
+                    # /scan and /joint_states by ~0.5 s (HW state machine H05, maze 2026-12-10). 6 is enough for /detect.
+                    'depth_module.infra_profile': f"640,480,{arg('camera_fps')}",
+                    'depth_module.depth_profile': f"640,480,{arg('camera_fps')}",
+                    'rgb_camera.color_profile': f"640,480,{arg('camera_fps')}",
                 }.items()),
         ])
     nodes.append(Node(package='controller_manager', executable='spawner',
@@ -81,6 +84,8 @@ def generate_launch_description():
         DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock', 'isaac']),
         DeclareLaunchArgument('camera', default_value='true', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
+        DeclareLaunchArgument('camera_fps', default_value='6', choices=['6', '15', '30'],
+                              description='D435 colour/depth/infra frame rate at 640x480 (the Wi-Fi to the PC carries ~11 Mbit/s)'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('robot', default_value='team', choices=['team', 'mine'],
