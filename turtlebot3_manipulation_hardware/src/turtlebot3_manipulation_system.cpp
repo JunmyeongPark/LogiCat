@@ -107,6 +107,10 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
 
   arm_ready_positions_ = arm_pose_parameter(info_, "arm_ready_positions");
   arm_rest_positions_ = arm_pose_parameter(info_, "arm_rest_positions");
+  const auto lift_pitch = arm_pose_parameter(info_, "arm_ready_lift_pitch");
+  if (!lift_pitch.empty()) {
+    arm_ready_lift_pitch_ = lift_pitch[0];
+  }
   for (const auto * pose : {&arm_ready_positions_, &arm_rest_positions_}) {
     if (pose->empty()) {
       continue;
@@ -368,8 +372,23 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 
   // Controllers start from dxl_joint_commands_, so they hold the ready pose after this move.
   if (!arm_ready_positions_.empty()) {
-    RCLCPP_INFO(logger, "Moving arm to the ready pose");
-    if (!move_arm(arm_ready_positions_)) {
+    // With arm_ready_lift_pitch: raise joint4 to that tool pitch, move joints 1-3 with joint4 following
+    // (pitch - joint2 - joint3 is linear in the move, so the pitch stays constant), then lower joint4.
+    bool moved = true;
+    if (!std::isnan(arm_ready_lift_pitch_)) {
+      const auto & r = arm_ready_positions_;
+      const double p = arm_ready_lift_pitch_;
+      const std::vector<double> lift{
+        positions[0], positions[1], positions[2], clamp(5, p - positions[1] - positions[2])};
+      const std::vector<double> over{r[0], r[1], r[2], clamp(5, p - r[1] - r[2])};
+      RCLCPP_INFO(
+        logger, "Moving arm to the ready pose with the tool at %.1f deg (joint4 %.3f -> %.3f)",
+        p * 180.0 / M_PI, lift[3], over[3]);
+      moved = move_arm(lift) && move_arm(over);
+    } else {
+      RCLCPP_INFO(logger, "Moving arm to the ready pose");
+    }
+    if (!moved || !move_arm(arm_ready_positions_)) {
       RCLCPP_ERROR(logger, "Lost OpenCR while moving to the ready pose");
       opencr_->wheels_torque(opencr::OFF);
       opencr_->joints_torque(opencr::OFF);

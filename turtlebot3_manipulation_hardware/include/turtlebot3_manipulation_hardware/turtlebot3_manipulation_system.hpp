@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -103,6 +104,9 @@ private:
   // Optional arm poses [rad]: moved to after activation, and folded to before torque off.
   std::vector<double> arm_ready_positions_;
   std::vector<double> arm_rest_positions_;
+  // Optional tool pitch [rad, down +] = joint2 + joint3 + joint4 held while joints 1-3 go to the ready pose at
+  // startup (joint4 is raised first and lowered last). NaN = one straight move as before.
+  double arm_ready_lift_pitch_{std::numeric_limits<double>::quiet_NaN()};
 
   // Both wheel motors turn opposite to their commands (the Drive Mode reverse bit sits on the left
   // motor instead of the right). Wheel commands and encoder feedback are negated to compensate.
