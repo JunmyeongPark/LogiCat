@@ -25,7 +25,9 @@ Classes: box → `carton`; cylinder 118–145 mm → `can`; longer → `bottle`;
 confidence); shorter lying → `unknown` (partial view). No VLM yet: `classify.py` is where its probabilities go.
 
 Parameters: `color_topic`, `depth_topic`, `info_topic`, `compressed`, `frame_id` ("" = image header), `jaw_mask`
-("" = package mask, "none" = off), `default_frames`, `frame_timeout`, `sync_slop`, `min_plane_inliers`,
+("" = package mask, "none" = off), `default_frames`, `frame_timeout`, `sync_slop`, `image_reliability` (colour/depth subscription: `best_effort`
+default, `reliable` for the real robot over Wi-Fi, where best-effort compressedDepth messages are lost whole),
+`min_plane_inliers`,
 `min_camera_height`, `max_object_height` (0.25 m; taller clusters such as bins are not objects), `tag_size`
 (**0.10 m temporary**: measure the printed tags), `tag_ids` ([30, 31, 32]; empty = any), `save_dir` ("" = off; else
 each goal writes `color.jpg`, median `depth.png` (mm) and `K.txt` to `save_dir/<stamp>/` for offline regression), and
