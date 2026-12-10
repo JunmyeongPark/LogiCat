@@ -281,6 +281,7 @@ def detected_pose(shape):
 # moves from v 333 (in the closed-jaw mask) to v 266 (grid search, 2026-12-10).
 LOOK_DOWN = (-0.34, -1.03, 2.00)
 LOOK_UP_J4 = -0.25        # wrist up from the observation pose: objects cut at the top edge come down into the image
+LOOK_ASIDE = 0.25         # rad past the object (joint1 to its right): it shows left of the jaw, ~145 px off centre
 LOOK_MAX_RANGE = 0.42     # m from the joint1 axis: a second look only for objects the arm could pick (the dataset
                           # ends at 0.31 +- 0.06 m); a far one cut at the top edge was a wall box (2026-12-10)
 
@@ -305,6 +306,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
     again with the same choice (at most max_looks times). The final yaw / range use the joints of that detection."""
     import math
     choice, looks, q_home = None, 0, np.array(q4, float)   # q_home: the detection pose to come back to
+    want = None   # base_link xy of the partial object we are looking for
     while True:
         rx.depths.clear()        # every detection (also "r" after moving things) on 5 new depth frames, none from before
         t_w = time.monotonic()   # Wi-Fi can be slow to refill it
@@ -356,6 +358,15 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             score = p + (1.0 if dp == pose else 0.0)
             if best is None or score > best[0]:
                 best = (score, i, p, dp, o, base)
+        if best is None and want is not None and look is not None and looks < max_looks:
+            # still partial, or gone (behind the jaw / in its depth shadow): turn joint1 past it so it shows left of
+            # the jaw, at the detection pose
+            yaw = math.atan2(want[1], want[0] - arm_ik.J1_X) - LOOK_ASIDE
+            looks += 1
+            print(f"  not found whole after the look: joint1 {yaw:+.3f} (object to the left of the jaw), "
+                  f"looking again ({looks}/{max_looks})", flush=True)
+            q4 = look(yaw, tuple(q_home[1:]))
+            continue
         if best is None and partials and look is not None and looks < max_looks:
             p, i, base, side = max(partials, key=lambda t: t[0])   # the partial one most like the chosen class
             yaw = math.atan2(base[1], base[0] - arm_ik.J1_X)
@@ -369,6 +380,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
                 q234 = tuple(q_home[1:])
             if abs(yaw - q4[0]) > 0.03 or np.abs(np.subtract(q234, q4[1:])).max() > 0.03:
                 looks += 1
+                want = base[:2]
                 print(f"  [{i}] partial ({cls} {p:.2f}, cut {side}): joint1 {yaw:+.3f}, joints 2-4 "
                       f"{np.round(q234, 2).tolist()}, looking again ({looks}/{max_looks})", flush=True)
                 q4 = look(yaw, q234)
@@ -377,7 +389,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             print(f"no whole {cls} with probability >= {DETECT_MIN_PROB}: detecting again", flush=True)
             if looks and look is not None:        # back to the detection pose (second looks do not add up)
                 q4 = look(float(q_home[0]), tuple(q_home[1:]))
-            choice, looks = None, 0
+            choice, looks, want = None, 0, None
             continue
         _, i, p, dp, o, b = best
         yaw, rng = math.atan2(b[1], b[0] - arm_ik.J1_X), math.hypot(b[0] - arm_ik.J1_X, b[1])
