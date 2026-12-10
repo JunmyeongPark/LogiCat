@@ -138,6 +138,8 @@ private:
 
   // ROS
   rclcpp::CallbackGroup::SharedPtr clients_;
+  // Topic watch callbacks: own group so they keep stamping while /hw/reset waits for switch_controller.
+  rclcpp::CallbackGroup::SharedPtr watches_group_;
   rclcpp::Subscription<sensor_msgs::msg::BatteryState>::SharedPtr battery_sub_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr estop_sub_;
   rclcpp::Subscription<MissionState>::SharedPtr mission_sub_;

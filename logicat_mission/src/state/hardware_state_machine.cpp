@@ -62,6 +62,13 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
   }
 
   clients_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  // Without its own group a watch callback waits behind /hw/reset (up to 3 s for switch_controller): a switch
+  // slower than watch_timeout then left /scan and /joint_states stale and the reset fell back to FAULT at once
+  // (H05 '/scan silent 0.52 s', maze 2026-12-10). The battery and the emergency stop subscriptions use it too: a
+  // switch slower than battery.timeout faulted on '/battery_state silent' the same way, and an estop is taken at once.
+  watches_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  rclcpp::SubscriptionOptions watch_options;
+  watch_options.callback_group = watches_group_;
 
   // Topic watches. Best effort subscribes to both reliable and best effort publishers.
   for (const auto & item : watch_list) {
@@ -88,7 +95,7 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
         while (!battery_.empty() && (t - battery_.front().first).seconds() > battery_window_) {
           battery_.pop_front();
         }
-      });
+      }, watch_options);
   }
   estop_sub_ = create_subscription<std_msgs::msg::Empty>(
     estop_topic, 10, [this](std_msgs::msg::Empty::ConstSharedPtr) {
@@ -97,7 +104,7 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
         RCLCPP_WARN(get_logger(), "emergency stop received");
       }
       estop_ = true;
-    });
+    }, watch_options);
   mission_sub_ = create_subscription<MissionState>(
     "/mission/state", rclcpp::QoS(1).reliable().transient_local(),
     [this](MissionState::ConstSharedPtr m) {
@@ -158,13 +165,15 @@ size_t HardwareStateMachine::add_watch(
   w.drive_topic = std::find(drive_topics_.begin(), drive_topics_.end(), topic) != drive_topics_.end();
   w.last = rclcpp::Time(0, 0, get_clock()->get_clock_type());
   watches_.push_back(w);
+  rclcpp::SubscriptionOptions options;
+  options.callback_group = watches_group_;
   watches_[i].sub = create_generic_subscription(
     topic, type, rclcpp::SensorDataQoS(),
     [this, i](std::shared_ptr<const rclcpp::SerializedMessage>) {
       std::lock_guard<std::mutex> lock(mutex_);
       watches_[i].seen = true;
       watches_[i].last = now();
-    });
+    }, options);
   return i;
 }
 
