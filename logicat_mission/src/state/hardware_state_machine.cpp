@@ -15,6 +15,18 @@ using logicat_interfaces::msg::MissionEvent;
 namespace logicat_mission
 {
 
+namespace
+{
+const std::string kMissionFault = "mission unrecoverable: ";
+}  // namespace
+
+std::string fault_row(const std::vector<FaultCode> & faults)
+{
+  const bool mission = !faults.empty() && std::all_of(
+    faults.begin(), faults.end(), [](const FaultCode & f) {return f.detail.rfind(kMissionFault, 0) == 0;});
+  return mission ? "H5" : "H4";
+}
+
 HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
 : Node("hardware_state_machine", options)
 {
@@ -50,6 +62,13 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
   }
 
   clients_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  // Without its own group a watch callback waits behind /hw/reset (up to 3 s for switch_controller): a switch
+  // slower than watch_timeout then left /scan and /joint_states stale and the reset fell back to FAULT at once
+  // (H05 '/scan silent 0.52 s', maze 2026-12-10). The battery and the emergency stop subscriptions use it too: a
+  // switch slower than battery.timeout faulted on '/battery_state silent' the same way, and an estop is taken at once.
+  watches_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  rclcpp::SubscriptionOptions watch_options;
+  watch_options.callback_group = watches_group_;
 
   // Topic watches. Best effort subscribes to both reliable and best effort publishers.
   for (const auto & item : watch_list) {
@@ -76,7 +95,7 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
         while (!battery_.empty() && (t - battery_.front().first).seconds() > battery_window_) {
           battery_.pop_front();
         }
-      });
+      }, watch_options);
   }
   estop_sub_ = create_subscription<std_msgs::msg::Empty>(
     estop_topic, 10, [this](std_msgs::msg::Empty::ConstSharedPtr) {
@@ -85,7 +104,7 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
         RCLCPP_WARN(get_logger(), "emergency stop received");
       }
       estop_ = true;
-    });
+    }, watch_options);
   mission_sub_ = create_subscription<MissionState>(
     "/mission/state", rclcpp::QoS(1).reliable().transient_local(),
     [this](MissionState::ConstSharedPtr m) {
@@ -146,13 +165,15 @@ size_t HardwareStateMachine::add_watch(
   w.drive_topic = std::find(drive_topics_.begin(), drive_topics_.end(), topic) != drive_topics_.end();
   w.last = rclcpp::Time(0, 0, get_clock()->get_clock_type());
   watches_.push_back(w);
+  rclcpp::SubscriptionOptions options;
+  options.callback_group = watches_group_;
   watches_[i].sub = create_generic_subscription(
     topic, type, rclcpp::SensorDataQoS(),
     [this, i](std::shared_ptr<const rclcpp::SerializedMessage>) {
       std::lock_guard<std::mutex> lock(mutex_);
       watches_[i].seen = true;
       watches_[i].last = now();
-    });
+    }, options);
   return i;
 }
 
@@ -257,7 +278,7 @@ HardwareStateMachine::Check HardwareStateMachine::evaluate(bool for_run, bool sk
   if (for_run && mission_seen_ && mission_.state == MissionState::FAULT && !mission_.recoverable &&
     !mission_.fault.code.empty())
   {
-    c.faults.push_back(make_fault(mission_.fault.code, "mission unrecoverable: " + mission_.fault.detail));
+    c.faults.push_back(make_fault(mission_.fault.code, kMissionFault + mission_.fault.detail));
   }
   return c;
 }
@@ -287,6 +308,24 @@ void HardwareStateMachine::tick()
   std::lock_guard<std::mutex> lock(mutex_);
   auto c = evaluate(state_ == HwState::RUN, state_ == HwState::FAULT);
   warnings_ = c.warnings;
+  // What /hw/start (IDLE) or /hw/reset (FAULT, the same check as above) would refuse for, besides faults:
+  // monitors without data yet and, in IDLE, the start-only checks. Shown so the H1-H7 check sees it before H2.
+  auto blocked = c.not_ready;
+  if (state_ == HwState::IDLE) {
+    const auto start = evaluate(true, false);
+    blocked = start.not_ready;
+    for (const auto & f : start.faults) {
+      const bool idle_fault = std::any_of(
+        c.faults.begin(), c.faults.end(),
+        [&f](const FaultCode & g) {return g.code == f.code && g.detail == f.detail;});
+      if (!idle_fault) {
+        blocked.push_back(f.code + " " + f.detail);
+      }
+    }
+  }
+  for (const auto & b : blocked) {
+    warnings_.push_back(kNotReadyPrefix + b);
+  }
   if (state_ != HwState::FAULT && !c.faults.empty()) {
     enter_fault(c.faults);  // H4 (monitor violation in IDLE/RUN), H5 (mission unrecoverable in RUN)
   } else if (state_ == HwState::FAULT) {
@@ -338,7 +377,7 @@ void HardwareStateMachine::enter_fault(const std::vector<FaultCode> & faults)
     RCLCPP_ERROR(get_logger(), "switch_controller service not available, wheels not stopped by this node");
   }
   RCLCPP_ERROR(get_logger(), "%s -> FAULT: %s", hw_state_name(from), join(describe(faults_)).c_str());
-  publish_event(from, faults.front(), "monitor: " + join(describe(faults)));
+  publish_event(from, faults.front(), fault_row(faults), "monitor: " + join(describe(faults)));
   publish_state(true);
 }
 
@@ -356,10 +395,10 @@ void HardwareStateMachine::on_start(std_srvs::srv::Trigger::Response & r)
     reasons.insert(reasons.end(), c.not_ready.begin(), c.not_ready.end());
     r.success = false;
     r.message = "start refused: " + join(reasons);
-    RCLCPP_WARN(get_logger(), "%s", r.message.c_str());
+    refuse("H2", c.faults, r.message);
     return;
   }
-  set_state(HwState::RUN, "/hw/start");  // H1
+  set_state(HwState::RUN, "H1", "/hw/start");
   r.success = true;
   r.message = "RUN";
 }
@@ -372,7 +411,7 @@ void HardwareStateMachine::on_stop(std_srvs::srv::Trigger::Response & r)
     r.message = std::string("not RUN (") + hw_state_name(state_) + ")";
     return;
   }
-  set_state(HwState::IDLE, "/hw/stop");  // H3
+  set_state(HwState::IDLE, "H3", "/hw/stop");
   r.success = true;
   r.message = "IDLE";
 }
@@ -394,13 +433,14 @@ void HardwareStateMachine::on_reset(std_srvs::srv::Trigger::Response & r)
     reasons.insert(reasons.end(), c.not_ready.begin(), c.not_ready.end());
     r.success = false;
     r.message = "reset refused: " + join(reasons);
-    RCLCPP_WARN(get_logger(), "%s", r.message.c_str());
+    refuse("H7", c.faults, r.message);
     return;
   }
   if (!switch_client_->service_is_ready()) {
     estop_ = estop;
     r.success = false;
     r.message = "reset refused: switch_controller service not available";
+    refuse("H7", {}, r.message);
     return;
   }
   // H6: re-activate the drive controller, then IDLE.
@@ -417,7 +457,7 @@ void HardwareStateMachine::on_reset(std_srvs::srv::Trigger::Response & r)
     r.success = false;
     r.message = "reset refused: could not activate " + drive_controller_ +
       (answered ? ": " + future.get()->message : std::string(" (no answer)"));
-    RCLCPP_ERROR(get_logger(), "%s", r.message.c_str());
+    refuse("H7", {}, r.message);
     return;
   }
   // The switch succeeded: update the cached controller list now instead of waiting for the next poll,
@@ -430,18 +470,25 @@ void HardwareStateMachine::on_reset(std_srvs::srv::Trigger::Response & r)
     }
   }
   faults_.clear();
-  set_state(HwState::IDLE, "/hw/reset");
+  set_state(HwState::IDLE, "H6", "/hw/reset");
   r.success = true;
   r.message = "IDLE";
 }
 
-void HardwareStateMachine::set_state(uint8_t s, const std::string & reason)
+void HardwareStateMachine::set_state(uint8_t s, const std::string & row, const std::string & reason)
 {
   const auto from = state_;
   state_ = s;
-  RCLCPP_INFO(get_logger(), "%s -> %s (%s)", hw_state_name(from), hw_state_name(s), reason.c_str());
-  publish_event(from, FaultCode(), reason);
+  RCLCPP_INFO(get_logger(), "%s -> %s [%s] (%s)", hw_state_name(from), hw_state_name(s), row.c_str(), reason.c_str());
+  publish_event(from, FaultCode(), row, reason);
   publish_state(true);
+}
+
+void HardwareStateMachine::refuse(
+  const std::string & row, const std::vector<FaultCode> & faults, const std::string & message)
+{
+  RCLCPP_WARN(get_logger(), "%s", message.c_str());
+  publish_event(state_, faults.empty() ? FaultCode() : faults.front(), row, message);
 }
 
 std::string HardwareStateMachine::state_line() const
@@ -457,14 +504,15 @@ std::string HardwareStateMachine::state_line() const
   return o.str();
 }
 
-void HardwareStateMachine::publish_event(uint8_t from, const FaultCode & f, const std::string & reason)
+void HardwareStateMachine::publish_event(
+  uint8_t from, const FaultCode & f, const std::string & row, const std::string & reason)
 {
   MissionEvent e;
   e.header.stamp = now();
   e.machine = MissionEvent::MACHINE_HARDWARE;
   e.from_state = from;
   e.to_state = state_;
-  e.reason = reason;
+  e.reason = row + ": " + reason;
   e.fault = f;
   e.state_line = state_line();
   event_pub_->publish(e);

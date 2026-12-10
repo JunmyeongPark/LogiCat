@@ -3,10 +3,20 @@
 #include <algorithm>
 #include <cmath>
 
+#include "logicat_interfaces/msg/floor_object.hpp"
 #include "logicat_mission/tasks/floor_geometry.hpp"
 
 namespace logicat_mission
 {
+
+namespace
+{
+// perception.plane_*: read by Search and Pick on the same node, declared once.
+double shared_param(rclcpp::Node & node, const std::string & name, double def)
+{
+  return node.has_parameter(name) ? node.get_parameter(name).as_double() : node.declare_parameter(name, def);
+}
+}  // namespace
 
 namespace
 {
@@ -20,15 +30,19 @@ std::vector<double> degrees_param(rclcpp::Node & node, const std::string & name,
 }
 }  // namespace
 
-Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets)
-: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets),
-  detect_(node, node.declare_parameter("perception.detect_action", std::string("/detect")))
+Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+  PlanningIO & io)
+: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets), io_(io)
 {
   angles_ = degrees_param(node_, "search.joint1_angles_deg", {-60.0, -30.0, 0.0, 30.0, 60.0});
   narrow_angles_ = degrees_param(node_, "search.narrow_angles_deg", {-15.0, 0.0, 15.0});
   bin_angles_ = degrees_param(node_, "search.bin_look_angles_deg", {-30.0, 0.0, 30.0});
   settle_ = node_.declare_parameter("search.settle", settle_);
   frames_ = static_cast<int>(node_.declare_parameter("search.frames", static_cast<int64_t>(frames_)));
+  plane_limits_.max_tilt =
+    shared_param(node_, "perception.plane_max_tilt_deg", plane_limits_.max_tilt * 180.0 / M_PI) * M_PI / 180.0;
+  plane_limits_.max_height_error =
+    shared_param(node_, "perception.plane_max_height_error", plane_limits_.max_height_error);
 }
 
 void Search::start(uint64_t request_id, bool detect_bins, ScanMode mode)
@@ -65,10 +79,8 @@ void Search::cancel()
     arm_.cancel();
   }
   running_ = false;
-  detect_.cancel();
-  if (settle_timer_) {
-    settle_timer_->cancel();
-  }
+  io_.cancel_detect(detect_token_);
+  io_.cancel_after(settle_token_);
 }
 
 void Search::next_step()
@@ -76,7 +88,7 @@ void Search::next_step()
   const uint64_t id = request_id_;
   if (step_ >= plan_.size()) {
     // Back to the drive pose before reporting; the next state drives.
-    arm_.move(arm_.drive_pose(), [this, id](bool ok, const std::string & why) {
+    arm_.to_pose("drive", [this, id](bool ok, const std::string & why) {
         if (id != request_id_ || !running_) {
           return;
         }
@@ -93,12 +105,8 @@ void Search::next_step()
         error("arm to observation pose: " + why);
         return;
       }
-      if (settle_timer_) {
-        settle_timer_->cancel();
-      }
-      settle_timer_ = node_.create_wall_timer(
-        std::chrono::duration<double>(settle_), [this, id]() {
-          settle_timer_->cancel();
+      io_.cancel_after(settle_token_);
+      settle_token_ = io_.after(settle_, [this, id]() {
           if (id == request_id_ && running_) {
             detect();
           }
@@ -117,7 +125,7 @@ void Search::detect()
   g.detect_bins = detect_bins_;
   g.frames = static_cast<uint8_t>(frames_);
   const uint64_t id = request_id_;
-  detect_.send(
+  detect_token_ = io_.detect(
     g,
     [this, id](const ActionCall<Detect>::Result & r) {
       if (id != request_id_ || !running_) {
@@ -159,8 +167,21 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
       view_cb_(*tf, view);
     }
     const auto robot = robot_.pose();
+    const auto pc = check_floor_plane(r.floor_plane, *tf, plane_limits_.max_tilt, plane_limits_.max_height_error);
+    const bool plane_ok = plane_limits_.max_tilt <= 0.0 || pc.ok;
+    if (!plane_ok) {
+      // The fit took something else for the floor (a bin's wall or floor in the bin-look view): the objects were cut
+      // against that plane, drop them; AprilTags go to the map by TF.
+      RCLCPP_WARN(node_.get_logger(), "floor plane %.0f deg / %.2f m off TF: tags placed by TF, the objects of this "
+        "view dropped", pc.tilt * 180.0 / M_PI, pc.height_error);
+    }
+    int wall_unknowns = 0;
     for (const auto & d : r.detections) {
-      const auto p = floor_to_map(d.position, d.yaw, r.floor_plane, *tf);
+      if (!plane_ok && d.object_class != "bin_tag") {
+        continue;
+      }
+      const auto p = plane_ok ? floor_to_map(d.position, d.yaw, r.floor_plane, *tf) :
+        std::optional<FloorPoint>(tf_to_map(d.position, d.yaw, *tf));
       if (!p) {
         continue;
       }
@@ -179,6 +200,10 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
         }
         continue;
       }
+      if (d.object_class == logicat_interfaces::msg::FloorObject::CLASS_UNKNOWN && wall_check_ && wall_check_(p->x, p->y)) {
+        ++wall_unknowns;   // the foot of a wall or box
+        continue;
+      }
       Sighting s;
       s.object_class = d.object_class;
       s.posture = d.posture;
@@ -193,6 +218,9 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
       if (std::find(found_.begin(), found_.end(), d.object_class) == found_.end()) {
         found_.push_back(d.object_class);
       }
+    }
+    if (wall_unknowns > 0) {
+      RCLCPP_INFO(node_.get_logger(), "%d unknown object(s) at a wall or box not recorded", wall_unknowns);
     }
     return true;
   }

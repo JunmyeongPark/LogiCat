@@ -15,7 +15,7 @@ moved from `tools/floor_objects.py`, `tools/shape_fit.py`) → class by shape an
 
 | Result | Meaning |
 |---|---|
-| `fault H03` | fewer than `frames` pairs (or no camera_info) within `frame_timeout` |
+| `fault H03` | fewer than `frames` pairs (or no camera_info) within `frame_timeout` (default 0 = wait until they come; then H03 only when the goal is canceled) |
 | `fault F12`, `floor_valid false` | too few depth points, plane inliers < `min_plane_inliers`, camera < `min_camera_height` above it |
 | `floor_plane` | n·p + d = 0, camera optical frame, n toward the camera (d = camera height) |
 | object `yaw` | long axis on the floor, CCW from the camera forward direction, folded to (-90°, 90°]; 0 when standing |
@@ -25,7 +25,12 @@ Classes: box → `carton`; cylinder 118–145 mm → `can`; longer → `bottle`;
 confidence); shorter lying → `unknown` (partial view). No VLM yet: `classify.py` is where its probabilities go.
 
 Parameters: `color_topic`, `depth_topic`, `info_topic`, `compressed`, `frame_id` ("" = image header), `jaw_mask`
-("" = package mask, "none" = off), `default_frames`, `frame_timeout`, `sync_slop`, `min_plane_inliers`,
+("" = package mask, "none" = off), `default_frames`, `frame_timeout`, `sync_slop`, `image_reliability` (colour/depth subscription: `best_effort`
+default, `reliable` for the real robot over Wi-Fi, where best-effort compressedDepth messages are lost whole),
+`image_subscription` (`always` default; `on_demand` subscribes colour/depth only while goals run and drops them
+`image_linger` s (5.0) after the last goal, so the camera sends nothing over Wi-Fi while the robot drives; the first
+goal after a drop waits for the new subscription, ~0.5-1.5 s more),
+`min_plane_inliers`,
 `min_camera_height`, `max_object_height` (0.25 m; taller clusters such as bins are not objects), `tag_size`
 (**0.10 m temporary**: measure the printed tags), `tag_ids` ([30, 31, 32]; empty = any), `save_dir` ("" = off; else
 each goal writes `color.jpg`, median `depth.png` (mm) and `K.txt` to `save_dir/<stamp>/` for offline regression), and

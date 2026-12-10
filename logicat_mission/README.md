@@ -14,8 +14,9 @@ LogiCat의 상태 기계와 planning master입니다. 미로 바닥의 물체 3�
 Planning Master                planning_master 노드
    ├ target_planner   다음 목표, 접근 자세, 물체·재활용함 목록
    ├ coverage         카메라로 본 바닥 지도(/coverage)와 frontier 목표
-   ├ path_planner     전진 경로(Nav2) / 후진은 path_tracker가 BackUp으로
-   ├ path_tracker     Nav2 FollowPath에 주행 모드 전달, 막힘 감지
+   ├ grid             map + LiDAR + camera 층, 주행용·회전용 패딩(실측할 값)
+   ├ path_planner     주행 격자 위 8방향 A*
+   ├ path_tracker     control 창구: TrackGoal / TrackStatus, 주행 중 재검사, 막힘 감지
    ├ search           팔 회전 스캔 + 물체 검출
    ├ pick             집기 가능 검사 → 집기
    └ place            놓기 가능 검사 → 놓기
@@ -88,6 +89,8 @@ ros2 topic pub --once /estop std_msgs/msg/Empty      # 비상 정지 (H07, 리�
 ros2 topic echo /hw/state                            # 하드웨어 상태, 고장 목록, 배터리
 ros2 topic echo /mission/state                       # 미션 상태와 상태 줄
 ros2 topic echo /mission/events                      # 상태 전이 기록 (두 상태 기계 모두)
+ros2 topic echo /mission/objects                     # 물건 목록 (FloorObjectArray: 종류·위치·status DETECTED/CONFIRMED/PICKED/PLACED/UNREACHABLE)
+ros2 topic echo /mission/bins                        # 함 목록 (RecycleBinArray: 배열 순서 = 함 번호, 재질·source·tag_id, checked)
 ```
 
 ## 노드 입출력
@@ -95,7 +98,7 @@ ros2 topic echo /mission/events                      # 상태 전이 기록 (두
 | 노드 | 받는 것 | 내는 것 | 서비스 |
 |---|---|---|---|
 | `hardware_state_machine` | 감시 토픽(`/scan`, `/odom`, `/joint_states`), `/battery_state`, `/estop`, `/mission/state`, TF `map → odom`, controller_manager 목록 | `/hw/state`(transient local), `/mission/events` | `/hw/start`, `/hw/stop`, `/hw/reset` |
-| `planning_master` | `/hw/state`, `/odom`, `/joint_states`, `/scan`, TF `map → base_link`·카메라, `/cmd_vel_nav`·`/cmd_vel`(막힘 감지) | `/mission/state`(transient local), `/mission/events`, `/floor_objects/obstacles` | `/mission/reset` |
+| `planning_master` | `/hw/state`, `/odom`, `/joint_states`, `/scan`, TF `map → base_link`·카메라, `/cmd_vel_nav`·`/cmd_vel`(막힘 감지) | `/mission/state`(transient local), `/mission/events`, `/mission/objects`·`/mission/bins`(transient local, 바뀔 때만), `/floor_objects/obstacles` | `/mission/reset` |
 
 `planning_master`가 부르는 action·서비스:
 - Nav2: `/compute_path_to_pose`, `/is_path_valid`, `/follow_path`, `/backup`, `/spin`

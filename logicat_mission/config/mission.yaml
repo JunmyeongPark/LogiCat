@@ -31,11 +31,10 @@ hardware_state_machine:
       timeout: 1.0
       mission_states: [1, 4, 5]      # MissionState SEARCH, PICK, PLACE
     estop_topic: /estop              # std_msgs/Empty
-    # FAULT cancels every goal of these action servers (missing servers are skipped).
-    cancel_actions: [/navigate_to_pose, /navigate_through_poses, /follow_path, /compute_path_to_pose,
-                     /backup, /spin, /drive_on_heading,
-                     /arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory,
-                     /detect, /execute_pick, /execute_place]
+    # FAULT cancels every goal of these action servers (missing servers are skipped). The base: planning sends
+    # TrackGoal STOP on FAULT and control_master stops on /estop itself (no Nav2 since 2026-12-09).
+    cancel_actions: [/arm_controller/follow_joint_trajectory, /gripper_controller/follow_joint_trajectory,
+                     /detect]
 
 planning_master:
   ros__parameters:
@@ -56,19 +55,38 @@ planning_master:
       bin_view_retries: 1    # F30 policy (b, 2026-12-07): tags still unread (S14) or a configured bin not confirmed at
                              # the place check (L2): one more look from farther with the full scan (S17, L10), then F30
       place_retries: 1       # executor F30 at a bin: one more approach direction per held object (L11), then F30 (L12)
-    timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]
-      search: 60.0
-      plan: 2.0
-      unstick: 25.0          # up to two Nav2 Spin tries, then the plan request
-      track_min: 30.0        # track: max(track_min, track_factor * path length / track_speed)
-      track_factor: 3.0
+    timeouts:                # docs 9.4, from sending the request (rule 9.2.2-6) [s]. 0 = no limit.
+                             # 2026-12-09 plan: no timeouts for now. Old values in brackets.
+      search: 0.0            # [60]
+      plan: 0.0              # [2]
+      unstick: 0.0           # [25]
+      track_min: 0.0         # [30] track: max(track_min, track_factor * path length / track_speed)
+      track_factor: 0.0      # [3]
       track_speed: 0.08
-      retreat: 20.0
-      pick: 45.0             # still wait + re-observation + executor + carry pose
-      place: 40.0
-      recovery: 20.0
-      turn: 20.0             # X1: turn around before the floor put-down
-      clear_move: 20.0       # straight move for room to turn (turn_clearance), before a plan or a put-down
+      retreat: 0.0           # [20]
+      pick: 0.0              # [45] still wait + re-observation + arm pick + carry pose
+      place: 0.0             # [40]
+      recovery: 0.0          # [20]
+      turn: 0.0              # [20] X1: turn around before the floor put-down
+      clear_move: 0.0        # [20] straight move for room to turn (turn_clearance), before a plan or a put-down
+    topics:                  # planning_master owns every subscription and publisher (master rule)
+      odom: /odom
+      joint_states: /joint_states
+      scan: /scan_filtered   # localization's scan_self_filter (LiDAR layer of the grid)
+      cmd_vel: /cmd_vel      # after collision_monitor (stuck check)
+      track_goal: /track/goal
+      track_status: /track/status
+      arm_goal: /arm/goal
+      arm_status: /arm/status
+    grid:                    # planning grid: map + LiDAR + camera layers (plan 5-2)
+      resolution: 0.03       # m (D1: 2-3 cm)
+      occupied_from: 65      # map value >= this: wall
+      unknown_is_obstacle: false
+      drive_padding: 0.19    # m, MEASURE (plan S0): body half width 0.158 + margin. A* and the re-check
+      rotate_padding: 0.28   # m, MEASURE (plan S0): farthest corner from the wheel axle 0.263 + margin
+      clear_passes: 3        # D2: a LiDAR cell is cleared after 3 beams passed through it (LiDAR 10 Hz)
+      scan_max_range: 3.0
+      topic: /planning_grid  # debug view (100 obstacle, 70 drive padding, 30 rotate padding)
     frames:
       map: map
       base: base_link
@@ -79,8 +97,10 @@ planning_master:
                                                    # D16 (user, 2026-12-07): footprint kept (nav2.yaml); measure the held object's front edge in
                                                    # this pose on the robot: beyond +0.100 m, pull the pose in or widen the footprint front
       bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
-      speed: 0.6             # rad/s of the joint that moves most
-      min_duration: 1.0
+      travel_tolerance: 0.10                       # rad: before the base moves (PATH_PLANNING) any joint farther from the drive
+                                                   # (carry when holding) pose sends the arm there first (issue #29, failed pick)
+      # Moving the arm (speed, IK, trajectories) is control's job: logicat_control/config/control.yaml.
+      # The poses stay here for coverage (observation pose geometry) and must match control.yaml.
     grip:                    # gripper_left_joint [m], real command range -0.003 .. 0.0225 (ros2_control xacro)
       joint: gripper_left_joint
       closed: -0.003         # lower limit = fully closed, pad gap 18.6 mm (was -0.010 before 12-02)
@@ -89,15 +109,23 @@ planning_master:
                              # (gap 18.6 + 45.6 mm per 0.0255). Measure on the real objects (12-07, not measured)
       lost_time: 0.5         # empty this long while carrying -> grip.lost (G2)
     perception:
-      detect_action: /detect                       # PC perception (logicat_interfaces/Detect)
+      detect_action: /detect                       # PC perception (logicat_interfaces/Detect), one client in planning_master
+      server_wait: 0.0                             # s to wait for the server, 0 = as long as it takes
+      # The fitted floor plane (Detect.floor_plane) is checked against TF before use (issue 2026-12-10: in the bin-look
+      # view the fit took the bin wall for the floor, tag 32 landed 0.24 m behind the robot). Off by more than this:
+      # the objects of that view are dropped, AprilTags go to the map by TF. 0 = no check (a robot whose wrist-camera
+      # FK is still off by the old 41 deg must use 0: there the plane is right and TF is not).
+      plane_max_tilt_deg: 12.0
+      plane_max_height_error: 0.06                 # m, plane distance vs TF camera height
     search:
+      unknown_wall_margin: 0.0  # m: an "unknown" sighting with a map wall or LiDAR obstacle (box) this close is not
+                                # recorded (the foot of the wall or box; real maze 2026-12-10). 0 = record everything
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
       bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
       settle: 0.5            # s after each arm step before Detect
       frames: 0              # depth frames per Detect, 0 = server default
     pick:
-      action: /execute_pick                        # SmolVLA or IK executor (PC)
       reach_x_min: 0.13      # object ahead of the wheel axle [m] (base_link)
       reach_x_max: 0.20
       reach_y: 0.05
@@ -105,17 +133,10 @@ planning_master:
       still_linear: 0.005    # base still: /odom below these for still_time
       still_angular: 0.01
       still_time: 0.5
-      still_timeout: 5.0
+      still_timeout: 0.0     # [5] 0 = wait as long as it takes
       observe_joint1_deg: 0.0
       grasp_height_ratio: 0.7                      # grasp at this fraction of the object height (VLA plan D8)
-      executor_timeout: 0.0                        # 0 = executor default
-      goal_current:                                # raw DYNAMIXEL units (VLA plan A1)
-        can: 90
-        bottle: 90
-        carton: 60
     place:
-      action: /execute_place
-      executor_timeout: 0.0
       floor_x: 0.16          # X1: put the held object down this far ahead (after turning around)
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
@@ -143,9 +164,8 @@ planning_master:
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
       block_detour: 0.3      # m: or a recorded object this little off the straight way to the goal (P9, X1)
-      route_pick_detour: 0.5 # m: with every class seen, pick an object only if it is at most this off the way (S12)
+      route_pick_detour: 0.5 # m: legacy; route phase no longer picks objects (PR #18)
       # home_pose: [x, y, yaw_deg]                   # default: robot pose at the first start (keep for the maze)
-      obstacles_topic: "/floor_objects/obstacles"  # other objects as PointCloud2 for the Nav2 obstacle layers
       # An object that may have moved (docs/coverage-invalidation-design.md 3): the floor within this circle counts as
       # not seen again (/coverage -1), so the camera looks there again. Provisional values, tune in sim / on the robot.
       lost_radius_pick: 0.25     # C3: around its record (not found when looked at again before the grasp)
@@ -202,38 +222,20 @@ planning_master:
       # in) when it is at most this long and clear of walls, boxes and recorded objects (0 = off, 2026-12-07).
       straight_approach_max: 0.8
 
-    # Names below must match turtlebot3_manipulation_bringup/config/nav2.yaml (docs 4.7). nav2.yaml is
-    # changed on the planning/path-planner branch; change both together.
-    path_planner:
-      compute_path_action: "/compute_path_to_pose"
-      planner_id: "GridBased"              # keep this id when the plugin becomes Smac State Lattice
-      is_path_valid_service: "/is_path_valid"
+    path_planner:                          # 8-direction A* on the drive grid (plan 5-3)
       approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
-      footprint_skip_start: 0.10           # footprint check from this far along the path (start = where the robot stands)
-    path_tracker:
-      follow_path_action: "/follow_path"
-      backup_action: "/backup"
-      spin_action: "/spin"                 # unstick (K6, P6)
-      drive_on_heading_action: "/drive_on_heading"   # forward for room to turn (turn_clearance)
-      normal:                              # viewpoints, most of the way to objects and bins
-        controller_id: "FollowPath"
-        goal_checker_id: "general_goal_checker"
-        progress_checker_id: "progress_checker"
-      approach:                            # last approach_distance before an object or bin
-        controller_id: "Approach"
-        goal_checker_id: "precise_goal_checker"
-        progress_checker_id: "approach_progress_checker"
-      approach_distance: 0.30
+      footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
+      start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
+    path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
+      precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
+      approach_distance: 0.30              # control drives the last 0.30 m in APPROACH (0.02 m / 0.05 rad)
       retreat_distance: 0.20
-      retreat_speed: 0.05                  # behavior_server backup.minimum_speed must be <= this
-      unstick_angle: 0.6                   # rad, toward the freer side, the other side if Spin refuses
-      clear_speed: 0.10                    # m/s forward for room to turn (>= behavior_server drive_on_heading.minimum_speed)
+      unstick_angle: 0.6                   # rad, toward the freer side, the other side if the spin fails
+      response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off
       stuck:
-        command_topic: "/cmd_vel_nav"      # controller_server output
-        output_topic: "/cmd_vel"           # after velocity_smoother and collision_monitor
-        stamped: true                      # Nav2 enable_stamped_cmd_vel (Lyrical default)
-        time: 2.0
-      recheck:                             # path re-check while driving in NORMAL mode (K14)
+        time: 2.0                          # control commands motion, /cmd_vel after collision_monitor stays zero
+      recheck:                             # path re-check on the drive grid while driving in NORMAL mode (K14)
         period: 0.5                        # s, 0 = off
-        confirm: 2                         # invalid answers in a row before stopping
+        confirm: 2                         # blocked answers in a row before stopping
         lookahead: -1.0                    # m of path ahead, -1 = to the goal
+        skip: 0.10                         # m ahead of the pose nearest the robot

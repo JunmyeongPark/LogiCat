@@ -1,5 +1,5 @@
 # Maze values for the real mission (real.launch.py maze:=<copy of this file>). Decided on the maze map
-# (Cartographer map, origin = robot pose when Cartographer started). Copy, fill in, uncomment.
+# (the map the Pi localization loads: MAP in yawcomp_localization_kit/config/my_robot.env, map frame). Copy, fill in, uncomment.
 # An empty list [] has no type in ROS parameters (the node would not start): leave a key commented until it has values.
 planning_master:
   ros__parameters:

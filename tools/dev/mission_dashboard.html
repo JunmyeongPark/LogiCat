@@ -165,15 +165,16 @@ tr.fault td.tr{color:var(--crit);font-weight:700}
       <dt>배터리</dt><dd id="hw-batt">–</dd>
       <dt>활성 fault</dt><dd id="hw-faults">–</dd>
       <dt>경고</dt><dd id="hw-warn">–</dd>
+      <dt>준비 안 됨</dt><dd id="hw-notready">–</dd>
     </dl>
     <div class="btnrow">
       <button class="go" data-svc="/hw/start">▶ 시작 /hw/start</button>
       <button data-svc="/hw/reset">↺ 고장·비상 정지 풀기 /hw/reset</button>
     </div>
-    <div class="help">시작이 거부되면(H2) 이유가 아래 결과와 전이 기록에 나옵니다. 준비 안 된 항목(토픽 아직 없음 등)은 거부 이유로만 보입니다.</div>
+    <div class="help">"준비 안 됨"은 지금 /hw/start(IDLE)나 /hw/reset(FAULT)을 부르면 거부(H2·H7)될 이유입니다: 아직 데이터가 없는 감시 항목과, IDLE에서 시작할 때만 보는 항목(map → odom 등)의 위반. 거부되면 이유가 아래 결과와 전이 기록에도 나옵니다.</div>
     <h2 style="margin-top:10px">H1–H7 점검 <span class="sub">상위 전이, 지나간 횟수</span></h2>
     <div class="chips" id="hw-rows"></div>
-    <div class="help">H2·H7(거부)은 이벤트가 없어 hardware_state_machine의 /rosout 로그로 셉니다.</div>
+    <div class="help">H1–H7은 /mission/events 이유 앞의 행 ID로 셉니다. H2·H7(거부)도 상태가 그대로인 이벤트로 옵니다. 2026-12-09 전 미션 빌드면 상태와 /rosout 로그로 셉니다.</div>
   </section>
 
   <!-- mission (lower) state machine -->
@@ -216,7 +217,7 @@ tr.fault td.tr{color:var(--crit);font-weight:700}
   <section class="card c5">
     <h2>가짜 세계 미검증 경로 <span class="sub">가짜 세계 회귀(14번)에서 한 번도 안 나온 경로. 실물에서 나오는지 봅니다</span></h2>
     <div class="keygrid" id="keys"></div>
-    <h2 style="margin-top:10px">그 밖의 동작 로그 <span class="sub">planning_master /rosout</span></h2>
+    <h2 style="margin-top:10px">그 밖의 동작 <span class="sub">/mission/events "act/…" (옛 빌드는 planning_master /rosout)</span></h2>
     <div class="keygrid" id="keys2"></div>
   </section>
 
@@ -468,7 +469,7 @@ function renderHw() {
   if (!h) {
     pill.className = 'pill none';
     pill.textContent = snap.publishers['/hw/state'] ? '받는 중…' : 'hardware_state_machine 없음';
-    $('#hw-batt').textContent = $('#hw-faults').textContent = $('#hw-warn').textContent = '–';
+    $('#hw-batt').textContent = $('#hw-faults').textContent = $('#hw-warn').textContent = $('#hw-notready').textContent = '–';
     return;
   }
   const icon = {IDLE: '⏸', RUN: '▶', FAULT: '⚠'}[h.state] || '';
@@ -479,6 +480,10 @@ function renderHw() {
     ? `<ul class="list">${h.faults.map(f => `<li class="st-crit">⚠ ${esc(faultText(f))}</li>`).join('')}</ul>` : '<span class="st-good">✓ 없음</span>';
   $('#hw-warn').innerHTML = h.warnings.length
     ? `<ul class="list">${h.warnings.map(w => `<li>△ ${esc(w)}</li>`).join('')}</ul>` : '<span class="muted">없음</span>';
+  const nr = h.not_ready || [];
+  $('#hw-notready').innerHTML = nr.length
+    ? `<ul class="list">${nr.map(w => `<li>○ ${esc(w)}</li>`).join('')}</ul>`
+    : `<span class="st-good">✓ 없음</span>`;
 }
 
 function renderMission() {

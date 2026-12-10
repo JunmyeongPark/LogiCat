@@ -81,6 +81,8 @@ std::optional<Transition> MissionStateMachine::to_bin_or_search(const std::strin
   return go(MissionState::SEARCH, row, reason + ", bin unknown: search for bins");
 }
 
+// The row that decided without a scan (W3, K4, C9, R1, L3, P3, ...) labels an S1 / S2 outcome, as
+// next_object_or_search does with scans at stops; S3 and S5 / S6 keep their own rows.
 std::optional<Transition> MissionStateMachine::decide(const std::string & row)
 {
   update_phase();
@@ -90,8 +92,7 @@ std::optional<Transition> MissionStateMachine::decide(const std::string & row)
       return unclear_object(u, "S3");
     }
   }
-  (void)row;
-  return usable_target_or_viewpoint("S1");
+  return usable_target_or_viewpoint(row);
 }
 
 std::optional<Transition> MissionStateMachine::next_object_or_search(
@@ -171,6 +172,14 @@ std::optional<Transition> MissionStateMachine::bin_view_retry_or_f30(const std::
         reason + ", look at bin " + std::to_string(check.target_id - kBinCheck) + " once more from farther");
     }
   }
+  // S18 (user 2026-12-10): two tags read, the last bin front out of reach: its material is the one left, go on.
+  if (q_.infer_missing_bin()) {
+    ctx_.bin_view_tries = 0;
+    ctx_.bin_view_retries = 0;
+    ctx_.bin_view_wide = false;
+    ctx_.search_bins = false;
+    return usable_target_or_viewpoint("S18");
+  }
   return fault(FaultCode::F30_CANNOT_PLACE, reason, row, false);
 }
 
@@ -200,9 +209,11 @@ std::optional<Transition> MissionStateMachine::explore_or_home(const std::string
   return go(MissionState::DONE, row, reason + ", done");
 }
 
-// After a scan: S1 / S2 if there is something to do, else S5 / S6.
+// After a scan (row "S1"): S1 / S2 if there is something to do, else S5 / S6. Another row (S4, or one that decided
+// without a scan, see decide()) labels the S1 / S2 outcome itself.
 std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const std::string & row)
 {
+  const bool after_scan = row == "S1";
   update_phase();
   if (q_.bins_confirmed()) {
     ctx_.bin_view_retries = 0;
@@ -232,12 +243,12 @@ std::optional<Transition> MissionStateMachine::usable_target_or_viewpoint(const 
       ctx_.phase = Phase::Deliver;
     }
     set_task(q_.next_object_task());
-    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S1", "object to pick");
+    return go(MissionState::PATH_PLANNING, after_scan ? "S1" : row, "object to pick");
   }
   if (ctx_.holding && q_.knows_bin_for_held_object()) {
     set_task(q_.bin_task());
     ctx_.search_bins = false;
-    return go(MissionState::PATH_PLANNING, row == "S4" ? row : "S2", "bin for the held object");
+    return go(MissionState::PATH_PLANNING, after_scan ? "S2" : row, "bin for the held object");
   }
   return next_viewpoint_or_done(q_.viewpoints_left(ctx_.viewpoint_index) ? "S5" : "S6", "nothing usable here");
 }
@@ -427,6 +438,7 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
   ctx_.recoverable = true;
   ctx_.dropping = false;  // a put-down stopped by G1: the gripper is measured again below (D7)
   ctx_.swap_target = -1;
+  const bool first_start = !ctx_.started;
   if (!ctx_.started) {
     ctx_.started = true;
     q_.remember_home();
@@ -439,6 +451,9 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
     return to_bin_or_search("W2", "resume holding an object");
   }
   ctx_.holding = false;  // W3
+  if (!limits_.scan_at_stops && limits_.scan_at_start && first_start) {
+    return go(MissionState::SEARCH, "W3", "start: scan in place");
+  }
   if (!limits_.scan_at_stops) {
     auto t = decide("W3");
     if (t) {
@@ -729,6 +744,13 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
     ctx_.holding = false;
     q_.mark_placed(ctx_.held_object_id);
     ++ctx_.objects_placed;
+    if (!q_.bins_confirmed()) {
+      // Bin tags still unread (route phase, a P9 / X1 object): one object fewer on the floor may have opened a bin
+      // front that was cut off, so the bin fronts get their looks again (bounded: one reset per placed object).
+      ctx_.bin_view_tries = 0;
+      ctx_.bin_view_retries = 0;
+      q_.retry_bin_checks();
+    }
     const bool done = ctx_.objects_placed >= ctx_.objects_goal;
     ctx_.after_retreat = done ? AfterRetreat::Done : AfterRetreat::Next;   // no retreat (2026-12-09), same next step
     return after_retreat(done ? "L4" : "L3", "placed");

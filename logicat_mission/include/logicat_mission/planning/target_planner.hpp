@@ -17,7 +17,6 @@
 #include "logicat_mission/state/mission_state_machine.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "sensor_msgs/msg/point_cloud2.hpp"
 
 namespace logicat_mission
 {
@@ -89,6 +88,11 @@ public:
 
   std::optional<FloorObject> object(int32_t id) const;
   std::optional<RecycleBin> bin(int32_t index) const;
+  // /mission/objects, /mission/bins (dashboards, team request 2026-12-10): every record as it is now, bins in index
+  // order with their bin-front look done or not.
+  std::vector<FloorObject> all_objects() const;
+  const std::vector<RecycleBin> & all_bins() const {return bins_;}
+  std::vector<bool> bins_checked() const;
   int32_t held_object() const {return held_;}
   // Recorded objects lying on the floor where they were seen (not lost, picked, placed or held): the ones a turn on
   // the spot could sweep (turn_clearance.hpp).
@@ -99,8 +103,12 @@ public:
 
   // Goal pose of a task with its current attempt (approach direction variant).
   std::optional<Pose2D> goal_for(const Task & t) const;
-  // The object being approached is published with a smaller ring (active_obstacle_radius).
+  // The object being approached: left out of the camera layer (its approach pose stands inside its padding).
   void set_active_object(int32_t id) {active_ = id;}
+  // Camera layer of the planning grid (plan 5-2): floor objects that are obstacles now (map frame).
+  std::vector<std::pair<double, double>> obstacle_objects() const;
+  // Called by planning_master's tick (home pose once TF is up).
+  void tick();
 
   // MissionQueries
   bool has_pickable_object() const override;
@@ -124,6 +132,7 @@ public:
   Task bin_check_task() const override;
   void mark_bin_checked(int32_t bin_index) override {checked_bins_.insert(bin_index);}
   void retry_bin_checks() override;
+  bool infer_missing_bin() override;
   bool recheck_bin(int32_t bin_index) override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
@@ -144,8 +153,8 @@ private:
   int32_t bin_index_for(const std::string & object_class) const;
   double distance_to_robot(double x, double y) const;
   double variant(uint8_t attempt) const;
-  void publish_obstacles();
   void infer_last_bin();
+  bool infer_from_other_two(const char * why);
   void found_again(int32_t object_id);   // a lost object has a fresh position: not lost any more
 
   rclcpp::Node & node_;
@@ -164,6 +173,9 @@ private:
   int32_t held_{-1};
   int32_t active_{-1};
   double reach_x_{0.16};
+  bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
+                                       // bases and box edges recorded as unknown closed every path)
+  bool infer_last_bin_{true};   // false: the third bin also has to show its tag (mission order 2026-12-10)
   double bin_distance_{0.25};
   double merge_distance_{0.05};
   double obstacle_radius_{0.05};
@@ -185,8 +197,6 @@ private:
   std::optional<Pose2D> home_param_;
   bool home_pending_{false};             // no pose at the start: the first pose to come is the start
   FrontierSource * frontiers_{nullptr};
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacles_pub_;
-  rclcpp::TimerBase::SharedPtr obstacles_timer_;
 };
 
 }  // namespace logicat_mission

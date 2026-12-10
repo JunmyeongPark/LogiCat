@@ -8,10 +8,18 @@
 namespace logicat_mission
 {
 
-Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets)
-: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets),
-  detect_(node, node.get_parameter("perception.detect_action").as_string()),
-  exec_(node, node.declare_parameter("pick.action", std::string("/execute_pick"))),
+namespace
+{
+// perception.plane_*: read by Search and Pick on the same node, declared once.
+double shared_param(rclcpp::Node & node, const std::string & name, double def)
+{
+  return node.has_parameter(name) ? node.get_parameter(name).as_double() : node.declare_parameter(name, def);
+}
+}  // namespace
+
+Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & arm, TargetPlanner & targets,
+  PlanningIO & io)
+: node_(node), sink_(std::move(sink)), robot_(robot), arm_(arm), targets_(targets), io_(io),
   wait_started_(0, 0, node.get_clock()->get_clock_type())
 {
   reach_x_min_ = node_.declare_parameter("pick.reach_x_min", reach_x_min_);
@@ -23,12 +31,11 @@ Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & 
   settle_ = node_.get_parameter("search.settle").as_double();
   frames_ = static_cast<int>(node_.get_parameter("search.frames").as_int());
   observe_joint1_ = node_.declare_parameter("pick.observe_joint1_deg", 0.0) * M_PI / 180.0;
+  plane_limits_.max_tilt =
+    shared_param(node_, "perception.plane_max_tilt_deg", plane_limits_.max_tilt * 180.0 / M_PI) * M_PI / 180.0;
+  plane_limits_.max_height_error =
+    shared_param(node_, "perception.plane_max_height_error", plane_limits_.max_height_error);
   grasp_height_ratio_ = node_.declare_parameter("pick.grasp_height_ratio", grasp_height_ratio_);
-  exec_timeout_ = node_.declare_parameter("pick.executor_timeout", exec_timeout_);
-  // Gripper Goal Current per class, raw DYNAMIXEL units (VLA plan A1); 0 = executor default.
-  for (const auto & [cls, def] : std::map<std::string, int64_t>{{"can", 90}, {"bottle", 90}, {"carton", 60}}) {
-    goal_current_[cls] = node_.declare_parameter("pick.goal_current." + cls, def);
-  }
 }
 
 void Pick::start(uint64_t request_id, int32_t object_id)
@@ -51,28 +58,24 @@ void Pick::cancel()
     arm_.cancel();
   }
   running_ = false;
-  detect_.cancel();
-  exec_.cancel();
-  if (timer_) {
-    timer_->cancel();
-  }
+  io_.cancel_detect(detect_token_);
+  io_.cancel_after(timer_token_);
 }
 
-// 1. Base still (docs 4.5): /odom below pick.still_* for pick.still_time.
+// 1. Base still (docs 4.5): /odom below pick.still_* for pick.still_time (checked every 0.1 s in the master tick).
 void Pick::wait_still()
 {
   const uint64_t id = request_id_;
-  timer_ = node_.create_wall_timer(std::chrono::milliseconds(100), [this, id]() {
+  timer_token_ = io_.after(0.1, [this, id]() {
       if (id != request_id_ || !running_) {
-        timer_->cancel();
         return;
       }
       if (robot_.still(still_time_)) {
-        timer_->cancel();
         observe();
-      } else if ((node_.now() - wait_started_).seconds() > still_timeout_) {
-        timer_->cancel();
+      } else if (still_timeout_ > 0.0 && (io_.now() - wait_started_).seconds() > still_timeout_) {
         error("base did not stand still");
+      } else {
+        wait_still();
       }
     });
 }
@@ -89,15 +92,14 @@ void Pick::observe()
         error("arm to observation pose: " + why);
         return;
       }
-      timer_ = node_.create_wall_timer(std::chrono::duration<double>(settle_), [this, id]() {
-          timer_->cancel();
+      timer_token_ = io_.after(settle_, [this, id]() {
           if (id != request_id_ || !running_) {
             return;
           }
           Detect::Goal g;
           g.detect_bins = false;
           g.frames = static_cast<uint8_t>(frames_);
-          detect_.send(
+          detect_token_ = io_.detect(
             g,
             [this, id](const ActionCall<Detect>::Result & r) {
               if (id != request_id_ || !running_) {
@@ -137,11 +139,18 @@ void Pick::check(const Detect::Result & r)
   const logicat_interfaces::msg::Detection * best = nullptr;
   FloorPoint best_p;
   double best_d = match_radius_;
+  const auto pc = check_floor_plane(r.floor_plane, *tf, plane_limits_.max_tilt, plane_limits_.max_height_error);
+  const bool plane_ok = plane_limits_.max_tilt <= 0.0 || pc.ok;
+  if (!plane_ok) {
+    RCLCPP_WARN(node_.get_logger(), "pick check: floor plane %.0f deg / %.2f m off TF, positions by TF",
+      pc.tilt * 180.0 / M_PI, pc.height_error);
+  }
   for (const auto & d : r.detections) {
     if (d.object_class.rfind("bin_", 0) == 0) {
       continue;
     }
-    const auto p = floor_to_map(d.position, d.yaw, r.floor_plane, *tf);
+    const auto p = plane_ok ? floor_to_map(d.position, d.yaw, r.floor_plane, *tf) :
+      std::optional<FloorPoint>(tf_to_map(d.position, d.yaw, *tf));
     if (p && std::hypot(p->x - ox, p->y - oy) <= best_d) {
       best = &d;
       best_p = *p;
@@ -175,56 +184,48 @@ void Pick::check(const Detect::Result & r)
   execute(*o, bx, by, best_p.yaw - robot->yaw);
 }
 
-// 4. Executor, then gripper confirmation and carry pose.
+// 4. ArmGoal PICK to control, then our gripper confirmation and the carry pose.
 void Pick::execute(const FloorObject & o, double bx, double by, double byaw)
 {
-  ExecutePick::Goal g;
+  ArmMotion::ArmGoal g;
+  g.target.header.frame_id = robot_.base_frame();
+  g.target.header.stamp = io_.now();
+  g.target.point.x = bx;
+  g.target.point.y = by;
   g.object_class = o.object_class;
   g.posture = o.posture;
-  g.object_pose.header.frame_id = robot_.base_frame();
-  g.object_pose.header.stamp = node_.now();
-  g.object_pose.pose.position.x = bx;
-  g.object_pose.pose.position.y = by;
-  g.object_pose.pose.orientation = quaternion_from_yaw(byaw);
-  g.grasp_height = static_cast<float>(o.height * grasp_height_ratio_);
-  const auto it = goal_current_.find(o.object_class);
-  g.gripper_goal_current = static_cast<int16_t>(it == goal_current_.end() ? 0 : it->second);
-  g.task_text = "pick up the " + o.object_class;
-  g.timeout = static_cast<float>(exec_timeout_);
+  g.yaw = static_cast<float>(byaw);
+  g.grasp_height_ratio = static_cast<float>(grasp_height_ratio_);
+  g.object_height = static_cast<float>(o.height);
+  g.joint1 = std::nanf("");
   RCLCPP_INFO(node_.get_logger(), "pick %s at x %.3f, y %.3f m", o.object_class.c_str(), bx, by);
   const uint64_t id = request_id_;
-  exec_.send(
-    g,
-    [this, id](const ActionCall<ExecutePick>::Result & r) {
+  arm_.pick(g, [this, id](const ArmMotion::ArmStatus & s) {
       if (id != request_id_ || !running_) {
         return;
       }
-      if (!r.result) {
-        error("execute_pick returned no result");
+      if (s.state == ArmMotion::ArmStatus::CANCELED) {
+        error("pick canceled by control");
         return;
       }
-      if (!r.result->success) {
-        report_execute(false, r.result->fault);
+      if (s.state != ArmMotion::ArmStatus::SUCCEEDED) {
+        report_execute(false, s.fault.code.empty() ?
+        make_fault(FaultCode::F90_MODULE_ERROR, "pick failed without a fault code") : s.fault);
         return;
       }
-      if (!r.result->fault.code.empty()) {  // D5: success wins
-        RCLCPP_WARN(node_.get_logger(), "pick succeeded with fault %s, ignored", r.result->fault.code.c_str());
+      if (!s.fault.code.empty()) {  // D5: success wins
+        RCLCPP_WARN(node_.get_logger(), "pick succeeded with fault %s, ignored", s.fault.code.c_str());
       }
       if (!robot_.gripper_holds()) {  // our own check (docs 4.5)
         report_execute(false, make_fault(FaultCode::F21_GRASP_MISSED, "gripper closed on nothing"));
         return;
       }
-      arm_.move(arm_.carry_pose(), [this, id](bool ok, const std::string & why) {
+      arm_.to_pose("carry", [this, id](bool ok, const std::string & why) {
           if (id != request_id_ || !running_) {
             return;
           }
           ok ? report_execute(true, FaultCode()) : error("arm to carry pose: " + why);
         });
-    },
-    [this, id](const std::string & why) {
-      if (id == request_id_) {
-        error(why);
-      }
     });
 }
 

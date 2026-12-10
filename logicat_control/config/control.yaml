@@ -1,0 +1,107 @@
+# control_master parameters (logicat_control). Every module's dataclass default is listed here; the values match.
+# Timeouts are off (0) by default (plan decision 9).
+control_master:
+  ros__parameters:
+    frames:
+      map: map                    # pose: TF map -> base; TrackGoal paths must be in this frame
+      base: base_footprint        # also the frame of /cmd_vel_smoothed
+      arm_base: base_link         # ArmGoal targets are turned into this frame (TF) unless '', base_link or base
+    topics:
+      track_goal: /track/goal
+      arm_goal: /arm/goal
+      estop: /estop
+      joint_states: /joint_states
+      cmd_vel: /cmd_vel_smoothed  # -> collision_monitor -> /cmd_vel
+      track_status: /track/status
+      arm_status: /arm/status
+    actions:
+      arm: /arm_controller/follow_joint_trajectory
+      gripper: /gripper_controller/follow_joint_trajectory
+    action_wait: 0.0              # s to wait for a missing trajectory server before F90, 0 = no limit (no timeouts)
+    status_depth: 10              # /track/status, /arm/status history (transient_local): an old goal's CANCELED and the
+                                  # new goal's status go out in the same tick; planning_master subscribes with depth 20
+
+    core:
+      rate: 50.0                  # Hz tick
+      data_timeout: 0.5           # s: older pose = stale -> zero command and wait (no failure)
+      status_rate: 10.0           # Hz RUNNING status
+      zero_count: 5               # zero commands at the end of every motion
+      carry_on_distance: 0.05     # m: a new path whose closest point is further along: no start turn
+      straight_tolerance: 0.005   # m: STRAIGHT done
+      straight_heading_gain: 1.0  # rad/s per rad: hold the start heading in STRAIGHT, 0 = off
+      straight_w_max: 0.3         # rad/s
+      spin_tolerance: 0.03        # rad: SPIN done
+      spin_w_min: 0.12            # rad/s near the end of a SPIN
+      spin_gain: 1.5              # rad/s per rad left
+
+    lateral:                      # Pure Pursuit (pp_controller.py values)
+      mode: fixed                 # fixed | curv
+      ld: 0.12                    # m fixed lookahead
+      ld_min: 0.10                # curv
+      ld_max: 0.15                # curv
+      k_lo: 1.5                   # curv [1/m]
+      k_hi: 3.5                   # curv [1/m]
+      preview: 0.30               # curv [m]
+      w_max: 1.5                  # rad/s
+      rotate_angle: 0.7853981633974483    # 45 deg: start turn in place above this carrot angle (NORMAL)
+      rotate_w: 0.8               # rad/s
+      rotate_done: 0.13962634015954636    # 8 deg: start turn done
+
+    longitudinal:
+      v_normal: 0.20              # m/s NORMAL. Real robot: start at 0.08 (plan S8), then 0.15, 0.20 (S10)
+      v_approach: 0.04            # m/s APPROACH
+      v_reverse: 0.05             # m/s REVERSE
+      v_straight: 0.10            # m/s STRAIGHT forward
+      v_straight_back: 0.05       # m/s STRAIGHT backward
+      w_spin: 0.6                 # rad/s SPIN
+      approach: 0.40              # m before the end where the speed drops
+      v_min: 0.05                 # m/s floor of that slow-down
+      wheel_max: 0.23             # m/s per wheel, 0 = off
+      track: 0.288                # m
+      max_accel: 3.0              # m/s^2, 0 = off (replaces velocity_smoother)
+      max_ang_accel: 3.5          # rad/s^2, 0 = off
+
+    goal:                         # team nav2.yaml goal checkers (plan D5)
+      xy_tolerance: 0.25          # NORMAL
+      yaw_tolerance: 0.25
+      precise_xy_tolerance: 0.02  # APPROACH / precise_end
+      precise_yaw_tolerance: 0.05
+      reverse_xy_tolerance: 0.02  # REVERSE without precise_end (heading not checked)
+      path_length_tolerance: 1.0  # m: distance to the end only counts with less path than this left
+      align_w: 0.4                # rad/s max when turning to the end heading
+      align_w_min: 0.12           # rad/s min
+      align_gain: 1.5             # rad/s per rad
+
+    progress:
+      max_lateral_error: 0.20     # m -> FAILED 106, 0 = off
+      progress_time: 0.0          # s without progress -> FAILED 105, 0 = off
+      progress_distance: 0.02     # m (rad for SPIN / ALIGN)
+      time_budget_base: 0.0       # s -> FAILED 107, 0 = off
+      time_budget_factor: 3.0     # budget = base + factor * length / speed
+
+    arm:
+      pick_method: ik             # ik | vla (vla: not implemented yet -> F90) | dwell (no reach, gripper only: state-machine tests)
+      dwell_hold: 0.010           # m, dwell: gripper position that reads "holding" with nothing in the jaws
+      dwell_time: 1.0             # s, dwell: "the arm did it"
+      drive_pose: [0.0, -0.446, -1.072, 1.985]      # joint1..4 [rad], logicat_mission mission.yaml arm.*_pose
+      observe_pose: [0.0, -0.446, -1.072, 1.985]
+      carry_pose: [0.0, -1.0, 0.7, 0.3]
+      bin_look_pose: [0.0, -1.0, 0.7, 0.3]
+      speed: 0.6                  # rad/s of the joint that moves most (POSE)
+      min_duration: 1.0           # s (POSE)
+      move_time: 2.0              # s to the first pick / place waypoint
+      segment_time: 1.2           # s per straight pick / place segment
+      bin_release_z: 0.25         # m TCP height over a bin opening (unverified)
+      floor_release_z: 0.0        # 0 = last grasp height + floor_clearance
+      floor_clearance: 0.010
+      default_grasp_z: 0.09       # m when the object height is unknown
+      grasp_height_ratio: 0.7     # of the object height, when ArmGoal gives 0
+      timeout: 0.0                # s per ArmGoal, 0 = off
+
+    gripper:
+      joint: gripper_left_joint
+      grip_open: 0.0215           # m (real.launch.py; above the mission's open_threshold 0.020)
+      grip_closed: -0.003         # m
+      empty_margin: 0.002         # holding = position > grip_closed + empty_margin
+      gripper_time: 1.0           # s
+      settle: 0.3                 # s after open / close

@@ -98,6 +98,7 @@ def to_rest(arm, off, limits):
 
 
 MISSION_YAML = Path(__file__).resolve().parents[2] / "logicat_mission/config/mission.yaml"
+GRIP_CURRENT = {"can": 90, "bottle": 90, "carton": 60}   # raw DYNAMIXEL goal current per class (VLA plan A1)
 GRIP_OPEN = 0.0215   # m, gripper_left_joint open command (logicat_mission/config/real_executor.example.yaml grip_open)
 
 
@@ -116,7 +117,8 @@ def grip_config():
         return None
 
     cfg = yaml.safe_load(MISSION_YAML.read_text())
-    return find(cfg, "grip"), find(cfg, "goal_current")
+    # pick.goal_current left mission.yaml in main 446476f (planning-control integration); its last values
+    return find(cfg, "grip"), find(cfg, "goal_current") or dict(GRIP_CURRENT)
 
 
 def set_grip_current(arm, raw):
@@ -454,7 +456,7 @@ def main():
     ap.add_argument("--scenario", default="", help="free label for the results table, e.g. can_center")
     ap.add_argument("--trials", type=int, default=100, help="stop after this many trials")
     ap.add_argument("--port", default="/dev/ttyACM0")
-    ap.add_argument("--robot", default="team", choices=sorted(lf.ROBOT_OFFSETS))
+    ap.add_argument("--robot", default="mine", choices=sorted(lf.ROBOT_OFFSETS))
     ap.add_argument("--camera-url", default="http://10.2.150.66:8080/stream")
     ap.add_argument("--hz", type=float, default=10.0, help="action rate; the policy was trained at 10")
     ap.add_argument("--replan", type=int, default=10, help="steps of a chunk executed before predicting again")

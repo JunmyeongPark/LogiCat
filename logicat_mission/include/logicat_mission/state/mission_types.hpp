@@ -127,6 +127,9 @@ struct MissionLimits
   // false (planning_master default): objects are detected while driving; SEARCH only when an object was lost while
   // picking (C3, L5, G2 ...), plus one tag look in front of a bin.
   bool scan_at_stops{true};
+  // With scan_at_stops false: true = one full scan in place at the first start (W3 -> SEARCH, objects and bin tags),
+  // then on as with false. Not on a resume (/hw/start after WAIT) nor after the first start. Mission order 2026-12-10.
+  bool scan_at_start{false};
 };
 
 struct Task

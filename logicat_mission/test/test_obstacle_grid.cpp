@@ -1,0 +1,238 @@
+// ObstacleGrid (plan 5-2): three layers, LiDAR clearing after clear_passes, two paddings, A* on the drive grid.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <vector>
+
+#include "logicat_mission/planning/astar.hpp"
+#include "logicat_mission/planning/obstacle_grid.hpp"
+
+using namespace logicat_mission;
+
+namespace
+{
+
+// 2 m x 2 m map at 1 cm, free inside, a 3 cm wall all around.
+nav_msgs::msg::OccupancyGrid box_map(double size = 2.0, double res = 0.01)
+{
+  nav_msgs::msg::OccupancyGrid m;
+  m.info.resolution = static_cast<float>(res);
+  m.info.width = static_cast<uint32_t>(std::lround(size / res));
+  m.info.height = m.info.width;
+  m.data.assign(static_cast<size_t>(m.info.width) * m.info.height, 0);
+  const int wall = static_cast<int>(std::lround(0.03 / res));
+  for (uint32_t y = 0; y < m.info.height; ++y) {
+    for (uint32_t x = 0; x < m.info.width; ++x) {
+      if (static_cast<int>(x) < wall || static_cast<int>(y) < wall ||
+        static_cast<int>(x) >= static_cast<int>(m.info.width) - wall ||
+        static_cast<int>(y) >= static_cast<int>(m.info.height) - wall)
+      {
+        m.data[y * m.info.width + x] = 100;
+      }
+    }
+  }
+  return m;
+}
+
+void add_wall(nav_msgs::msg::OccupancyGrid & m, double x0, double y0, double x1, double y1)
+{
+  const double r = m.info.resolution;
+  for (int y = static_cast<int>(y0 / r); y < static_cast<int>(y1 / r); ++y) {
+    for (int x = static_cast<int>(x0 / r); x < static_cast<int>(x1 / r); ++x) {
+      m.data[static_cast<size_t>(y) * m.info.width + x] = 100;
+    }
+  }
+}
+
+// One beam straight ahead (+x) of length r from (x, y).
+void beam(ObstacleGrid & g, double x, double y, float r)
+{
+  g.add_scan(Pose2D{x, y, 0.0}, 0.0, 0.0, {r}, 0.05, 3.5);
+}
+
+}  // namespace
+
+TEST(ObstacleGrid, MapLayerResampledAndPadded)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.update();
+  ASSERT_TRUE(g.has_map());
+  EXPECT_EQ(g.width(), 67);   // 2 m / 3 cm, rounded up
+  EXPECT_TRUE(g.lethal(0.01, 1.0));          // wall
+  EXPECT_TRUE(g.drive_free(1.0, 1.0));       // centre
+  EXPECT_TRUE(g.rotate_free(1.0, 1.0));
+  // 0.24 m from the wall's inner face: outside the drive padding (0.19), inside the rotate padding (0.28)
+  EXPECT_TRUE(g.drive_free(0.27, 1.0));
+  EXPECT_FALSE(g.rotate_free(0.27, 1.0));
+  // 0.12 m from the wall: inside the drive padding, not an obstacle
+  EXPECT_FALSE(g.drive_free(0.15, 1.0));
+  EXPECT_FALSE(g.lethal(0.15, 1.0));
+}
+
+TEST(ObstacleGrid, PaddingsAreParameters)
+{
+  GridParams p;
+  p.drive_padding = 0.10;
+  p.rotate_padding = 0.15;
+  ObstacleGrid g(p);
+  g.set_map(box_map());
+  g.update();
+  EXPECT_TRUE(g.drive_free(0.15, 1.0));
+  EXPECT_TRUE(g.rotate_free(0.20, 1.0));
+}
+
+TEST(ObstacleGrid, LidarMarksAndClearsAfterThreePasses)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  beam(g, 0.5, 1.0, 0.5f);      // hit at (1.0, 1.0): a box the saved map does not have
+  g.update();
+  EXPECT_TRUE(g.lethal(1.0, 1.0));
+  EXPECT_FALSE(g.drive_free(1.1, 1.0));
+  // The box is gone: beams now pass through that cell to the far wall.
+  for (int pass = 1; pass <= 3; ++pass) {
+    beam(g, 0.5, 1.0, 1.45f);
+    g.update();
+    EXPECT_EQ(g.lethal(1.0, 1.0), pass < 3) << "after " << pass << " passes";
+  }
+}
+
+TEST(ObstacleGrid, HitResetsThePassCount)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  beam(g, 0.5, 1.0, 0.5f);
+  beam(g, 0.5, 1.0, 1.45f);
+  beam(g, 0.5, 1.0, 1.45f);
+  beam(g, 0.5, 1.0, 0.5f);      // seen again before the third pass
+  beam(g, 0.5, 1.0, 1.45f);
+  beam(g, 0.5, 1.0, 1.45f);
+  g.update();
+  EXPECT_TRUE(g.lethal(1.0, 1.0));
+}
+
+TEST(ObstacleGrid, LongOrInvalidBeamsClearButMarkNothing)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  beam(g, 0.5, 1.0, 0.5f);
+  for (int i = 0; i < 3; ++i) {
+    g.add_scan(Pose2D{0.5, 1.0, 0.0}, 0.0, 0.0, {std::numeric_limits<float>::infinity()}, 0.05, 3.5);
+  }
+  g.update();
+  EXPECT_FALSE(g.lethal(1.0, 1.0));
+  g.add_scan(Pose2D{0.5, 1.0, 0.0}, 0.0, 0.0, {std::nanf("")}, 0.05, 3.5);   // NaN: ignored
+  g.update();
+  EXPECT_FALSE(g.lethal(1.0, 1.0));
+}
+
+TEST(ObstacleGrid, CameraLayerObjects)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.set_objects({{1.0, 1.0}});
+  g.update();
+  EXPECT_TRUE(g.lethal(1.0, 1.0));
+  EXPECT_FALSE(g.drive_free(1.2, 1.0));      // 0.2 m from the centre, 0.15 from the disc edge
+  EXPECT_TRUE(g.drive_free(1.3, 1.0));
+  g.set_objects({});                         // picked (or the target): gone
+  g.update();
+  EXPECT_TRUE(g.drive_free(1.0, 1.0));
+}
+
+TEST(ObstacleGrid, FirstBlocked)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.set_objects({{1.0, 1.0}});
+  g.update();
+  std::vector<Pose2D> path;
+  for (int i = 0; i <= 10; ++i) {
+    path.push_back(Pose2D{0.5 + 0.1 * i, 1.0, 0.0});
+  }
+  const auto b = g.first_blocked(path);
+  ASSERT_TRUE(b.has_value());
+  EXPECT_EQ(*b, 3u);    // x 0.8: 0.2 m from the object, inside its padding
+  EXPECT_FALSE(g.first_blocked(path, 8).has_value());
+}
+
+TEST(AStar, StraightLineInTheOpen)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.update();
+  const auto r = plan_astar(g, Pose2D{0.5, 1.0, 0.0}, Pose2D{1.5, 1.0, 0.5});
+  ASSERT_TRUE(r.found) << r.detail;
+  EXPECT_NEAR(path_length(r.poses), 1.0, 0.05);
+  EXPECT_DOUBLE_EQ(r.poses.front().x, 0.5);
+  EXPECT_DOUBLE_EQ(r.poses.back().x, 1.5);
+  EXPECT_DOUBLE_EQ(r.poses.back().yaw, 0.5);    // the goal heading
+  // heading along the path (the start is not a cell centre, so the first step may lean by half a cell)
+  EXPECT_NEAR(r.poses.front().yaw, 0.0, 0.25);
+}
+
+TEST(AStar, AroundAWallKeepingThePadding)
+{
+  auto m = box_map();
+  add_wall(m, 0.98, 0.0, 1.02, 1.4);   // wall from the bottom up to y 1.4
+  ObstacleGrid g;
+  g.set_map(m);
+  g.update();
+  const auto r = plan_astar(g, Pose2D{0.5, 0.5, 0.0}, Pose2D{1.5, 0.5, 0.0});
+  ASSERT_TRUE(r.found) << r.detail;
+  double top = 0.0;
+  for (const auto & q : r.poses) {
+    top = std::max(top, q.y);
+    if (&q != &r.poses.front()) {
+      EXPECT_TRUE(g.drive_free(q.x, q.y)) << q.x << ", " << q.y;
+    }
+  }
+  EXPECT_GT(top, 1.4 + 0.19 - 0.03);   // over the wall end with the drive padding
+  // 8 directions only: every step is axis-aligned or diagonal (one cell)
+  for (size_t i = 2; i + 1 < r.poses.size(); ++i) {
+    const double a = std::atan2(r.poses[i].y - r.poses[i - 1].y, r.poses[i].x - r.poses[i - 1].x);
+    const double k = a / (M_PI / 4);
+    EXPECT_NEAR(k, std::round(k), 1e-6);
+  }
+}
+
+TEST(AStar, Errors)
+{
+  auto m = box_map();
+  add_wall(m, 0.98, 0.0, 1.02, 2.0);   // wall across the whole map
+  ObstacleGrid g;
+  g.set_map(m);
+  g.update();
+  EXPECT_EQ(plan_astar(g, Pose2D{0.5, 1.0, 0.0}, Pose2D{1.5, 1.0, 0.0}).error, plan_error::kNoValidPath);
+  EXPECT_EQ(plan_astar(g, Pose2D{1.0, 1.0, 0.0}, Pose2D{0.5, 1.0, 0.0}).error, plan_error::kStartOccupied);
+  EXPECT_EQ(plan_astar(g, Pose2D{0.5, 1.0, 0.0}, Pose2D{0.9, 1.0, 0.0}).error, plan_error::kGoalOccupied);
+  EXPECT_EQ(plan_astar(g, Pose2D{-1.0, 1.0, 0.0}, Pose2D{0.5, 1.0, 0.0}).error, plan_error::kStartOutsideMap);
+  ObstacleGrid empty;
+  EXPECT_EQ(plan_astar(empty, Pose2D{}, Pose2D{}).error, plan_error::kNoMap);
+}
+
+TEST(AStar, StartInsideThePaddingDrivesOut)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.update();
+  // 0.10 m from the wall: inside the drive padding but not on an obstacle
+  const auto r = plan_astar(g, Pose2D{0.13, 1.0, 0.0}, Pose2D{1.0, 1.0, 0.0});
+  ASSERT_TRUE(r.found) << r.detail;
+}
+
+TEST(ObstacleGrid, FootprintCheckWithoutPadding)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.set_objects({{1.0, 1.0}});
+  g.update();
+  // Body x -0.21..0.10, y +-0.158 at (0.80, 1.0) facing +x: the front edge 0.15 m from the object centre
+  const Pose2D p{0.80, 1.0, 0.0};
+  EXPECT_FALSE(g.drive_free(p.x, p.y));                                // inside the drive padding
+  EXPECT_TRUE(g.footprint_clear(p, 0.21, 0.10, 0.158, 0.0, true));     // but the body covers no obstacle cell
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.92, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.0, true));   // body over the object
+  EXPECT_TRUE(g.footprint_clear(Pose2D{0.92, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.0, false));   // objects left out
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.10, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.0, false));  // body over the wall
+}

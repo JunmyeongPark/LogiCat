@@ -7,7 +7,9 @@
 #include "logicat_mission/tasks/floor_geometry.hpp"
 
 using logicat_mission::camera_heading;
+using logicat_mission::check_floor_plane;
 using logicat_mission::floor_to_map;
+using logicat_mission::tf_to_map;
 
 namespace
 {
@@ -130,3 +132,69 @@ TEST(FloorGeometry, degenerate_plane)
   const auto cam = camera(0.0, 0.5, {0, 0, 0.4});
   EXPECT_FALSE(floor_to_map(in_camera(cam, {0.5, 0, 0}), 0.0, {0.f, 0.f, 0.f, 0.4f}, transform(cam)));
 }
+
+// ---- the fitted plane against TF (issue 2026-12-10: tag 32 placed 0.24 m behind the robot in the bin-look view) ----
+
+namespace
+{
+const double kMaxTilt = 12.0 * M_PI / 180.0;
+
+// A vertical wall facing the camera (normal -x in the map) at map x = wall_x, as a plane in the optical frame.
+std::array<float, 4> wall_plane(const Camera & c, double wall_x)
+{
+  const V n{-1.0, 0.0, 0.0};
+  const V nc{dot(n, c.right), dot(n, c.down), dot(n, c.fwd)};
+  const auto on = in_camera(c, {wall_x, c.t.y, 0.1});
+  const double d = -(nc.x * on.x + nc.y * on.y + nc.z * on.z);
+  return {static_cast<float>(nc.x), static_cast<float>(nc.y), static_cast<float>(nc.z), static_cast<float>(d)};
+}
+}  // namespace
+
+TEST(FloorPlaneCheck, real_floor_passes)
+{
+  const auto cam = camera(0.3, 0.6, {1.0, 2.0, 0.45});
+  const auto pc = check_floor_plane(floor_plane(cam), transform(cam), kMaxTilt, 0.06);
+  EXPECT_TRUE(pc.ok);
+  EXPECT_NEAR(pc.tilt, 0.0, 1e-3);
+  EXPECT_NEAR(pc.height_error, 0.0, 1e-3);
+}
+
+TEST(FloorPlaneCheck, bin_wall_taken_for_the_floor_is_refused_and_tf_places_the_tag)
+{
+  // Bin-look view of the issue: camera 0.365 m up, 27.8 deg down, the bin front 0.38 m ahead, tag 9.5 cm up on it.
+  const auto cam = camera(0.0, 27.8 * M_PI / 180.0, {1.87, 0.53, 0.365});
+  const V tag{2.25, 0.53, 0.095};
+  const auto wall = wall_plane(cam, 2.25);
+  const auto bad = floor_to_map(in_camera(cam, tag), 0.0, wall, transform(cam));
+  ASSERT_TRUE(bad);
+  EXPECT_GT(std::hypot(bad->x - tag.x, bad->y - tag.y), 0.2);   // what the mission did: far off
+  const auto pc = check_floor_plane(wall, transform(cam), kMaxTilt, 0.06);
+  EXPECT_FALSE(pc.ok);
+  EXPECT_GT(pc.tilt, 60.0 * M_PI / 180.0);
+  const auto good = tf_to_map(in_camera(cam, tag), 0.0, transform(cam));
+  EXPECT_NEAR(good.x, tag.x, 1e-6);
+  EXPECT_NEAR(good.y, tag.y, 1e-6);
+  EXPECT_NEAR(good.height, tag.z, 1e-6);
+}
+
+TEST(FloorPlaneCheck, plane_lifted_onto_a_bin_floor_is_refused)
+{
+  const auto cam = camera(0.0, 0.5, {0.0, 0.0, 0.40});
+  auto plane = floor_plane(cam);
+  plane[3] -= 0.12f;   // parallel to the floor, 12 cm up (the inside of a bin)
+  const auto pc = check_floor_plane(plane, transform(cam), kMaxTilt, 0.06);
+  EXPECT_FALSE(pc.ok);
+  EXPECT_NEAR(pc.height_error, 0.12, 1e-3);
+}
+
+TEST(FloorPlaneCheck, tf_pitch_41_deg_wrong_is_refused_too)
+{
+  // The old wrist-camera FK error: TF and plane disagree by the 41 deg. A robot that still has it sets
+  // perception.plane_max_tilt_deg 0 (no check, plane always used as before).
+  const auto real = camera(-1.2, 0.95, {0.4, -0.3, 0.42});
+  const auto believed = camera(-1.2, 0.95 - 41.0 * M_PI / 180.0, {0.4, -0.3, 0.42});
+  const auto pc = check_floor_plane(floor_plane(real), transform(believed), kMaxTilt, 1.0);
+  EXPECT_FALSE(pc.ok);
+  EXPECT_NEAR(pc.tilt, 41.0 * M_PI / 180.0, 1e-3);
+}
+

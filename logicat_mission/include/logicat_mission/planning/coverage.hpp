@@ -164,6 +164,13 @@ class CoverageMap : public FrontierSource
 public:
   CoverageMap(rclcpp::Node & node, RobotState & robot);
 
+  // planning_master hands over /map (it owns the subscription) and publishes coverage_msg() (it owns the publisher).
+  void on_map(const nav_msgs::msg::OccupancyGrid & m) {grid_.set_map(m);}
+  bool has_map() const {return grid_.has_map();}
+  nav_msgs::msg::OccupancyGrid coverage_msg() const {return grid_.to_msg();}
+  const std::string & map_topic() const {return map_topic_;}
+  const std::string & topic() const {return topic_;}
+
   // Called by search for every scan step with a valid floor plane.
   void add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive = false);
 
@@ -189,9 +196,8 @@ private:
   double footprint_margin_{0.01};   // coverage.clear_margin: straight moves before a turn
   std::vector<double> drive_view_pose_{0.0, -1.0, 0.7, 0.3};  // the pose CoverageParams::drive_view was made for
   double pose_tolerance_{0.05};     // rad per joint (joint2..joint4) to count as in a pose
-  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
-  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr coverage_pub_;
-  rclcpp::TimerBase::SharedPtr publish_timer_;
+  std::string map_topic_{"/map"};
+  std::string topic_{"/coverage"};
 };
 
 }  // namespace logicat_mission

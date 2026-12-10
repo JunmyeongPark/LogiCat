@@ -45,11 +45,14 @@ public:
   virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
   // F30 policy (b): the bin fronts are looked at once more, from farther (S17, L10); the checked ones count again.
   virtual void retry_bin_checks() {}
+  // S18: the last bin front could not be reached and read: give it the material the other two tags leave
+  // (target_planner.infer_last_bin false reads every tag while it can). True when every bin now has its material.
+  virtual bool infer_missing_bin() {return false;}
   // L10: read this bin's tag again from its front (its material is forgotten until then). False when the material
   // does not come from a tag (bin_classes in the config): nothing to read again.
   virtual bool recheck_bin(int32_t /*bin_index*/) {return false;}
   virtual bool all_objects_found() const = 0;            // one object of every class recorded
-  // Pickable object whose detour on the way to the bin view is small enough (S12); target_id -1 if none.
+  // Legacy route-pick query retained for the target planner; the route phase no longer picks objects (PR #18).
   virtual Task on_route_object_task() const = 0;
   // Recorded pickable object (not held) that blocks the way to the goal of `t`: on the last planned path, or with
   // a small detour on the way to the goal. -1 if none (P9, X1). With `include_unpickable`, objects marked
@@ -112,6 +115,7 @@ private:
   std::optional<Transition> unclear_object(int32_t object_id, const std::string & row);
   std::optional<Transition> after_retreat(const std::string & row, const std::string & what = "retreated");
   // Without scanning at stops: what to do next from what was recorded while driving (unclear object first).
+  // row (the event that decides, e.g. L3) labels an S1 / S2 outcome.
   std::optional<Transition> decide(const std::string & row);
   void update_phase();
   std::optional<Transition> to_bin_view(const std::string & row, const std::string & reason);

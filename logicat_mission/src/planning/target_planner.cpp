@@ -4,7 +4,6 @@
 #include <limits>
 #include <tuple>
 
-#include "sensor_msgs/point_cloud2_iterator.hpp"
 
 namespace logicat_mission
 {
@@ -27,12 +26,12 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
 {
   reach_x_ = node_.declare_parameter("target_planner.reach_x", reach_x_);
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
+  infer_last_bin_ = node_.declare_parameter("target_planner.infer_last_bin", infer_last_bin_);
+  unknown_objects_block_ = node_.declare_parameter("target_planner.unknown_objects_block", unknown_objects_block_);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", merge_distance_);
   obstacle_radius_ = node_.declare_parameter("target_planner.obstacle_radius", obstacle_radius_);
   active_obstacle_radius_ =
     node_.declare_parameter("target_planner.active_obstacle_radius", active_obstacle_radius_);
-  const auto obstacles_topic =
-    node_.declare_parameter("target_planner.obstacles_topic", std::string("/floor_objects/obstacles"));
   const auto deg = node_.declare_parameter(
     "target_planner.approach_variants_deg",
     std::vector<double>{0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0});
@@ -108,18 +107,18 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   RCLCPP_INFO(node_.get_logger(), "target_planner: %zu viewpoints, %zu bins from the config, %zu tag ids",
     viewpoints_.size(), bins_.size(), tag_classes_.size());
 
-  obstacles_pub_ = node_.create_publisher<sensor_msgs::msg::PointCloud2>(obstacles_topic, 1);
-  obstacles_timer_ = node_.create_wall_timer(std::chrono::milliseconds(500), [this]() {
-      if (home_pending_) {
-        if (const auto r = robot_.pose()) {  // the robot pose came late (TF not up yet at the start)
-          home_ = r;
-          home_pending_ = false;
-          RCLCPP_INFO(node_.get_logger(), "home pose (%.2f, %.2f, %.0f deg), first pose after the start", r->x, r->y,
-            r->yaw * 180.0 / M_PI);
-        }
-      }
-      publish_obstacles();
-    });
+}
+
+void TargetPlanner::tick()
+{
+  if (home_pending_) {
+    if (const auto r = robot_.pose()) {  // the robot pose came late (TF not up yet at the start)
+      home_ = r;
+      home_pending_ = false;
+      RCLCPP_INFO(node_.get_logger(), "home pose (%.2f, %.2f, %.0f deg), first pose after the start", r->x, r->y,
+        r->yaw * 180.0 / M_PI);
+    }
+  }
 }
 
 std::string TargetPlanner::bin_class_for(const std::string & object_class)
@@ -299,6 +298,20 @@ bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
 // when it is seen).
 void TargetPlanner::infer_last_bin()
 {
+  if (infer_last_bin_) {   // false: every bin is read from its own tag (bin_check_task visits the third bin too)
+    infer_from_other_two("inferred from the other two tags");
+  }
+}
+
+// S18 (user 2026-12-10): read every tag, but when the last bin front cannot be reached, infer it after all.
+bool TargetPlanner::infer_missing_bin()
+{
+  return infer_from_other_two("inferred from the other two tags (its front could not be reached)") &&
+         bins_confirmed();
+}
+
+bool TargetPlanner::infer_from_other_two(const char * why)
+{
   std::set<std::string> left{RecycleBin::BIN_CAN, RecycleBin::BIN_PLASTIC, RecycleBin::BIN_PAPER};
   int32_t unknown = -1;
   size_t unknown_count = 0;
@@ -316,9 +329,10 @@ void TargetPlanner::infer_last_bin()
   if (unknown_count == 1 && left.size() == 1) {
     bins_[unknown].bin_class = *left.begin();
     bins_[unknown].source = RecycleBin::SOURCE_TAG;
-    RCLCPP_INFO(node_.get_logger(), "bin %d: %s inferred from the other two tags", unknown,
-      bins_[unknown].bin_class.c_str());
+    RCLCPP_INFO(node_.get_logger(), "bin %d: %s %s", unknown, bins_[unknown].bin_class.c_str(), why);
+    return true;
   }
+  return false;
 }
 
 void TargetPlanner::update_position(int32_t object_id, double x, double y)
@@ -596,7 +610,6 @@ void TargetPlanner::mark_picked(int32_t object_id)
   held_ = object_id;
   // Not an obstacle any more: tell the costmap now, not at the next timer tick (up to 0.5 s). The next plan starts
   // right here (a failed retreat, K10, plans 0.1 s later), and the old spot sits under the turning footprint.
-  publish_obstacles();
 }
 
 void TargetPlanner::mark_placed(int32_t object_id)
@@ -608,7 +621,27 @@ void TargetPlanner::mark_placed(int32_t object_id)
   if (held_ == object_id) {
     held_ = -1;
   }
-  publish_obstacles();
+}
+
+std::vector<FloorObject> TargetPlanner::all_objects() const
+{
+  std::vector<FloorObject> out;
+  out.reserve(objects_.size());
+  for (const auto & [id, o] : objects_) {
+    out.push_back(o);
+  }
+  return out;
+}
+
+std::vector<bool> TargetPlanner::bins_checked() const
+{
+  std::vector<bool> out(bins_.size(), false);
+  for (const auto i : checked_bins_) {
+    if (i >= 0 && static_cast<size_t>(i) < out.size()) {
+      out[i] = true;
+    }
+  }
+  return out;
 }
 
 void TargetPlanner::forget_bin(int32_t bin_index)
@@ -850,7 +883,6 @@ void TargetPlanner::mark_dropped(int32_t object_id)
   if (held_ == object_id) {
     held_ = -1;
   }
-  publish_obstacles();  // an obstacle again, where it now lies
 }
 
 bool TargetPlanner::frontier_left() const
@@ -907,36 +939,23 @@ Task TargetPlanner::home_task() const
 
 // ---- obstacles (docs 4.1) --------------------------------------------------------------------------------
 
-void TargetPlanner::publish_obstacles()
+// Camera layer of the planning grid (plan 5-2): every recorded floor object still lying where it was seen, except the
+// one being approached (the approach pose stands inside its padding) and the held one.
+std::vector<std::pair<double, double>> TargetPlanner::obstacle_objects() const
 {
-  // Every recorded floor object, the one being approached too (a path must not run over it): that one with a
-  // ring of about its own size, so the approach pose (reach_x ahead) stays clear of it.
-  std::vector<std::tuple<double, double, double>> centres;
+  std::vector<std::pair<double, double>> out;
   for (const auto & [id, o] : objects_) {
-    if (lost_.count(id) || o.status == FloorObject::STATUS_PICKED || o.status == FloorObject::STATUS_PLACED) {
+    if (id == active_ || id == held_ || lost_.count(id) || o.status == FloorObject::STATUS_PICKED ||
+      o.status == FloorObject::STATUS_PLACED)
+    {
       continue;
     }
-    centres.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y,
-      id == active_ ? active_obstacle_radius_ : obstacle_radius_);
-  }
-  constexpr int kRing = 8;
-  sensor_msgs::msg::PointCloud2 cloud;
-  cloud.header.stamp = node_.now();
-  cloud.header.frame_id = robot_.map_frame();
-  sensor_msgs::PointCloud2Modifier mod(cloud);
-  mod.setPointCloud2FieldsByString(1, "xyz");
-  mod.resize(centres.size() * (kRing + 1));
-  sensor_msgs::PointCloud2Iterator<float> x(cloud, "x"), y(cloud, "y"), z(cloud, "z");
-  for (const auto & [cx, cy, radius] : centres) {
-    for (int k = 0; k <= kRing; ++k, ++x, ++y, ++z) {
-      const double r = k == kRing ? 0.0 : radius;
-      const double a = 2.0 * M_PI * k / kRing;
-      *x = static_cast<float>(cx + r * std::cos(a));
-      *y = static_cast<float>(cy + r * std::sin(a));
-      *z = 0.05f;
+    if (!unknown_objects_block_ && o.object_class == FloorObject::CLASS_UNKNOWN) {
+      continue;   // LiDAR still sees anything tall; the walls and boxes are in the map
     }
+    out.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y);
   }
-  obstacles_pub_->publish(cloud);
+  return out;
 }
 
 }  // namespace logicat_mission
