@@ -76,6 +76,84 @@ def detector_args(a):
                               min_range=0.35, fit=True)
 
 
+class FloorClassifier:
+    """Floor objects (depth geometry) + class probabilities (language path on `policy`'s VLM, weights shared).
+
+    `policy` can be any loaded SmolVLAPolicy whose VLM equals smolvla_base's: a fine-tuned VLA trained with
+    train_expert_only keeps it bit-identical (center_v1: 345/345 VLM tensors), so the VLA itself can be passed."""
+
+    def __init__(self, policy, image_key, classes=CLASSES, questions=None, margin=0.15, min_height=0.015,
+                 ignore_bottom=0.0):
+        self.policy, self.image_key, self.classes, self.margin = policy, image_key, list(classes), margin
+        self.det = detector_args(argparse.Namespace(min_height=min_height, ignore_bottom=ignore_bottom))
+        self.br = SmolVLABranch(policy, SMOLVLM2_DIR, A3)
+        tk = tokenizer()
+        self.h, self.w = policy.config.input_features[image_key].shape[1:]
+        state = policy.config.input_features.get("observation.state")
+        self.state_dim = state.shape[0] if state is not None else ARM_DIM
+        self.qs = [tk([f"User: {t}<end_of_utterance>\nAssistant:"], return_tensors="pt") for t in (questions or QUESTIONS)]
+        self.cls_ids = class_token_ids(tk, self.classes)
+
+    @torch.no_grad()
+    def detect(self, color, depth, K, mask):
+        from lerobot.utils.constants import OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TOKENS
+
+        t = time.perf_counter()
+        objs, (n, d, ratio), _ = find_objects(color, depth, K, self.det, mask)
+        res = dict(objs=objs, d=d, ratio=ratio, t_det=time.perf_counter() - t, t_cls=0.0, crops=[], probs=None)
+        if not objs:
+            return res
+        crops = [square_crop(hide_occluders(color, objs, i), o["bbox"], self.margin, (self.w, self.h))
+                 for i, o in enumerate(objs)]
+        imgs = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float().div(255).cuda()
+        B = len(objs)
+        torch.cuda.synchronize()
+        t = time.perf_counter()
+        logp = 0
+        for q in self.qs:
+            batch = {OBS_LANGUAGE_TOKENS: q["input_ids"].expand(B, -1).cuda(),
+                     OBS_LANGUAGE_ATTENTION_MASK: q["attention_mask"].bool().expand(B, -1).cuda(),
+                     "observation.state": torch.zeros(B, self.state_dim, device="cuda"), self.image_key: imgs}
+            logits = self.br.logits(batch).float()
+            scores = torch.stack([logits[:, ids].max(1).values for ids in self.cls_ids], 1)  # B x C
+            logp = logp + scores.log_softmax(1)
+        torch.cuda.synchronize()
+        res["t_cls"] = time.perf_counter() - t
+        vlm = (logp / len(self.qs)).softmax(1).cpu().numpy()
+        shape_L = np.array([[class_likelihood(o.get("fit"), self.classes)[c] for c in self.classes] for o in objs])
+        probs = vlm * shape_L
+        res.update(crops=crops, vlm=vlm, shape_L=shape_L, probs=probs / probs.sum(1, keepdims=True))
+        return res
+
+    def report(self, res, color, save_dir, k, echo=True):
+        """Print the result lines (the format integ tools parse) and save crops + the annotated scene."""
+        objs, img = res["objs"], color.copy()
+        lines = []
+        if not objs:
+            lines.append(f"no objects (floor inliers {res['ratio']:.0%}, camera {res['d']:.2f} m above floor)")
+        else:
+            B = len(objs)
+            lines.append(f"{B} object(s): detect {res['t_det']*1000:.0f} ms, classify {res['t_cls']*1000:.0f} ms (batch {B})")
+            for i, (o, pr) in enumerate(zip(objs, res["probs"])):
+                c = int(pr.argmax())
+                label = f"{self.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
+                lines.append(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(self.classes, pr))
+                             + "  (vlm " + " ".join(f"{v:.2f}" for v in res["vlm"][i]) + ", shape "
+                             + " ".join(f"{v:.1f}" for v in res["shape_L"][i]) + ")"
+                             + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}"
+                             + f"  long_axis_camera {o['long_axis_camera']}")
+                cv2.imwrite(str(save_dir / f"{k:03d}_{i}_{self.classes[c]}.jpg"), cv2.cvtColor(res["crops"][i], cv2.COLOR_RGB2BGR))
+                x1, y1, x2, y2 = o["bbox"]
+                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)
+                cv2.putText(img, f"[{i}] {label}", (x1, max(15, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        cv2.imwrite(str(save_dir / f"{k:03d}_scene.jpg"), img)
+        lines.append(f"  saved {save_dir}/{k:03d}_*.jpg")
+        if echo:
+            for line in lines:
+                print(line, flush=True)
+        return lines
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--question", action="append", help="override the questions (repeat for several)")
@@ -88,15 +166,9 @@ def main():
     a = ap.parse_args()
     a.save_dir.mkdir(parents=True, exist_ok=True)
 
-    from lerobot.utils.constants import OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TOKENS
-
     p, keys = load_smolvla(n_cams=1)
     p.eval()
-    br = SmolVLABranch(p, SMOLVLM2_DIR, A3)
-    tk = tokenizer()
-    h, w = p.config.input_features[keys[0]].shape[1:]
-    qs = [tk([f"User: {t}<end_of_utterance>\nAssistant:"], return_tensors="pt") for t in (a.question or QUESTIONS)]
-    cls_ids = class_token_ids(tk, a.classes)
+    fc = FloorClassifier(p, keys[0], a.classes, a.question, a.margin, a.min_height, a.ignore_bottom)
 
     rclpy.init()
     node = rclpy.create_node("floor_classify")
@@ -115,50 +187,11 @@ def main():
             except EOFError:
                 break
         color, depth, K = rx.latest_stable()
-        t = time.perf_counter()
-        objs, (n, d, ratio), _ = find_objects(color, depth, K, detector_args(a), rx.mask)
-        t_det = time.perf_counter() - t
-        img = color.copy()
-        if not objs:
-            print(f"no objects (floor inliers {ratio:.0%}, camera {d:.2f} m above floor)")
-        else:
-            crops = [square_crop(hide_occluders(color, objs, i), o["bbox"], a.margin, (w, h)) for i, o in enumerate(objs)]
-            imgs = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float().div(255).cuda()
-            B = len(objs)
-            torch.cuda.synchronize()
-            t = time.perf_counter()
-            logp = 0
-            for q in qs:
-                batch = {OBS_LANGUAGE_TOKENS: q["input_ids"].expand(B, -1).cuda(),
-                         OBS_LANGUAGE_ATTENTION_MASK: q["attention_mask"].bool().expand(B, -1).cuda(),
-                         "observation.state": torch.zeros(B, ARM_DIM, device="cuda"), keys[0]: imgs}
-                logits = br.logits(batch).float()
-                scores = torch.stack([logits[:, ids].max(1).values for ids in cls_ids], 1)  # B x C
-                logp = logp + scores.log_softmax(1)
-            torch.cuda.synchronize()
-            t_cls = time.perf_counter() - t
-            vlm = (logp / len(qs)).softmax(1).cpu().numpy()
-            shape_L = np.array([[class_likelihood(o.get("fit"), a.classes)[c] for c in a.classes] for o in objs])
-            probs = vlm * shape_L
-            probs = probs / probs.sum(1, keepdims=True)
-            print(f"{B} object(s): detect {t_det*1000:.0f} ms, classify {t_cls*1000:.0f} ms (batch {B})")
-            for i, (o, pr) in enumerate(zip(objs, probs)):
-                c = int(pr.argmax())
-                label = f"{a.classes[c]} {pr[c]:.2f}" + (" partial" if o["touches_edge"] else "")
-                print(f"  [{i}] {label:<22} " + " ".join(f"{n}={v:.2f}" for n, v in zip(a.classes, pr))
-                      + "  (vlm " + " ".join(f"{v:.2f}" for v in vlm[i]) + ", shape " + " ".join(f"{v:.1f}" for v in shape_L[i]) + ")"
-                      + f"  {o['shape']}  bbox {o['bbox']} xyz {o['xyz']}"
-                      + f"  long_axis_camera {o['long_axis_camera']}")
-                cv2.imwrite(str(a.save_dir / f"{k:03d}_{i}_{a.classes[c]}.jpg"), cv2.cvtColor(crops[i], cv2.COLOR_RGB2BGR))
-                x1, y1, x2, y2 = o["bbox"]
-                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 160, 255) if o["touches_edge"] else (0, 255, 0), 2)
-                cv2.putText(img, f"[{i}] {label}", (x1, max(15, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        cv2.imwrite(str(a.save_dir / f"{k:03d}_scene.jpg"), img)
-        print(f"  saved {a.save_dir}/{k:03d}_*.jpg", flush=True)
+        fc.report(fc.detect(color, depth, K, rx.mask), color, a.save_dir, k)
         k += 1
         if a.once:
             break
-    br.remove()
+    fc.br.remove()
     sys.stdout.flush()
     os._exit(0)
 
