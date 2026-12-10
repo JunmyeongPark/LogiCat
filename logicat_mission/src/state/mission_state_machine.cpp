@@ -172,6 +172,14 @@ std::optional<Transition> MissionStateMachine::bin_view_retry_or_f30(const std::
         reason + ", look at bin " + std::to_string(check.target_id - kBinCheck) + " once more from farther");
     }
   }
+  // S18 (user 2026-12-10): two tags read, the last bin front out of reach: its material is the one left, go on.
+  if (q_.infer_missing_bin()) {
+    ctx_.bin_view_tries = 0;
+    ctx_.bin_view_retries = 0;
+    ctx_.bin_view_wide = false;
+    ctx_.search_bins = false;
+    return usable_target_or_viewpoint("S18");
+  }
   return fault(FaultCode::F30_CANNOT_PLACE, reason, row, false);
 }
 
@@ -430,6 +438,7 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
   ctx_.recoverable = true;
   ctx_.dropping = false;  // a put-down stopped by G1: the gripper is measured again below (D7)
   ctx_.swap_target = -1;
+  const bool first_start = !ctx_.started;
   if (!ctx_.started) {
     ctx_.started = true;
     q_.remember_home();
@@ -442,6 +451,9 @@ std::optional<Transition> MissionStateMachine::handle_wait(const Event & e)
     return to_bin_or_search("W2", "resume holding an object");
   }
   ctx_.holding = false;  // W3
+  if (!limits_.scan_at_stops && limits_.scan_at_start && first_start) {
+    return go(MissionState::SEARCH, "W3", "start: scan in place");
+  }
   if (!limits_.scan_at_stops) {
     auto t = decide("W3");
     if (t) {
@@ -732,6 +744,13 @@ std::optional<Transition> MissionStateMachine::handle_place(const Event & e)
     ctx_.holding = false;
     q_.mark_placed(ctx_.held_object_id);
     ++ctx_.objects_placed;
+    if (!q_.bins_confirmed()) {
+      // Bin tags still unread (route phase, a P9 / X1 object): one object fewer on the floor may have opened a bin
+      // front that was cut off, so the bin fronts get their looks again (bounded: one reset per placed object).
+      ctx_.bin_view_tries = 0;
+      ctx_.bin_view_retries = 0;
+      q_.retry_bin_checks();
+    }
     const bool done = ctx_.objects_placed >= ctx_.objects_goal;
     ctx_.after_retreat = done ? AfterRetreat::Done : AfterRetreat::Next;   // no retreat (2026-12-09), same next step
     return after_retreat(done ? "L4" : "L3", "placed");

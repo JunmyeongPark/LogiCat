@@ -45,6 +45,9 @@ public:
   virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
   // F30 policy (b): the bin fronts are looked at once more, from farther (S17, L10); the checked ones count again.
   virtual void retry_bin_checks() {}
+  // S18: the last bin front could not be reached and read: give it the material the other two tags leave
+  // (target_planner.infer_last_bin false reads every tag while it can). True when every bin now has its material.
+  virtual bool infer_missing_bin() {return false;}
   // L10: read this bin's tag again from its front (its material is forgotten until then). False when the material
   // does not come from a tag (bin_classes in the config): nothing to read again.
   virtual bool recheck_bin(int32_t /*bin_index*/) {return false;}

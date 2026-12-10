@@ -89,6 +89,14 @@ struct FakeQueries : MissionQueries
   void mark_bin_checked(int32_t i) override {checked.push_back(i);}
   int bin_check_retries{0};    // retry_bin_checks calls (S17, L10)
   void retry_bin_checks() override {++bin_check_retries;}
+  bool infer_ok{false};        // two tags read: infer_missing_bin gives the third (S18)
+  bool infer_missing_bin() override
+  {
+    if (infer_ok) {
+      bins_ok = true;
+    }
+    return infer_ok;
+  }
   bool tag_bins{false};        // bin materials come from tags (L10 may read one again)
   std::set<int32_t> rechecked;
   bool recheck_bin(int32_t i) override
@@ -1344,6 +1352,58 @@ TEST_F(MissionFlow, S15_bin_fronts_unreachable_tried_then_F30)
   expect(plan(false), "S17", MS::PATH_PLANNING);   // F30 policy (b): once more from farther
   expect(plan(false), "S14", MS::FAULT);
   EXPECT_EQ(sm.context().fault.code, FaultCode::F30_CANNOT_PLACE);
+}
+
+// p3_miss with every tag read (target_planner.infer_last_bin false, 2026-12-10): the last bin front was cut off by an
+// object, the looks were used up, P9 carried the object away. The bin front then gets its looks again, no F30.
+TEST_F(MissionFlow, placed_blocker_gives_the_bin_fronts_their_looks_again)
+{
+  to_search();
+  for (int i = 0; i < 2; ++i) {
+    expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+    drive_and_scan();
+  }
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);  // last route viewpoint
+  for (int i = 0; i < sm.limits().bin_view_tries; ++i) {
+    expect(plan(false), "P4", MS::PATH_PLANNING);
+  }
+  expect(plan(false), "S17", MS::PATH_PLANNING);   // once more from farther
+  q.blocker = 4;
+  expect(plan(false), "P9", MS::PATH_PLANNING);    // that one is cut off too: carry the object away
+  q.blocker = -1;
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K2", MS::PICK);
+  q.bin_known = true;                              // its own bin was read already
+  expect(pick_exec(true), "C7", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K3", MS::PLACE);
+  const int retries = q.bin_check_retries;
+  expect(place_exec(true), "L3", MS::SEARCH);         // the fixture scans at stops
+  expect(search(), "S15", MS::PATH_PLANNING);          // was S14 F30: no look left
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  EXPECT_EQ(sm.context().bin_view_tries, 1);
+  EXPECT_EQ(sm.context().bin_view_retries, 0);
+  EXPECT_EQ(q.bin_check_retries, retries + 1);
+}
+
+// User 2026-12-10: every tag is read while it can be; the last bin front out of reach: infer it and go on (S18).
+TEST_F(MissionFlow, S18_last_bin_front_unreachable_infers_it_and_goes_on)
+{
+  to_search();
+  for (int i = 0; i < 2; ++i) {
+    expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+    drive_and_scan();
+  }
+  expect(search(FaultCode::F10_NOTHING_FOUND), "S5", MS::PATH_PLANNING);
+  for (int i = 0; i < sm.limits().bin_view_tries; ++i) {
+    expect(plan(false), "P4", MS::PATH_PLANNING);
+  }
+  expect(plan(false), "S17", MS::PATH_PLANNING);
+  q.infer_ok = true;
+  q.pickable = true;
+  expect(plan(false), "S18", MS::PATH_PLANNING);   // was S14 F30
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  EXPECT_EQ(phase(), MS::PHASE_DELIVER);
 }
 
 TEST_F(MissionFlow, swap_on_the_way_to_a_bin_front_keeps_the_route_phase)

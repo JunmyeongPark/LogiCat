@@ -16,6 +16,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FloorObject.msg"
   "msg/FloorObjectArray.msg"
   "msg/RecycleBin.msg"
+  "msg/RecycleBinArray.msg"
   "msg/Detection.msg"
   "msg/TrackGoal.msg"
   "msg/TrackStatus.msg"

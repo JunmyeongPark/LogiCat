@@ -97,6 +97,8 @@ planning_master:
                                                    # D16 (user, 2026-12-07): footprint kept (nav2.yaml); measure the held object's front edge in
                                                    # this pose on the robot: beyond +0.100 m, pull the pose in or widen the footprint front
       bin_look_pose: [0.0, -1.0, 0.7, 0.3]         # bin tags: camera 27.8 deg down (observe pose sees tags only within ~0.5 m)
+      travel_tolerance: 0.10                       # rad: before the base moves (PATH_PLANNING) any joint farther from the drive
+                                                   # (carry when holding) pose sends the arm there first (issue #29, failed pick)
       # Moving the arm (speed, IK, trajectories) is control's job: logicat_control/config/control.yaml.
       # The poses stay here for coverage (observation pose geometry) and must match control.yaml.
     grip:                    # gripper_left_joint [m], real command range -0.003 .. 0.0225 (ros2_control xacro)
@@ -109,7 +111,15 @@ planning_master:
     perception:
       detect_action: /detect                       # PC perception (logicat_interfaces/Detect), one client in planning_master
       server_wait: 0.0                             # s to wait for the server, 0 = as long as it takes
+      # The fitted floor plane (Detect.floor_plane) is checked against TF before use (issue 2026-12-10: in the bin-look
+      # view the fit took the bin wall for the floor, tag 32 landed 0.24 m behind the robot). Off by more than this:
+      # the objects of that view are dropped, AprilTags go to the map by TF. 0 = no check (a robot whose wrist-camera
+      # FK is still off by the old 41 deg must use 0: there the plane is right and TF is not).
+      plane_max_tilt_deg: 12.0
+      plane_max_height_error: 0.06                 # m, plane distance vs TF camera height
     search:
+      unknown_wall_margin: 0.0  # m: an "unknown" sighting with a map wall or LiDAR obstacle (box) this close is not
+                                # recorded (the foot of the wall or box; real maze 2026-12-10). 0 = record everything
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
       bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
