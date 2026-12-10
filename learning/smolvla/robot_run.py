@@ -277,6 +277,8 @@ def detected_pose(shape):
 # moves from v 333 (in the closed-jaw mask) to v 266 (grid search, 2026-12-10).
 LOOK_DOWN = (-0.34, -1.03, 2.00)
 LOOK_UP_J4 = -0.25        # wrist up from the observation pose: objects cut at the top edge come down into the image
+LOOK_MAX_RANGE = 0.42     # m from the joint1 axis: a second look only for objects the arm could pick (the dataset
+                          # ends at 0.31 +- 0.06 m); a far one cut at the top edge was a wall box (2026-12-10)
 
 
 def look_for(o, shape_hw=(480, 640)):
@@ -298,7 +300,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
     (joint1 to it for a side cut, LOOK_DOWN / wrist up for a bottom / top cut) and returns the new joints, then detect
     again with the same choice (at most max_looks times). The final yaw / range use the joints of that detection."""
     import math
-    choice, looks = None, 0
+    choice, looks, q_home = None, 0, np.array(q4, float)   # q_home: the detection pose to come back to
     while True:
         t_w = time.monotonic()   # after a second look the depth buffer starts empty; Wi-Fi can be slow to refill it
         while len(rx.depths) < rx.depths.maxlen and time.monotonic() - t_w < 15:
@@ -335,7 +337,7 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             base = cp.to_base(list(q4), [o["xyz"]])[0]
             wall = lidar_reject(scan() if scan else None, base)
             if o["touches_edge"]:
-                if not wall:
+                if not wall and math.hypot(base[0] - arm_ik.J1_X, base[1]) <= LOOK_MAX_RANGE:
                     partials.append((p, i, base, look_for(o)))
                 print(f"  [{i}] skipped: partial (cut by the image edge or the gripper mask)", flush=True)
                 continue
@@ -368,6 +370,8 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
                 continue
         if best is None:
             print(f"no whole {cls} with probability >= {DETECT_MIN_PROB}: detecting again", flush=True)
+            if looks and look is not None:        # back to the detection pose (second looks do not add up)
+                q4 = look(float(q_home[0]), tuple(q_home[1:]))
             choice, looks = None, 0
             continue
         _, i, p, dp, o, b = best
