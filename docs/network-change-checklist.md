@@ -46,11 +46,11 @@ export ROS_DOMAIN_ID=<로봇 도메인> RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CY
 3. **(선택) 대역폭**(카메라를 쓸 때만). PC에서 `iperf3 -s`, Pi에서 `iperf3 -c <PC IP>`. 카메라 color + depth는 약 27 Mbit/s다(6-8).
 4. **지연.** bringup 뒤 PC에서 `/odom` 같은 50 Hz 토픽의 나이(지금 시각 − header 시각)와 수신 Hz를 본다.
 
-## 5. 우리 로봇 값 (예시, `robot:=mine`)
+## 5. 우리 로봇 값 (예시, 도메인 28 로봇)
 
 | 항목 | 값 |
 |---|---|
-| 도메인 | 28 |
+| 도메인 | 28 (bringup은 `robot:=team`) |
 | PC | 호스트명 `pa28pc`, 인터페이스 `wlp128s20f3` |
 | Pi | 호스트명 `pa28pi`, 인터페이스 `wlan0`, Pi chrony `server pa28pc.local iburst prefer` |
 | 12-08 | KANT_PA1_15F: PC 10.2.170.56, Pi 10.2.170.57 |
