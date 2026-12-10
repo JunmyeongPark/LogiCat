@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogiCat 시스템 구조도</title>
+<style>
+body{margin:0;background:#f6f4ef;color:#1c1e21;font-family:'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;line-height:1.6}
+main{max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+h1{font-size:1.6rem;margin:0 0 4px}
+h2{font-size:1.15rem;margin:36px 0 10px}
+p.lead{color:#565c63;margin:0 0 8px}
+figure{margin:0;background:#fdfcf9;border:1px solid #d9d4c9;border-radius:8px;padding:12px}
+.scroll{overflow-x:auto}
+.scroll svg{display:block;width:100%;min-width:820px;height:auto}
+.detail{min-height:3rem;margin-top:10px;padding-top:10px;border-top:1px solid #d9d4c9;font-size:.9rem}
+.detail h3{margin:0 0 4px;font-size:1rem;font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace}
+.detail .hint{color:#565c63;margin:0}
+.detail table{border-collapse:collapse;width:100%;margin-top:6px}
+.detail th,.detail td{border:1px solid #d9d4c9;padding:3px 8px;text-align:left;vertical-align:top}
+.detail th{background:#efece5}
+code{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:.9em}
+</style>
+</head>
+<body>
+<main>
+<h1>LogiCat 시스템 구조도</h1>
+<p class="lead">2026-12-10 기준. 원본과 표·설명은 <a href="../../system-architecture.md">system-architecture.md</a>에 있다. 노드나 화살표를 누르면 연결된 것만 강조되고 아래에 주고받는 것이 나온다. 다시 누르면 풀린다.</p>
+<h2>1-1. 배치: 하드웨어 → 브리지 → Pi → PC</h2>
+<figure data-d="1-placement"><div class="scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 724" width="1100" height="724" role="img" aria-label="1-1. 배치: 하드웨어 → 브리지 → Pi → PC" class="arch">
+<title>1-1. 배치: 하드웨어 → 브리지 → Pi → PC</title>
+<style>
+.arch{font-family:'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif}
+.arch .bg{fill:#fdfcf9}
+.arch .band rect{fill:#efece5;fill-opacity:.55;stroke:#d9d4c9}
+.arch .band .bl{font-size:12.5px;font-weight:700;fill:#1c1e21}
+.arch .band .bs{font-size:12.5px;fill:#565c63}
+.arch .node .box{fill:#fff;stroke:#b9b2a4;stroke-width:1.2}
+.arch .node.hw .box{fill:#efece5;stroke-dasharray:4 3}
+.arch .node .label{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:13.5px;font-weight:700;fill:#1c1e21}
+.arch .node .role{font-size:13px;fill:#565c63}
+.arch .edge .stroke{fill:none;stroke:#565c63;stroke-width:1.6}
+.arch .edge.hw .stroke{stroke-dasharray:2 4}
+.arch .edge.viz .stroke{stroke-dasharray:6 4}
+.arch .edge.wifi .stroke{stroke:#0d6767;stroke-width:3.4}
+.arch .elabel{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:11.5px;fill:#565c63}
+.arch .edge.wifi .elabel{fill:#0d6767;font-weight:700}
+.arch .halo{fill:#fdfcf9;fill-opacity:.92}
+.arch .lg{font-size:12.5px;fill:#565c63}
+.arch .node,.arch .edge{cursor:pointer}
+.arch .edge .hit{fill:none;stroke:transparent;stroke-width:14}
+.arch.has-sel .edge:not(.on),.arch.has-sel .node:not(.on){opacity:.28}
+.arch .node.on .box{stroke:#0d6767;stroke-width:2.6}
+.arch .edge.on .stroke{stroke-width:3}
+</style>
+<defs>
+<marker id="a-1-placement-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#565c63"/></marker>
+<marker id="a-1-placement-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d6767"/></marker>
+</defs>
+<rect class="bg" x="0" y="0" width="1100" height="724"/>
+<rect x="14" y="11" width="11" height="11" rx="2" fill="#6b7280"/><text class="lg" x="30" y="20">실제 하드웨어</text>
+<rect x="132" y="11" width="11" height="11" rx="2" fill="#c2410c"/><text class="lg" x="148" y="20">브리지</text>
+<rect x="205.5" y="11" width="11" height="11" rx="2" fill="#1f6f9a"/><text class="lg" x="221.5" y="20">기존 패키지 노드</text>
+<rect x="343" y="11" width="11" height="11" rx="2" fill="#2e7d32"/><text class="lg" x="359" y="20">팀 신규 노드</text>
+<g class="edge wifi"><path class="stroke" d="M455.5,16 h26"/></g><text class="lg" x="487.5" y="20">Wi-Fi · DDS (Pi ↔ PC)</text>
+<g class="edge hw"><path class="stroke" d="M654.5,16 h26"/></g><text class="lg" x="686.5" y="20">하드웨어 배선(TTL·USB)</text>
+<g transform="translate(0 34)">
+<g class="band"><rect x="10" y="10" width="1080" height="112" rx="8"/><text x="20" y="26"><tspan class="bl">실제 하드웨어</tspan></text></g>
+<g class="band"><rect x="10" y="140" width="1080" height="112" rx="8"/><text x="20" y="156"><tspan class="bl">브리지</tspan></text></g>
+<g class="band"><rect x="10" y="290" width="1080" height="210" rx="8"/><text x="20" y="306"><tspan class="bl">Raspberry Pi 4</tspan><tspan class="bs"> · 엣지 컴퓨터</tspan></text></g>
+<g class="band"><rect x="10" y="580" width="1080" height="100" rx="8"/><text x="20" y="596"><tspan class="bl">PC</tspan><tspan class="bs"> · 클라우드 컴퓨터 (노트북 8 GB GPU)</tspan></text></g>
+<g class="edge hw" data-i="0" data-from="WHEEL" data-to="OPENCR" tabindex="0"><title>WHEEL ↔ OPENCR: TTL</title><path class="hit" d="M120,91 L120,164"/><path class="stroke" d="M120,91 L120,164" marker-end="url(#a-1-placement-m)" marker-start="url(#a-1-placement-m)"/>
+<rect class="halo" x="105.65" y="119" width="28.7" height="18" rx="3"/>
+<text class="elabel" x="120" y="132" text-anchor="middle">TTL</text>
+</g>
+<g class="edge hw" data-i="1" data-from="ARM" data-to="OPENCR" tabindex="0"><title>ARM ↔ OPENCR: TTL</title><path class="hit" d="M345,108 L345,164"/><path class="stroke" d="M345,108 L345,164" marker-end="url(#a-1-placement-m)" marker-start="url(#a-1-placement-m)"/>
+<rect class="halo" x="330.65" y="127" width="28.7" height="18" rx="3"/>
+<text class="elabel" x="345" y="140" text-anchor="middle">TTL</text>
+</g>
+<g class="edge hw" data-i="2" data-from="IMUHW" data-to="OPENCR" tabindex="0"><title>IMUHW — OPENCR</title><path class="hit" d="M575,91 L575,164"/><path class="stroke" d="M575,91 L575,164"/>
+</g>
+<g class="edge hw" data-i="3" data-from="LDS" data-to="USB2LDS" tabindex="0"><title>LDS — USB2LDS</title><path class="hit" d="M775,86 L775,164"/><path class="stroke" d="M775,86 L775,164"/>
+</g>
+<g class="edge hw" data-i="4" data-from="OPENCR" data-to="CM" tabindex="0"><title>OPENCR ↔ CM: USB /dev/ttyACM0</title><path class="hit" d="M195,238 L195,314"/><path class="stroke" d="M195,238 L195,314" marker-end="url(#a-1-placement-m)" marker-start="url(#a-1-placement-m)"/>
+<rect class="halo" x="135.79999999999998" y="267" width="118.40000000000003" height="18" rx="3"/>
+<text class="elabel" x="195" y="280" text-anchor="middle">USB /dev/ttyACM0</text>
+</g>
+<g class="edge hw" data-i="5" data-from="USB2LDS" data-to="COIN" tabindex="0"><title>USB2LDS → COIN: USB /dev/ttyUSB0</title><path class="hit" d="M775,221 L775,314"/><path class="stroke" d="M775,221 L775,314" marker-end="url(#a-1-placement-m)"/>
+<rect class="halo" x="715.8" y="261" width="118.40000000000003" height="18" rx="3"/>
+<text class="elabel" x="775" y="274" text-anchor="middle">USB /dev/ttyUSB0</text>
+</g>
+<g class="edge hw" data-i="6" data-from="D435" data-to="RS" tabindex="0"><title>D435 → RS: USB 3</title><path class="hit" d="M980,91 L980,314"/><path class="stroke" d="M980,91 L980,314" marker-end="url(#a-1-placement-m)"/>
+<rect class="halo" x="958.75" y="191" width="42.5" height="18" rx="3"/>
+<text class="elabel" x="980" y="204" text-anchor="middle">USB 3</text>
+</g>
+<g class="edge wifi" data-i="7" data-from="PI" data-to="PC" tabindex="0"><title>PI ↔ PC: Wi-Fi · DDS 같은 ROS_DOMAIN_ID, 정적 피어</title><path class="hit" d="M550,500 L550,580"/><path class="stroke" d="M550,500 L550,580" marker-end="url(#a-1-placement-w)" marker-start="url(#a-1-placement-w)"/>
+<rect class="halo" x="562" y="516" width="194.30000000000004" height="32" rx="3"/>
+<text class="elabel" x="566" y="529" text-anchor="start">Wi-Fi · DDS</text>
+<text class="elabel" x="566" y="543" text-anchor="start">같은 ROS_DOMAIN_ID, 정적 피어</text>
+</g>
+<g class="node hw" data-id="WHEEL" tabindex="0"><title>실제 하드웨어: 바퀴 DYNAMIXEL ×2 (ID 1, 2)</title>
+<rect class="box" x="30" y="34" width="180" height="57" rx="6"/>
+<rect x="30" y="34" width="180" height="57" rx="6" fill="#6b7280" fill-opacity=".07"/>
+<rect x="30" y="34" width="6" height="57" rx="2" fill="#6b7280"/>
+<text class="label" x="45" y="60">바퀴 DYNAMIXEL ×2</text>
+<text class="role" x="45" y="77">(ID 1, 2)</text>
+</g>
+<g class="node hw" data-id="ARM" tabindex="0"><title>실제 하드웨어: 팔 DYNAMIXEL ×4 (ID 11–14) + 그리퍼 ×1 (OpenMANIPULATOR-X)</title>
+<rect class="box" x="230" y="34" width="230" height="74" rx="6"/>
+<rect x="230" y="34" width="230" height="74" rx="6" fill="#6b7280" fill-opacity=".07"/>
+<rect x="230" y="34" width="6" height="74" rx="2" fill="#6b7280"/>
+<text class="label" x="245" y="60">팔 DYNAMIXEL ×4</text>
+<text class="role" x="245" y="77">(ID 11–14) + 그리퍼 ×1</text>
+<text class="role" x="245" y="94">(OpenMANIPULATOR-X)</text>
+</g>
+<g class="node hw" data-id="IMUHW" tabindex="0"><title>실제 하드웨어: IMU·배터리 전압 (OpenCR 보드)</title>
+<rect class="box" x="480" y="34" width="190" height="57" rx="6"/>
+<rect x="480" y="34" width="190" height="57" rx="6" fill="#6b7280" fill-opacity=".07"/>
+<rect x="480" y="34" width="6" height="57" rx="2" fill="#6b7280"/>
+<text class="label" x="495" y="60">IMU·배터리 전압</text>
+<text class="role" x="495" y="77">(OpenCR 보드)</text>
+</g>
+<g class="node hw" data-id="LDS" tabindex="0"><title>실제 하드웨어: LDS-03 LiDAR</title>
+<rect class="box" x="690" y="34" width="170" height="52" rx="6"/>
+<rect x="690" y="34" width="170" height="52" rx="6" fill="#6b7280" fill-opacity=".07"/>
+<rect x="690" y="34" width="6" height="52" rx="2" fill="#6b7280"/>
+<text class="label" x="705" y="65">LDS-03 LiDAR</text>
+</g>
+<g class="node hw" data-id="D435" tabindex="0"><title>실제 하드웨어: 손목 RealSense D435 컬러 + 깊이</title>
+<rect class="box" x="880" y="34" width="200" height="57" rx="6"/>
+<rect x="880" y="34" width="200" height="57" rx="6" fill="#6b7280" fill-opacity=".07"/>
+<rect x="880" y="34" width="6" height="57" rx="2" fill="#6b7280"/>
+<text class="label" x="895" y="60">손목 RealSense D435</text>
+<text class="role" x="895" y="77">컬러 + 깊이</text>
+</g>
+<g class="node bridge" data-id="OPENCR" tabindex="0"><title>브리지: OpenCR (ID 200, 1 Mbps) turtlebot3_manipulation.opencr 펌웨어 DYNAMIXEL TTL ↔ USB</title>
+<rect class="box" x="30" y="164" width="640" height="74" rx="6"/>
+<rect x="30" y="164" width="640" height="74" rx="6" fill="#c2410c" fill-opacity=".07"/>
+<rect x="30" y="164" width="6" height="74" rx="2" fill="#c2410c"/>
+<text class="label" x="45" y="190">OpenCR (ID 200, 1 Mbps)</text>
+<text class="role" x="45" y="207">turtlebot3_manipulation.opencr 펌웨어</text>
+<text class="role" x="45" y="224">DYNAMIXEL TTL ↔ USB</text>
+</g>
+<g class="node bridge" data-id="USB2LDS" tabindex="0"><title>브리지: USB2LDS 보드 LiDAR UART ↔ USB</title>
+<rect class="box" x="690" y="164" width="170" height="57" rx="6"/>
+<rect x="690" y="164" width="170" height="57" rx="6" fill="#c2410c" fill-opacity=".07"/>
+<rect x="690" y="164" width="6" height="57" rx="2" fill="#c2410c"/>
+<text class="label" x="705" y="190">USB2LDS 보드</text>
+<text class="role" x="705" y="207">LiDAR UART ↔ USB</text>
+</g>
+<g class="node existing" data-id="CM" tabindex="0"><title>기존 패키지 노드: ros2_control_node + turtlebot3_manipulation_hardware + 컨트롤러 6개</title>
+<rect class="box" x="30" y="314" width="330" height="74" rx="6"/>
+<rect x="30" y="314" width="330" height="74" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="30" y="314" width="6" height="74" rx="2" fill="#1f6f9a"/>
+<text class="label" x="45" y="340">ros2_control_node</text>
+<text class="role" x="45" y="357">+ turtlebot3_manipulation_hardware</text>
+<text class="role" x="45" y="374">+ 컨트롤러 6개</text>
+</g>
+<g class="node existing" data-id="COIN" tabindex="0"><title>기존 패키지 노드: coin_d4_driver</title>
+<rect class="box" x="690" y="314" width="170" height="52" rx="6"/>
+<rect x="690" y="314" width="170" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="690" y="314" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="705" y="345">coin_d4_driver</text>
+</g>
+<g class="node existing" data-id="RS" tabindex="0"><title>기존 패키지 노드: realsense2_camera</title>
+<rect class="box" x="880" y="314" width="200" height="52" rx="6"/>
+<rect x="880" y="314" width="200" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="880" y="314" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="895" y="345">realsense2_camera</text>
+</g>
+<g class="node existing" data-id="RSP" tabindex="0"><title>기존 패키지 노드: robot_state_publisher</title>
+<rect class="box" x="30" y="410" width="230" height="52" rx="6"/>
+<rect x="30" y="410" width="230" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="30" y="410" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="45" y="441">robot_state_publisher</text>
+</g>
+<g class="node new" data-id="LOC" tabindex="0"><title>팀 신규 노드: 위치 추정 kit scan_self_filter · scan_throttle · imu_odom</title>
+<rect class="box" x="290" y="410" width="330" height="74" rx="6"/>
+<rect x="290" y="410" width="330" height="74" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="290" y="410" width="6" height="74" rx="2" fill="#2e7d32"/>
+<text class="label" x="305" y="436">위치 추정 kit</text>
+<text class="role" x="305" y="453">scan_self_filter · scan_throttle</text>
+<text class="role" x="305" y="470">· imu_odom</text>
+</g>
+<g class="node existing" data-id="NAV" tabindex="0"><title>기존 패키지 노드: nav2 map_server · AMCL · collision_monitor</title>
+<rect class="box" x="650" y="410" width="260" height="57" rx="6"/>
+<rect x="650" y="410" width="260" height="57" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="650" y="410" width="6" height="57" rx="2" fill="#1f6f9a"/>
+<text class="label" x="665" y="436">nav2 map_server · AMCL</text>
+<text class="role" x="665" y="453">· collision_monitor</text>
+</g>
+<g class="node new" data-id="MISSION" tabindex="0"><title>팀 신규 노드: mission_node (logicat_mission)</title>
+<rect class="box" x="85" y="604" width="180" height="57" rx="6"/>
+<rect x="85" y="604" width="180" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="85" y="604" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="100" y="630">mission_node</text>
+<text class="role" x="100" y="647">(logicat_mission)</text>
+</g>
+<g class="node new" data-id="CONTROL" tabindex="0"><title>팀 신규 노드: control_master (logicat_control)</title>
+<rect class="box" x="285" y="604" width="180" height="57" rx="6"/>
+<rect x="285" y="604" width="180" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="285" y="604" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="300" y="630">control_master</text>
+<text class="role" x="300" y="647">(logicat_control)</text>
+</g>
+<g class="node new" data-id="DETECT" tabindex="0"><title>팀 신규 노드: detect_server (logicat_perception)</title>
+<rect class="box" x="485" y="604" width="200" height="57" rx="6"/>
+<rect x="485" y="604" width="200" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="485" y="604" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="500" y="630">detect_server</text>
+<text class="role" x="500" y="647">(logicat_perception)</text>
+</g>
+<g class="node new" data-id="DASH" tabindex="0"><title>팀 신규 노드: mission_dashboard.py</title>
+<rect class="box" x="705" y="604" width="210" height="52" rx="6"/>
+<rect x="705" y="604" width="210" height="52" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="705" y="604" width="6" height="52" rx="2" fill="#2e7d32"/>
+<text class="label" x="720" y="635">mission_dashboard.py</text>
+</g>
+<g class="node existing" data-id="RVIZ" tabindex="0"><title>기존 패키지 노드: RViz2</title>
+<rect class="box" x="935" y="604" width="120" height="52" rx="6"/>
+<rect x="935" y="604" width="120" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="935" y="604" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="950" y="635">RViz2</text>
+</g>
+</g></svg></div><div class="detail" aria-live="polite"><p class="hint">노드나 화살표를 누르면 세부 내용이 여기에 나타납니다.</p></div></figure>
+<h2>1-2. 위치 추정과 주행 명령 (Pi 중심)</h2>
+<figure data-d="2-localization"><div class="scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 734" width="1080" height="734" role="img" aria-label="1-2. 위치 추정과 주행 명령 (Pi 중심)" class="arch">
+<title>1-2. 위치 추정과 주행 명령 (Pi 중심)</title>
+<style>
+.arch{font-family:'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif}
+.arch .bg{fill:#fdfcf9}
+.arch .band rect{fill:#efece5;fill-opacity:.55;stroke:#d9d4c9}
+.arch .band .bl{font-size:12.5px;font-weight:700;fill:#1c1e21}
+.arch .band .bs{font-size:12.5px;fill:#565c63}
+.arch .node .box{fill:#fff;stroke:#b9b2a4;stroke-width:1.2}
+.arch .node.hw .box{fill:#efece5;stroke-dasharray:4 3}
+.arch .node .label{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:13.5px;font-weight:700;fill:#1c1e21}
+.arch .node .role{font-size:13px;fill:#565c63}
+.arch .edge .stroke{fill:none;stroke:#565c63;stroke-width:1.6}
+.arch .edge.hw .stroke{stroke-dasharray:2 4}
+.arch .edge.viz .stroke{stroke-dasharray:6 4}
+.arch .edge.wifi .stroke{stroke:#0d6767;stroke-width:3.4}
+.arch .elabel{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:11.5px;fill:#565c63}
+.arch .edge.wifi .elabel{fill:#0d6767;font-weight:700}
+.arch .halo{fill:#fdfcf9;fill-opacity:.92}
+.arch .lg{font-size:12.5px;fill:#565c63}
+.arch .node,.arch .edge{cursor:pointer}
+.arch .edge .hit{fill:none;stroke:transparent;stroke-width:14}
+.arch.has-sel .edge:not(.on),.arch.has-sel .node:not(.on){opacity:.28}
+.arch .node.on .box{stroke:#0d6767;stroke-width:2.6}
+.arch .edge.on .stroke{stroke-width:3}
+</style>
+<defs>
+<marker id="a-2-localization-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#565c63"/></marker>
+<marker id="a-2-localization-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d6767"/></marker>
+</defs>
+<rect class="bg" x="0" y="0" width="1080" height="734"/>
+<rect x="14" y="11" width="11" height="11" rx="2" fill="#1f6f9a"/><text class="lg" x="30" y="20">기존 패키지 노드</text>
+<rect x="151.5" y="11" width="11" height="11" rx="2" fill="#2e7d32"/><text class="lg" x="167.5" y="20">팀 신규 노드</text>
+<g class="edge topic"><path class="stroke" d="M264,16 h26"/></g><text class="lg" x="296" y="20">토픽·액션·서비스(같은 컴퓨터 안)</text>
+<g class="edge wifi"><path class="stroke" d="M520.5,16 h26"/></g><text class="lg" x="552.5" y="20">Wi-Fi · DDS (Pi ↔ PC)</text>
+<g transform="translate(0 34)">
+<g class="band"><rect x="10" y="10" width="1060" height="510" rx="8"/><text x="20" y="26"><tspan class="bl">Pi</tspan></text></g>
+<g class="band"><rect x="10" y="590" width="1060" height="96" rx="8"/><text x="20" y="606"><tspan class="bl">PC</tspan></text></g>
+<g class="edge topic" data-i="0" data-from="COIN" data-to="SSF" tabindex="0"><title>COIN → SSF: /scan</title><path class="hit" d="M200,66 L300,66"/><path class="stroke" d="M200,66 L300,66" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="228.75" y="48" width="42.5" height="18" rx="3"/>
+<text class="elabel" x="250" y="61" text-anchor="middle">/scan</text>
+</g>
+<g class="edge topic" data-i="1" data-from="SSF" data-to="THR" tabindex="0"><title>SSF → THR: /scan_filtered</title><path class="hit" d="M500,66 L610,66"/><path class="stroke" d="M500,66 L610,66" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="502.7" y="48" width="104.60000000000002" height="18" rx="3"/>
+<text class="elabel" x="555" y="61" text-anchor="middle">/scan_filtered</text>
+</g>
+<g class="edge topic" data-i="2" data-from="THR" data-to="AMCL" tabindex="0"><title>THR → AMCL: /scan_amcl</title><path class="hit" d="M685,97 L685,196 L870,196"/><path class="stroke" d="M685,97 L685,196 L870,196" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="739.5" y="178" width="77" height="18" rx="3"/>
+<text class="elabel" x="778" y="191" text-anchor="middle">/scan_amcl</text>
+</g>
+<g class="edge topic" data-i="3" data-from="MAPS" data-to="AMCL" tabindex="0"><title>MAPS → AMCL: /map</title><path class="hit" d="M935,97 L935,170"/><path class="stroke" d="M935,97 L935,170" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="917.2" y="125" width="35.599999999999994" height="18" rx="3"/>
+<text class="elabel" x="935" y="138" text-anchor="middle">/map</text>
+</g>
+<g class="edge topic" data-i="4" data-from="SSF" data-to="IODOM" tabindex="0"><title>SSF → IODOM: /scan_filtered</title><path class="hit" d="M460,97 L460,250 L650,250 L650,290"/><path class="stroke" d="M460,97 L460,250 L650,250 L650,290" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="502.7" y="232" width="104.60000000000002" height="18" rx="3"/>
+<text class="elabel" x="555" y="245" text-anchor="middle">/scan_filtered</text>
+</g>
+<g class="edge topic" data-i="5" data-from="CTRL" data-to="IODOM" tabindex="0"><title>CTRL → IODOM: /odom, /imu</title><path class="hit" d="M260,320 L610,320"/><path class="stroke" d="M260,320 L610,320" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="463.05" y="302" width="83.9" height="18" rx="3"/>
+<text class="elabel" x="505" y="315" text-anchor="middle">/odom, /imu</text>
+</g>
+<g class="edge topic" data-i="6" data-from="IODOM" data-to="AMCL" tabindex="0"><title>IODOM → AMCL: TF odom→base_footprint</title><path class="hit" d="M840,320 L900,320 L900,222"/><path class="stroke" d="M840,320 L900,320 L900,222" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="736.1999999999999" y="263" width="159.80000000000007" height="18" rx="3"/>
+<text class="elabel" x="892" y="276" text-anchor="end">TF odom→base_footprint</text>
+</g>
+<g class="edge topic" data-i="7" data-from="SSF" data-to="CMON" tabindex="0"><title>SSF → CMON: /scan_filtered</title><path class="hit" d="M400,97 L400,425 L610,425"/><path class="stroke" d="M400,97 L400,425 L610,425" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="452.7" y="407" width="104.60000000000002" height="18" rx="3"/>
+<text class="elabel" x="505" y="420" text-anchor="middle">/scan_filtered</text>
+</g>
+<g class="edge wifi" data-i="8" data-from="CONTROL" data-to="CMON" tabindex="0"><title>CONTROL → CMON: /cmd_vel_smoothed</title><path class="hit" d="M130,614 L130,500 L660,500 L660,467"/><path class="stroke" d="M130,614 L130,500 L660,500 L660,467" marker-end="url(#a-2-localization-w)"/>
+<rect class="halo" x="437.34999999999997" y="482" width="125.30000000000004" height="18" rx="3"/>
+<text class="elabel" x="500" y="495" text-anchor="middle">/cmd_vel_smoothed</text>
+</g>
+<g class="edge topic" data-i="9" data-from="CMON" data-to="CTRL" tabindex="0"><title>CMON → CTRL: /cmd_vel</title><path class="hit" d="M610,450 L190,450 L190,347"/><path class="stroke" d="M610,450 L190,450 L190,347" marker-end="url(#a-2-localization-m)"/>
+<rect class="halo" x="473.4" y="432" width="63.199999999999996" height="18" rx="3"/>
+<text class="elabel" x="505" y="445" text-anchor="middle">/cmd_vel</text>
+</g>
+<g class="edge wifi" data-i="10" data-from="AMCL" data-to="MISSION" tabindex="0"><title>AMCL → MISSION: TF map→odom</title><path class="hit" d="M960,222 L960,614"/><path class="stroke" d="M960,222 L960,614" marker-end="url(#a-2-localization-w)"/>
+<rect class="halo" x="872.1" y="411" width="83.9" height="18" rx="3"/>
+<text class="elabel" x="952" y="424" text-anchor="end">TF map→odom</text>
+</g>
+<g class="edge wifi" data-i="11" data-from="CMON" data-to="MISSION" tabindex="0"><title>CMON → MISSION: /cmd_vel (막힘 감지)</title><path class="hit" d="M760,467 L760,614"/><path class="stroke" d="M760,467 L760,614" marker-end="url(#a-2-localization-w)"/>
+<rect class="halo" x="764" y="536" width="136.8" height="18" rx="3"/>
+<text class="elabel" x="768" y="549" text-anchor="start">/cmd_vel (막힘 감지)</text>
+</g>
+<g class="edge wifi" data-i="12" data-from="SSF" data-to="MISSION" tabindex="0"><title>SSF → MISSION: /scan_filtered (격자)</title><path class="hit" d="M340,97 L340,614"/><path class="stroke" d="M340,97 L340,614" marker-end="url(#a-2-localization-w)"/>
+<rect class="halo" x="344" y="551" width="148.30000000000004" height="18" rx="3"/>
+<text class="elabel" x="348" y="564" text-anchor="start">/scan_filtered (격자)</text>
+</g>
+<g class="edge wifi" data-i="13" data-from="MAPS" data-to="MISSION" tabindex="0"><title>MAPS → MISSION: /map</title><path class="hit" d="M1020,97 L1020,614"/><path class="stroke" d="M1020,97 L1020,614" marker-end="url(#a-2-localization-w)"/>
+<rect class="halo" x="1023" y="291" width="35.599999999999994" height="18" rx="3"/>
+<text class="elabel" x="1027" y="304" text-anchor="start">/map</text>
+</g>
+<g class="node existing" data-id="COIN" tabindex="0"><title>기존 패키지 노드: coin_d4_driver</title>
+<rect class="box" x="30" y="40" width="170" height="52" rx="6"/>
+<rect x="30" y="40" width="170" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="30" y="40" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="45" y="71">coin_d4_driver</text>
+</g>
+<g class="node new" data-id="SSF" tabindex="0"><title>팀 신규 노드: scan_self_filter 몸 상자 + 2 cm 점 지움</title>
+<rect class="box" x="300" y="40" width="200" height="57" rx="6"/>
+<rect x="300" y="40" width="200" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="300" y="40" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="315" y="66">scan_self_filter</text>
+<text class="role" x="315" y="83">몸 상자 + 2 cm 점 지움</text>
+</g>
+<g class="node new" data-id="THR" tabindex="0"><title>팀 신규 노드: scan_throttle 4 Hz</title>
+<rect class="box" x="610" y="40" width="150" height="57" rx="6"/>
+<rect x="610" y="40" width="150" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="610" y="40" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="625" y="66">scan_throttle</text>
+<text class="role" x="625" y="83">4 Hz</text>
+</g>
+<g class="node existing" data-id="MAPS" tabindex="0"><title>기존 패키지 노드: nav2 map_server (MAP)</title>
+<rect class="box" x="870" y="40" width="170" height="57" rx="6"/>
+<rect x="870" y="40" width="170" height="57" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="870" y="40" width="6" height="57" rx="2" fill="#1f6f9a"/>
+<text class="label" x="885" y="66">nav2 map_server</text>
+<text class="role" x="885" y="83">(MAP)</text>
+</g>
+<g class="node existing" data-id="AMCL" tabindex="0"><title>기존 패키지 노드: nav2 AMCL</title>
+<rect class="box" x="870" y="170" width="130" height="52" rx="6"/>
+<rect x="870" y="170" width="130" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="870" y="170" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="885" y="201">nav2 AMCL</text>
+</g>
+<g class="node existing" data-id="CTRL" tabindex="0"><title>기존 패키지 노드: 컨트롤러 diff_drive · imu_broadcaster</title>
+<rect class="box" x="30" y="290" width="230" height="57" rx="6"/>
+<rect x="30" y="290" width="230" height="57" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="30" y="290" width="6" height="57" rx="2" fill="#1f6f9a"/>
+<text class="label" x="45" y="316">컨트롤러</text>
+<text class="role" x="45" y="333">diff_drive · imu_broadcaster</text>
+</g>
+<g class="node new" data-id="IODOM" tabindex="0"><title>팀 신규 노드: imu_odom 바퀴 거리 + 자이로 회전 + yaw_compensation, 50 Hz</title>
+<rect class="box" x="610" y="290" width="230" height="74" rx="6"/>
+<rect x="610" y="290" width="230" height="74" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="610" y="290" width="6" height="74" rx="2" fill="#2e7d32"/>
+<text class="label" x="625" y="316">imu_odom</text>
+<text class="role" x="625" y="333">바퀴 거리 + 자이로 회전</text>
+<text class="role" x="625" y="350">+ yaw_compensation, 50 Hz</text>
+</g>
+<g class="node existing" data-id="CMON" tabindex="0"><title>기존 패키지 노드: nav2 collision_monitor 감속 영역(TTC 1.2 s)만</title>
+<rect class="box" x="610" y="410" width="240" height="57" rx="6"/>
+<rect x="610" y="410" width="240" height="57" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="610" y="410" width="6" height="57" rx="2" fill="#1f6f9a"/>
+<text class="label" x="625" y="436">nav2 collision_monitor</text>
+<text class="role" x="625" y="453">감속 영역(TTC 1.2 s)만</text>
+</g>
+<g class="node new" data-id="CONTROL" tabindex="0"><title>팀 신규 노드: control_master</title>
+<rect class="box" x="30" y="614" width="200" height="52" rx="6"/>
+<rect x="30" y="614" width="200" height="52" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="30" y="614" width="6" height="52" rx="2" fill="#2e7d32"/>
+<text class="label" x="45" y="645">control_master</text>
+</g>
+<g class="node new" data-id="MISSION" tabindex="0"><title>팀 신규 노드: mission_node</title>
+<rect class="box" x="310" y="614" width="740" height="52" rx="6"/>
+<rect x="310" y="614" width="740" height="52" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="310" y="614" width="6" height="52" rx="2" fill="#2e7d32"/>
+<text class="label" x="325" y="645">mission_node</text>
+</g>
+</g></svg></div><div class="detail" aria-live="polite"><p class="hint">노드나 화살표를 누르면 세부 내용이 여기에 나타납니다.</p></div></figure>
+<h2>1-3. 미션·제어·인지 (PC 중심)</h2>
+<figure data-d="3-mission"><div class="scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 669" width="1100" height="669" role="img" aria-label="1-3. 미션·제어·인지 (PC 중심)" class="arch">
+<title>1-3. 미션·제어·인지 (PC 중심)</title>
+<style>
+.arch{font-family:'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif}
+.arch .bg{fill:#fdfcf9}
+.arch .band rect{fill:#efece5;fill-opacity:.55;stroke:#d9d4c9}
+.arch .band .bl{font-size:12.5px;font-weight:700;fill:#1c1e21}
+.arch .band .bs{font-size:12.5px;fill:#565c63}
+.arch .node .box{fill:#fff;stroke:#b9b2a4;stroke-width:1.2}
+.arch .node.hw .box{fill:#efece5;stroke-dasharray:4 3}
+.arch .node .label{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:13.5px;font-weight:700;fill:#1c1e21}
+.arch .node .role{font-size:13px;fill:#565c63}
+.arch .edge .stroke{fill:none;stroke:#565c63;stroke-width:1.6}
+.arch .edge.hw .stroke{stroke-dasharray:2 4}
+.arch .edge.viz .stroke{stroke-dasharray:6 4}
+.arch .edge.wifi .stroke{stroke:#0d6767;stroke-width:3.4}
+.arch .elabel{font-family:'JetBrains Mono', 'D2Coding', ui-monospace, Menlo, Consolas, 'Noto Sans KR', monospace;font-size:11.5px;fill:#565c63}
+.arch .edge.wifi .elabel{fill:#0d6767;font-weight:700}
+.arch .halo{fill:#fdfcf9;fill-opacity:.92}
+.arch .lg{font-size:12.5px;fill:#565c63}
+.arch .node,.arch .edge{cursor:pointer}
+.arch .edge .hit{fill:none;stroke:transparent;stroke-width:14}
+.arch.has-sel .edge:not(.on),.arch.has-sel .node:not(.on){opacity:.28}
+.arch .node.on .box{stroke:#0d6767;stroke-width:2.6}
+.arch .edge.on .stroke{stroke-width:3}
+</style>
+<defs>
+<marker id="a-3-mission-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#565c63"/></marker>
+<marker id="a-3-mission-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d6767"/></marker>
+</defs>
+<rect class="bg" x="0" y="0" width="1100" height="669"/>
+<rect x="14" y="11" width="11" height="11" rx="2" fill="#1f6f9a"/><text class="lg" x="30" y="20">기존 패키지 노드</text>
+<rect x="151.5" y="11" width="11" height="11" rx="2" fill="#2e7d32"/><text class="lg" x="167.5" y="20">팀 신규 노드</text>
+<rect x="264" y="11" width="11" height="11" rx="2" fill="#b8860b"/><text class="lg" x="280" y="20">사람</text>
+<g class="edge topic"><path class="stroke" d="M325,16 h26"/></g><text class="lg" x="357" y="20">토픽·액션·서비스(같은 컴퓨터 안)</text>
+<g class="edge wifi"><path class="stroke" d="M581.5,16 h26"/></g><text class="lg" x="613.5" y="20">Wi-Fi · DDS (Pi ↔ PC)</text>
+<g class="edge viz"><path class="stroke" d="M780.5,16 h26"/></g><text class="lg" x="812.5" y="20">시각화</text>
+<g transform="translate(0 -61)">
+<g class="band"><rect x="210" y="110" width="880" height="445" rx="8"/><text x="220" y="126"><tspan class="bl">PC</tspan></text></g>
+<g class="band"><rect x="210" y="600" width="880" height="115" rx="8"/><text x="220" y="616"><tspan class="bl">Pi</tspan></text></g>
+<g class="edge topic" data-i="0" data-from="USER" data-to="DASH" tabindex="0"><title>USER → DASH</title><path class="hit" d="M140,168 L360,168"/><path class="stroke" d="M140,168 L360,168" marker-end="url(#a-3-mission-m)"/>
+</g>
+<g class="edge topic" data-i="1" data-from="DASH" data-to="MISSION" tabindex="0"><title>DASH → MISSION: /hw/start·stop·reset, /mission/reset (서비스) /estop</title><path class="hit" d="M420,197 L420,300"/><path class="stroke" d="M420,197 L420,300" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="256.19999999999993" y="209" width="159.80000000000004" height="46" rx="3"/>
+<text class="elabel" x="412" y="222" text-anchor="end">/hw/start·stop·reset,</text>
+<text class="elabel" x="412" y="236" text-anchor="end">/mission/reset (서비스)</text>
+<text class="elabel" x="412" y="250" text-anchor="end">/estop</text>
+</g>
+<g class="edge topic" data-i="2" data-from="MISSION" data-to="DASH" tabindex="0"><title>MISSION → DASH: /hw/state, /mission/state, /mission/events</title><path class="hit" d="M540,300 L540,197"/><path class="stroke" d="M540,300 L540,197" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="543" y="209" width="111.50000000000003" height="46" rx="3"/>
+<text class="elabel" x="547" y="222" text-anchor="start">/hw/state,</text>
+<text class="elabel" x="547" y="236" text-anchor="start">/mission/state,</text>
+<text class="elabel" x="547" y="250" text-anchor="start">/mission/events</text>
+</g>
+<g class="edge topic" data-i="3" data-from="DASH" data-to="CONTROL" tabindex="0"><title>DASH → CONTROL: /estop</title><path class="hit" d="M360,185 L240,185 L240,510 L440,510"/><path class="stroke" d="M360,185 L240,185 L240,510 L440,510" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="215.3" y="431" width="49.4" height="18" rx="3"/>
+<text class="elabel" x="240" y="444" text-anchor="middle">/estop</text>
+</g>
+<g class="edge topic" data-i="4" data-from="MISSION" data-to="CONTROL" tabindex="0"><title>MISSION → CONTROL: /track/goal, /arm/goal</title><path class="hit" d="M480,374 L480,480"/><path class="stroke" d="M480,374 L480,480" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="385.2" y="404" width="90.80000000000001" height="32" rx="3"/>
+<text class="elabel" x="472" y="417" text-anchor="end">/track/goal,</text>
+<text class="elabel" x="472" y="431" text-anchor="end">/arm/goal</text>
+</g>
+<g class="edge topic" data-i="5" data-from="CONTROL" data-to="MISSION" tabindex="0"><title>CONTROL → MISSION: /track/status, /arm/status</title><path class="hit" d="M600,480 L600,374"/><path class="stroke" d="M600,480 L600,374" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="604" y="404" width="104.60000000000002" height="32" rx="3"/>
+<text class="elabel" x="608" y="417" text-anchor="start">/track/status,</text>
+<text class="elabel" x="608" y="431" text-anchor="start">/arm/status</text>
+</g>
+<g class="edge topic" data-i="6" data-from="MISSION" data-to="DETECT" tabindex="0"><title>MISSION → DETECT: /detect (액션)</title><path class="hit" d="M660,330 L760,330"/><path class="stroke" d="M660,330 L760,330" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="660" y="312" width="100" height="18" rx="3"/>
+<text class="elabel" x="710" y="325" text-anchor="middle">/detect (액션)</text>
+</g>
+<g class="edge viz" data-i="7" data-from="MISSION" data-to="RVIZ" tabindex="0"><title>MISSION → RVIZ: /planning_grid, /coverage</title><path class="hit" d="M658,300 L658,166 L900,166"/><path class="stroke" d="M658,300 L658,166 L900,166" marker-end="url(#a-3-mission-m)"/>
+<rect class="halo" x="688.75" y="148" width="180.50000000000009" height="18" rx="3"/>
+<text class="elabel" x="779" y="161" text-anchor="middle">/planning_grid, /coverage</text>
+</g>
+<g class="edge wifi" data-i="8" data-from="RS" data-to="DETECT" tabindex="0"><title>RS → DETECT: 컬러 compressed · 깊이 compressedDepth · camera_info</title><path class="hit" d="M920,640 L920,357"/><path class="stroke" d="M920,640 L920,357" marker-end="url(#a-3-mission-w)"/>
+<rect class="halo" x="924" y="397" width="155.20000000000005" height="46" rx="3"/>
+<text class="elabel" x="928" y="410" text-anchor="start">컬러 compressed</text>
+<text class="elabel" x="928" y="424" text-anchor="start">· 깊이 compressedDepth</text>
+<text class="elabel" x="928" y="438" text-anchor="start">· camera_info</text>
+</g>
+<g class="edge wifi" data-i="9" data-from="CONTROL" data-to="ARMC" tabindex="0"><title>CONTROL → ARMC: follow_joint_trajectory (액션)</title><path class="hit" d="M480,537 L480,640"/><path class="stroke" d="M480,537 L480,640" marker-end="url(#a-3-mission-w)"/>
+<rect class="halo" x="484" y="561" width="210.4000000000001" height="18" rx="3"/>
+<text class="elabel" x="488" y="574" text-anchor="start">follow_joint_trajectory (액션)</text>
+</g>
+<g class="edge wifi" data-i="10" data-from="ARMC" data-to="MISSION" tabindex="0"><title>ARMC → MISSION: /joint_states, /battery_state</title><path class="hit" d="M340,640 L340,374"/><path class="stroke" d="M340,640 L340,374" marker-end="url(#a-3-mission-w)"/>
+<rect class="halo" x="127.89999999999989" y="566" width="208.1000000000001" height="18" rx="3"/>
+<text class="elabel" x="332" y="579" text-anchor="end">/joint_states, /battery_state</text>
+</g>
+<g class="edge wifi" data-i="11" data-from="ARMC" data-to="CONTROL" tabindex="0"><title>ARMC → CONTROL: /joint_states</title><path class="hit" d="M455,640 L455,537"/><path class="stroke" d="M455,640 L455,537" marker-end="url(#a-3-mission-w)"/>
+<rect class="halo" x="353.29999999999995" y="591" width="97.70000000000002" height="18" rx="3"/>
+<text class="elabel" x="447" y="604" text-anchor="end">/joint_states</text>
+</g>
+<g class="edge wifi" data-i="12" data-from="CONTROL" data-to="CMON" tabindex="0"><title>CONTROL → CMON: /cmd_vel_smoothed</title><path class="hit" d="M700,537 L700,640"/><path class="stroke" d="M700,537 L700,640" marker-end="url(#a-3-mission-w)"/>
+<rect class="halo" x="704" y="591" width="125.30000000000004" height="18" rx="3"/>
+<text class="elabel" x="708" y="604" text-anchor="start">/cmd_vel_smoothed</text>
+</g>
+<g class="node user" data-id="USER" tabindex="0"><title>사람: 사람</title>
+<rect class="box" x="30" y="145" width="110" height="46" rx="23" style="fill:#fff8d6;stroke:#b8860b;stroke-width:1.6"/>
+<text class="label" x="85" y="173" text-anchor="middle">사람</text></g>
+<g class="node new" data-id="DASH" tabindex="0"><title>팀 신규 노드: mission_dashboard.py 웹 127.0.0.1:8765</title>
+<rect class="box" x="360" y="140" width="260" height="57" rx="6"/>
+<rect x="360" y="140" width="260" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="360" y="140" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="375" y="166">mission_dashboard.py</text>
+<text class="role" x="375" y="183">웹 127.0.0.1:8765</text>
+</g>
+<g class="node existing" data-id="RVIZ" tabindex="0"><title>기존 패키지 노드: RViz2</title>
+<rect class="box" x="900" y="140" width="130" height="52" rx="6"/>
+<rect x="900" y="140" width="130" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="900" y="140" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="915" y="171">RViz2</text>
+</g>
+<g class="node new" data-id="MISSION" tabindex="0"><title>팀 신규 노드: mission_node (logicat_mission) 하드웨어 상태기계 IDLE/RUN/FAULT + planning_master: 미션·격자·A*</title>
+<rect class="box" x="330" y="300" width="330" height="74" rx="6"/>
+<rect x="330" y="300" width="330" height="74" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="330" y="300" width="6" height="74" rx="2" fill="#2e7d32"/>
+<text class="label" x="345" y="326">mission_node (logicat_mission)</text>
+<text class="role" x="345" y="343">하드웨어 상태기계 IDLE/RUN/FAULT</text>
+<text class="role" x="345" y="360">+ planning_master: 미션·격자·A*</text>
+</g>
+<g class="node new" data-id="DETECT" tabindex="0"><title>팀 신규 노드: detect_server (logicat_perception) 바닥 물체 + 함 AprilTag</title>
+<rect class="box" x="760" y="300" width="320" height="57" rx="6"/>
+<rect x="760" y="300" width="320" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="760" y="300" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="775" y="326">detect_server (logicat_perception)</text>
+<text class="role" x="775" y="343">바닥 물체 + 함 AprilTag</text>
+</g>
+<g class="node new" data-id="CONTROL" tabindex="0"><title>팀 신규 노드: control_master (logicat_control) Pure Pursuit 주행 + 팔 IK·그리퍼</title>
+<rect class="box" x="440" y="480" width="320" height="57" rx="6"/>
+<rect x="440" y="480" width="320" height="57" rx="6" fill="#2e7d32" fill-opacity=".07"/>
+<rect x="440" y="480" width="6" height="57" rx="2" fill="#2e7d32"/>
+<text class="label" x="455" y="506">control_master (logicat_control)</text>
+<text class="role" x="455" y="523">Pure Pursuit 주행 + 팔 IK·그리퍼</text>
+</g>
+<g class="node existing" data-id="ARMC" tabindex="0"><title>기존 패키지 노드: arm · gripper 컨트롤러 joint_state · battery 브로드캐스터</title>
+<rect class="box" x="220" y="640" width="275" height="57" rx="6"/>
+<rect x="220" y="640" width="275" height="57" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="220" y="640" width="6" height="57" rx="2" fill="#1f6f9a"/>
+<text class="label" x="235" y="666">arm · gripper 컨트롤러</text>
+<text class="role" x="235" y="683">joint_state · battery 브로드캐스터</text>
+</g>
+<g class="node existing" data-id="CMON" tabindex="0"><title>기존 패키지 노드: collision_monitor</title>
+<rect class="box" x="600" y="640" width="190" height="52" rx="6"/>
+<rect x="600" y="640" width="190" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="600" y="640" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="615" y="671">collision_monitor</text>
+</g>
+<g class="node existing" data-id="RS" tabindex="0"><title>기존 패키지 노드: realsense2_camera</title>
+<rect class="box" x="840" y="640" width="210" height="52" rx="6"/>
+<rect x="840" y="640" width="210" height="52" rx="6" fill="#1f6f9a" fill-opacity=".07"/>
+<rect x="840" y="640" width="6" height="52" rx="2" fill="#1f6f9a"/>
+<text class="label" x="855" y="671">realsense2_camera</text>
+</g>
+</g></svg></div><div class="detail" aria-live="polite"><p class="hint">노드나 화살표를 누르면 세부 내용이 여기에 나타납니다.</p></div></figure>
+</main>
+<script>
+const DATA = {"1-placement":{"nodes":{"WHEEL":{"label":"바퀴 DYNAMIXEL ×2","lines":["(ID 1, 2)"],"kind":"실제 하드웨어"},"ARM":{"label":"팔 DYNAMIXEL ×4","lines":["(ID 11–14) + 그리퍼 ×1","(OpenMANIPULATOR-X)"],"kind":"실제 하드웨어"},"IMUHW":{"label":"IMU·배터리 전압","lines":["(OpenCR 보드)"],"kind":"실제 하드웨어"},"LDS":{"label":"LDS-03 LiDAR","lines":[],"kind":"실제 하드웨어"},"D435":{"label":"손목 RealSense D435","lines":["컬러 + 깊이"],"kind":"실제 하드웨어"},"OPENCR":{"label":"OpenCR (ID 200, 1 Mbps)","lines":["turtlebot3_manipulation.opencr 펌웨어","DYNAMIXEL TTL ↔ USB"],"kind":"브리지"},"USB2LDS":{"label":"USB2LDS 보드","lines":["LiDAR UART ↔ USB"],"kind":"브리지"},"CM":{"label":"ros2_control_node","lines":["+ turtlebot3_manipulation_hardware","+ 컨트롤러 6개"],"kind":"기존 패키지 노드"},"COIN":{"label":"coin_d4_driver","lines":[],"kind":"기존 패키지 노드"},"RS":{"label":"realsense2_camera","lines":[],"kind":"기존 패키지 노드"},"RSP":{"label":"robot_state_publisher","lines":[],"kind":"기존 패키지 노드"},"LOC":{"label":"위치 추정 kit","lines":["scan_self_filter · scan_throttle","· imu_odom"],"kind":"팀 신규 노드"},"NAV":{"label":"nav2 map_server · AMCL","lines":["· collision_monitor"],"kind":"기존 패키지 노드"},"MISSION":{"label":"mission_node","lines":["(logicat_mission)"],"kind":"팀 신규 노드"},"CONTROL":{"label":"control_master","lines":["(logicat_control)"],"kind":"팀 신규 노드"},"DETECT":{"label":"detect_server","lines":["(logicat_perception)"],"kind":"팀 신규 노드"},"DASH":{"label":"mission_dashboard.py","lines":[],"kind":"팀 신규 노드"},"RVIZ":{"label":"RViz2","lines":[],"kind":"기존 패키지 노드"},"HW":{"label":"실제 하드웨어","lines":[],"kind":"영역"},"BR":{"label":"브리지","lines":[],"kind":"영역"},"PI":{"label":"Raspberry Pi 4","lines":[],"kind":"영역"},"PC":{"label":"PC","lines":[],"kind":"영역"}},"edges":[{"from":"WHEEL","to":"OPENCR","both":true,"none":false,"kind":"hw","label":"TTL"},{"from":"ARM","to":"OPENCR","both":true,"none":false,"kind":"hw","label":"TTL"},{"from":"IMUHW","to":"OPENCR","both":false,"none":true,"kind":"hw","label":""},{"from":"LDS","to":"USB2LDS","both":false,"none":true,"kind":"hw","label":""},{"from":"OPENCR","to":"CM","both":true,"none":false,"kind":"hw","label":"USB /dev/ttyACM0"},{"from":"USB2LDS","to":"COIN","both":false,"none":false,"kind":"hw","label":"USB /dev/ttyUSB0"},{"from":"D435","to":"RS","both":false,"none":false,"kind":"hw","label":"USB 3"},{"from":"PI","to":"PC","both":true,"none":false,"kind":"wifi","label":"Wi-Fi · DDS 같은 ROS_DOMAIN_ID, 정적 피어"}]},"2-localization":{"nodes":{"COIN":{"label":"coin_d4_driver","lines":[],"kind":"기존 패키지 노드"},"SSF":{"label":"scan_self_filter","lines":["몸 상자 + 2 cm 점 지움"],"kind":"팀 신규 노드"},"THR":{"label":"scan_throttle","lines":["4 Hz"],"kind":"팀 신규 노드"},"MAPS":{"label":"nav2 map_server","lines":["(MAP)"],"kind":"기존 패키지 노드"},"AMCL":{"label":"nav2 AMCL","lines":[],"kind":"기존 패키지 노드"},"CTRL":{"label":"컨트롤러","lines":["diff_drive · imu_broadcaster"],"kind":"기존 패키지 노드"},"IODOM":{"label":"imu_odom","lines":["바퀴 거리 + 자이로 회전","+ yaw_compensation, 50 Hz"],"kind":"팀 신규 노드"},"CMON":{"label":"nav2 collision_monitor","lines":["감속 영역(TTC 1.2 s)만"],"kind":"기존 패키지 노드"},"CONTROL":{"label":"control_master","lines":[],"kind":"팀 신규 노드"},"MISSION":{"label":"mission_node","lines":[],"kind":"팀 신규 노드"},"PI":{"label":"Pi","lines":[],"kind":"영역"},"PC":{"label":"PC","lines":[],"kind":"영역"}},"edges":[{"from":"COIN","to":"SSF","both":false,"none":false,"kind":"topic","label":"/scan"},{"from":"SSF","to":"THR","both":false,"none":false,"kind":"topic","label":"/scan_filtered"},{"from":"THR","to":"AMCL","both":false,"none":false,"kind":"topic","label":"/scan_amcl"},{"from":"MAPS","to":"AMCL","both":false,"none":false,"kind":"topic","label":"/map"},{"from":"SSF","to":"IODOM","both":false,"none":false,"kind":"topic","label":"/scan_filtered"},{"from":"CTRL","to":"IODOM","both":false,"none":false,"kind":"topic","label":"/odom, /imu"},{"from":"IODOM","to":"AMCL","both":false,"none":false,"kind":"topic","label":"TF odom→base_footprint"},{"from":"SSF","to":"CMON","both":false,"none":false,"kind":"topic","label":"/scan_filtered"},{"from":"CONTROL","to":"CMON","both":false,"none":false,"kind":"wifi","label":"/cmd_vel_smoothed"},{"from":"CMON","to":"CTRL","both":false,"none":false,"kind":"topic","label":"/cmd_vel"},{"from":"AMCL","to":"MISSION","both":false,"none":false,"kind":"wifi","label":"TF map→odom"},{"from":"CMON","to":"MISSION","both":false,"none":false,"kind":"wifi","label":"/cmd_vel (막힘 감지)"},{"from":"SSF","to":"MISSION","both":false,"none":false,"kind":"wifi","label":"/scan_filtered (격자)"},{"from":"MAPS","to":"MISSION","both":false,"none":false,"kind":"wifi","label":"/map"}]},"3-mission":{"nodes":{"USER":{"label":"사람","lines":[],"kind":"사람"},"DASH":{"label":"mission_dashboard.py","lines":["웹 127.0.0.1:8765"],"kind":"팀 신규 노드"},"RVIZ":{"label":"RViz2","lines":[],"kind":"기존 패키지 노드"},"MISSION":{"label":"mission_node (logicat_mission)","lines":["하드웨어 상태기계 IDLE/RUN/FAULT","+ planning_master: 미션·격자·A*"],"kind":"팀 신규 노드"},"DETECT":{"label":"detect_server (logicat_perception)","lines":["바닥 물체 + 함 AprilTag"],"kind":"팀 신규 노드"},"CONTROL":{"label":"control_master (logicat_control)","lines":["Pure Pursuit 주행 + 팔 IK·그리퍼"],"kind":"팀 신규 노드"},"ARMC":{"label":"arm · gripper 컨트롤러","lines":["joint_state · battery 브로드캐스터"],"kind":"기존 패키지 노드"},"CMON":{"label":"collision_monitor","lines":[],"kind":"기존 패키지 노드"},"RS":{"label":"realsense2_camera","lines":[],"kind":"기존 패키지 노드"},"PC":{"label":"PC","lines":[],"kind":"영역"},"PI":{"label":"Pi","lines":[],"kind":"영역"}},"edges":[{"from":"USER","to":"DASH","both":false,"none":false,"kind":"topic","label":""},{"from":"DASH","to":"MISSION","both":false,"none":false,"kind":"topic","label":"/hw/start·stop·reset, /mission/reset (서비스) /estop"},{"from":"MISSION","to":"DASH","both":false,"none":false,"kind":"topic","label":"/hw/state, /mission/state, /mission/events"},{"from":"DASH","to":"CONTROL","both":false,"none":false,"kind":"topic","label":"/estop"},{"from":"MISSION","to":"CONTROL","both":false,"none":false,"kind":"topic","label":"/track/goal, /arm/goal"},{"from":"CONTROL","to":"MISSION","both":false,"none":false,"kind":"topic","label":"/track/status, /arm/status"},{"from":"MISSION","to":"DETECT","both":false,"none":false,"kind":"topic","label":"/detect (액션)"},{"from":"MISSION","to":"RVIZ","both":false,"none":false,"kind":"viz","label":"/planning_grid, /coverage"},{"from":"RS","to":"DETECT","both":false,"none":false,"kind":"wifi","label":"컬러 compressed · 깊이 compressedDepth · camera_info"},{"from":"CONTROL","to":"ARMC","both":false,"none":false,"kind":"wifi","label":"follow_joint_trajectory (액션)"},{"from":"ARMC","to":"MISSION","both":false,"none":false,"kind":"wifi","label":"/joint_states, /battery_state"},{"from":"ARMC","to":"CONTROL","both":false,"none":false,"kind":"wifi","label":"/joint_states"},{"from":"CONTROL","to":"CMON","both":false,"none":false,"kind":"wifi","label":"/cmd_vel_smoothed"}]}};
+const KIND = { topic: '같은 컴퓨터 안', wifi: 'Wi-Fi · DDS', hw: '하드웨어 배선', viz: '시각화' };
+const h = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+for (const fig of document.querySelectorAll('figure[data-d]')) {
+  const d = DATA[fig.dataset.d], svg = fig.querySelector('svg'), out = fig.querySelector('.detail');
+  let sel = null;
+  const name = (id) => d.nodes[id]?.label ?? id;
+  const row = (e) => '<tr><td>' + (e.label ? '<code>' + h(e.label) + '</code>' : '–') + '</td><td>' + KIND[e.kind] + '</td><td>' + h(name(e.from)) + (e.both ? ' ↔ ' : e.none ? ' — ' : ' → ') + h(name(e.to)) + '</td></tr>';
+  const table = (es) => es.length ? '<table><thead><tr><th>토픽·액션·서비스</th><th>연결</th><th>보내는 쪽 → 받는 쪽</th></tr></thead><tbody>' + es.map(row).join('') + '</tbody></table>' : '';
+  const show = (next) => {
+    sel = sel && next && sel.t === next.t && sel.id === next.id ? null : next;
+    svg.classList.toggle('has-sel', !!sel);
+    svg.querySelectorAll('.on').forEach((el) => el.classList.remove('on'));
+    if (!sel) { out.innerHTML = '<p class="hint">노드나 화살표를 누르면 세부 내용이 여기에 나타납니다.</p>'; return; }
+    let es;
+    if (sel.t === 'node') {
+      es = d.edges.filter((e) => e.from === sel.id || e.to === sel.id);
+      const n = d.nodes[sel.id];
+      out.innerHTML = '<h3>' + h(n.label) + '</h3><p class="hint">' + h(n.kind) + (n.lines.length ? ' · ' + h(n.lines.join(' ')) : '') + '</p>' + table(es);
+      svg.querySelector('.node[data-id="' + sel.id + '"]').classList.add('on');
+    } else {
+      es = [d.edges[sel.id]];
+      out.innerHTML = '<h3>' + h(name(es[0].from)) + (es[0].both ? ' ↔ ' : ' → ') + h(name(es[0].to)) + '</h3>' + table(es);
+    }
+    for (const e of es) {
+      svg.querySelector('.edge[data-i="' + d.edges.indexOf(e) + '"]').classList.add('on');
+      for (const id of [e.from, e.to]) svg.querySelector('.node[data-id="' + id + '"]')?.classList.add('on');
+    }
+  };
+  const act = (ev) => {
+    const n = ev.target.closest('.node'), e = ev.target.closest('.edge');
+    if (n) show({ t: 'node', id: n.dataset.id }); else if (e) show({ t: 'edge', id: +e.dataset.i });
+  };
+  svg.addEventListener('click', act);
+  svg.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(ev); } });
+}
+</script>
+</body>
+</html>

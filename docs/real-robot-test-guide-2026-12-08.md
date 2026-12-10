@@ -1,6 +1,8 @@
 # 실물 시험 가이드 — 2026-12-08
 
 > **우리 로봇(`robot:=mine`, 도메인 31) 기준 날짜판이다. 팀원은 [real-robot-test-guide.md](real-robot-test-guide.md)를 본다. 팀원 로봇은 bringup 명령에서 `robot:=mine`을 뺀다(기본 team).** 12-08에는 계획이 바뀌어 이 순서대로 실물 시험을 하지 않았다.
+>
+> **2026-12-10부터 위치 추정은 Pi의 AMCL([yawcomp_localization_kit](../yawcomp_localization_kit/README.md))로 하고, 주행 중에는 Cartographer와 Nav2를 띄우지 않는다. 아래 B(Cartographer)·C(Nav2) 단계는 옛 순서다. 지금 순서는 [real-robot-bringup.md](real-robot-bringup.md)와 [real-robot-test-guide.md](real-robot-test-guide.md)를 본다.**
 
 작성 2026-12-07 밤(마스터 세션). 기준은 `planning/bin-first-mission` **473cce0**이고, 이 문서를 넣은 커밋도 같은 브랜치에 있다.
 
