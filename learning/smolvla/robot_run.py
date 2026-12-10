@@ -277,9 +277,12 @@ def detected_pose(shape):
 
 # Second looks for a partial object (joints 2-4; joint1 stays): the jaw is fixed in the image, so moving the camera
 # moves the object out of it. The observation pose sits at the joint limits (j3 -1.08, j4 2.04), so "look down"
-# folds joints 2-3 instead of tilting the wrist: camera 54 -> 64 deg down, a floor point 0.20 m ahead / 0.10 m right
-# moves from v 333 (in the closed-jaw mask) to v 266 (grid search, 2026-12-10).
-LOOK_DOWN = (-0.34, -1.03, 2.00)
+# folds joints 2-3 instead of tilting the wrist. The lower half of the image is the jaw or its stereo-depth shadow
+# (no depth even on an object there): camera 54 -> 74 deg down puts the floor 0.16-0.20 m ahead at v 164-217, above it
+# (grid search; a can just ahead, depthless at 64 deg, was found whole, 2026-12-10). The robot's own plates come into
+# view then: see ROBOT_FRONT.
+LOOK_DOWN = (-0.42, -0.80, 2.02)
+ROBOT_FRONT, ROBOT_HALF_W = 0.09, 0.18   # base_link: an object centred inside is the robot's own body (bumper 0.10)
 LOOK_UP_J4 = -0.25        # wrist up from the observation pose: objects cut at the top edge come down into the image
 LOOK_ASIDE = 0.25         # rad past the object (joint1 to its right): it shows left of the jaw, ~145 px off centre
 # Nothing of the chosen class in sight: the closed jaw hides the floor just ahead and to the right (where an object in
@@ -346,6 +349,9 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
         for i, o in enumerate(res["objs"]):
             p = float(res["probs"][i][fc.classes.index(cls)])
             base = cp.to_base(list(q4), [o["xyz"]])[0]
+            if base[0] < ROBOT_FRONT and abs(base[1]) < ROBOT_HALF_W:
+                print(f"  [{i}] skipped: the robot's own body (base x {base[0]:.2f} m)", flush=True)
+                continue
             wall = lidar_reject(scan() if scan else None, base)
             dp = detected_pose(o["shape"])
             if o["touches_edge"] and not (p >= PARTIAL_OK_PROB and dp is not None and not size_reject(cls, o["shape"])):

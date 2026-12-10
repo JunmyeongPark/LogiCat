@@ -73,7 +73,7 @@ def class_token_ids(tk, classes):
 def detector_args(a):
     return argparse.Namespace(min_height=a.min_height, max_range=1.5, ignore_bottom=a.ignore_bottom, step=4, edge_dz=0.02, group_m=0.03,
                               min_piece=30, min_pixels=300, edge_min_pixels=1500,
-                              min_range=0.35, fit=True)
+                              min_range=0.27, fit=True)   # 0.35 lost a can just ahead seen camera-down (0.36 m)
 
 
 class FloorClassifier:
