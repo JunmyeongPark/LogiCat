@@ -469,6 +469,8 @@ def main():
                     help="send each step's goal in this many evenly spaced pieces within the step (5 at 10 Hz = a "
                          "goal every 20 ms, like the 50 Hz leader-follower recording): the arm keeps moving instead "
                          "of reaching each 0.1 s goal early and stopping. 1 = one goal per step")
+    ap.add_argument("--read-every", type=int, default=1,
+                    help="read the joints every N steps (and whenever the next chunk is asked for); 1 = every step")
     ap.add_argument("--max-step",type=float, default=0.12, help="largest joint change per step [rad]")
     ap.add_argument("--max-steps", type=int, default=150, help="timeout in steps (15 s)")
     ap.add_argument("--acc", type=int, default=20)
@@ -698,14 +700,18 @@ def main():
                 if enter_pressed():
                     reason = "operator"
                     break
-                t0 = time.monotonic()
-                ticks = arm.present_ticks()
-                t_read.append(time.monotonic() - t0)
-                q = lf.ticks_to_q(ticks, off)
+                # over Wi-Fi a read takes 40-100 ms and pushed the 20 ms goal pieces into one burst: read only when
+                # the next chunk is asked for, and every --read-every steps for the log; else the last read
+                wants_chunk = not pre.busy() and pre.result is None and step - c0 >= max(1, a.replan - 4)
+                if step == 0 or wants_chunk or step % max(1, a.read_every) == 0:
+                    t0 = time.monotonic()
+                    ticks = arm.present_ticks()
+                    t_read.append(time.monotonic() - t0)
+                    q = lf.ticks_to_q(ticks, off)
                 bgr, cam_t = cam.bgr, cam.t
                 # ask for the next chunk a few steps before the current one has run --replan steps;
                 # it is used from the step it was asked at (actions it would have taken meanwhile are skipped)
-                if not pre.busy() and pre.result is None and step - c0 >= max(1, a.replan - 4):
+                if wants_chunk:
                     pre.start(bgr[:, :, ::-1], q[:4] - j1_off, step)
                 if pre.result is not None and step - c0 >= a.replan:
                     old, o0 = chunk, c0

@@ -20,6 +20,6 @@ source ~/waffle_mpx/src/tools/lyrical_env.bash
 mode=$(cat "$HERE/runs/cam_mode")
 export ROS_DOMAIN_ID=42 ROS_DISCOVERY_SERVER=127.0.0.1:11811 HF_HUB_OFFLINE=1 WRIST_NS=$(cat "$HERE/runs/wrist_ns")
 echo "camera mode: $mode"
-exec ~/.venvs/smolvla/bin/python learning/smolvla/robot_run.py --model "$MODEL" --detect --interp 5 --j1-relative \
+exec ~/.venvs/smolvla/bin/python learning/smolvla/robot_run.py --model "$MODEL" --detect --interp 5 --read-every 3 --j1-relative \
   --scenario "integ_${mode}_i5r" --robot mine --port "socket://$PI:5555" --camera-url "http://$PI:8080/stream" \
   --start-pose 0.0 -0.446 -1.072 1.985 --grip --no-rest --return-after-grip --trials 1000
