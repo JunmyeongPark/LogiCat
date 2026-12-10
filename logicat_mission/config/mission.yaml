@@ -227,6 +227,7 @@ planning_master:
       footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
+      precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
       approach_distance: 0.30              # control drives the last 0.30 m in APPROACH (0.02 m / 0.05 rad)
       retreat_distance: 0.20
       unstick_angle: 0.6                   # rad, toward the freer side, the other side if the spin fails
