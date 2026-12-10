@@ -1,0 +1,7 @@
+cmd astar 0.0 0.0 via [] smooth False goal [0.55,0.55,0] lead 0.0 heading 0.0 right False approach 0.3 precise True id 788903533
+end: SUCCEEDED code 0 
+at end status: (0.556, 0.576, -2.7 deg)  moved 0.178 m, turned -0.0070 rad
+start (0.682, 0.702, -2.3 deg)  end (0.587, 0.576, -2.7 deg)  moved 0.158 m, turned -0.0060 rad (after 2 s settle)
+tf age (incl. clock offset) mean 10 ms  p95 23 ms  max 27 ms  >0.5 s: 0/3756
+lateral (TF vs path) RMSE 2.39 cm  max 5.12 cm  end-to-goal 4.53 cm
+status lateral_error max 5.11 cm, modes seen [2]

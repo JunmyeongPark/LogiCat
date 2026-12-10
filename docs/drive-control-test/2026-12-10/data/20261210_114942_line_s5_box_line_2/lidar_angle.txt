@@ -1,0 +1,3 @@
+lidar scan match: 16 before x 16 after scans (256/256 pairs ok)
+turn -0.0696 rad (-3.99 deg), std 0.29 deg
+lidar shift (125.7, -8.8) cm in the before-frame (length 126.0 cm), fit rms 2.38 cm, inliers 75 %

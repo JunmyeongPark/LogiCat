@@ -1,0 +1,7 @@
+cmd astar 0.0 0.0 via [] smooth False goal [0.55,0.55,0] lead 0.0 heading 0.0 right False approach 0.3 precise True id 788843309
+end: CANCELED code 0 stopped by goal 788843310
+at end status: (0.736, 0.625, -142.7 deg)  moved 1.068 m, turned -2.5363 rad
+start (1.753, 0.950, 2.6 deg)  end (0.736, 0.625, -142.7 deg)  moved 1.068 m, turned -2.5363 rad (after 2 s settle)
+tf age (incl. clock offset) mean 11274 ms  p95 42522 ms  max 47950 ms  >0.5 s: 2889/6160
+lateral (TF vs path) RMSE 1.54 cm  max 2.91 cm  end-to-goal 20.01 cm
+status lateral_error max 2.86 cm, modes seen [1, 2]

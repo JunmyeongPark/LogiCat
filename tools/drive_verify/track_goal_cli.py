@@ -7,6 +7,7 @@ Paths are built from the robot's current pose (TF map -> base_footprint), in the
   track_goal_cli.py line 1.5 [--heading 90] [--approach 0.30] [--precise]
   track_goal_cli.py wp --via "1.2,0.8 1.6,1.2" [--smooth] [--approach 0.30] [--precise]   # map-frame waypoints
   track_goal_cli.py nav --goal "1.2,0.8,180" [--approach 0.30] [--precise]   # Nav2 path (nav_planner.launch.py)
+  track_goal_cli.py astar --goal "1.80,1.00,0" [--lead 0.12] --approach 0.30 --precise   # planning A* (mission_astar/)
   track_goal_cli.py lshape 0.8 0.6 [--right]
   track_goal_cli.py scurve 1.2 0.15
   track_goal_cli.py reverse 0.3 [--precise]
@@ -120,12 +121,13 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', nargs='?', choices=['spin', 'straight', 'line', 'lshape', 'scurve', 'wp', 'nav', 'reverse', 'stop'])
+    ap.add_argument('cmd', nargs='?', choices=['spin', 'straight', 'line', 'lshape', 'scurve', 'wp', 'nav', 'astar', 'reverse', 'stop'])
     ap.add_argument('length', nargs='?', type=float, default=0.0, help='m (spin: rad)')
     ap.add_argument('second', nargs='?', type=float, default=0.0, help='lshape: 2nd leg m, scurve: amplitude m')
     ap.add_argument('--via', default='', help='wp: map waypoints "x,y x,y ..." after the current position')
     ap.add_argument('--smooth', action='store_true', help='wp: Catmull-Rom curve through the waypoints')
     ap.add_argument('--goal', default='', help='nav: map goal "x,y,yaw_deg"; the path comes from Nav2 /compute_path_to_pose')
+    ap.add_argument('--lead', type=float, default=0.0, help='astar: straight-in lead m (planning approach_lead 0.12 for bins/objects)')
     ap.add_argument('--heading', type=float, default=0.0, help='line: deg from the current heading')
     ap.add_argument('--right', action='store_true', help='lshape turns right')
     ap.add_argument('--approach', type=float, default=0.0, help='NORMAL approach_distance m')
@@ -206,7 +208,25 @@ def main():
         g.mode, g.distance = TrackGoal.STRAIGHT, a.length
     else:
         x, y, yaw, _ = start
-        if a.cmd == 'nav':  # Nav2 plans from the robot TF (use_start false); its path goes to control unchanged
+        if a.cmd == 'astar':  # planning_master's A* (mission_astar/ links logicat_mission_core), map layer only
+            import subprocess
+            gx, gy, gyaw = map(float, a.goal.split(','))
+            exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mission_astar', 'build', 'mission_astar_cli')
+            mp = os.path.expanduser('~/workspaces/LogiCat_ws/src/maps/arena_p3.yaml')
+            r = subprocess.run([exe, mp, str(x), str(y), str(math.degrees(yaw)), str(gx), str(gy), str(gyaw), str(a.lead)],
+                               capture_output=True, text=True)
+            print(r.stderr.strip())
+            if r.returncode != 0:
+                return 1
+            ast = [tuple(map(float, ln.split(','))) for ln in r.stdout.split()]
+            path = [(p[0], p[1]) for p in ast]
+            nav_poses = []
+            for px_, py_, pyaw in ast:  # as planning sends them: A* poses with their own headings
+                ps = PoseStamped()
+                ps.pose.position.x, ps.pose.position.y = px_, py_
+                ps.pose.orientation.z, ps.pose.orientation.w = math.sin(pyaw / 2), math.cos(pyaw / 2)
+                nav_poses.append(ps)
+        elif a.cmd == 'nav':  # Nav2 plans from the robot TF (use_start false); its path goes to control unchanged
             from nav2_msgs.action import ComputePathToPose
             from rclpy.action import ActionClient
             gx, gy, gyaw = map(float, a.goal.split(','))
@@ -239,7 +259,7 @@ def main():
         g.path.header.stamp = node.get_clock().now().to_msg()
         heading = yaw if a.cmd == 'reverse' else None
         for i, (px, py) in enumerate(path):
-            if a.cmd == 'nav':
+            if a.cmd in ('nav', 'astar'):
                 ps = nav_poses[i]
                 ps.header = g.path.header
                 g.path.poses.append(ps)
@@ -317,7 +337,7 @@ def main():
         for wt, x, y, yaw, st in poses:
             w.writerow((wt, x, y, yaw, st, wt - st))
 
-    lines = [f'cmd {a.cmd} {a.length} {a.second} via [{a.via}] smooth {a.smooth} goal [{a.goal}] heading {a.heading} right {a.right} '
+    lines = [f'cmd {a.cmd} {a.length} {a.second} via [{a.via}] smooth {a.smooth} goal [{a.goal}] lead {a.lead} heading {a.heading} right {a.right} '
              f'approach {a.approach} precise {a.precise} id {gid}']
     names = {0: 'RUNNING', 1: 'SUCCEEDED', 2: 'FAILED', 3: 'CANCELED'}
     lines.append('end: ' + (f'{names.get(end.state)} code {end.error_code} {end.detail}' if end else 'none'))

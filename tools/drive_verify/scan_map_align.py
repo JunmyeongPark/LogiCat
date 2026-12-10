@@ -26,6 +26,7 @@ from tf2_ros import Buffer, TransformListener
 ap = argparse.ArgumentParser()
 ap.add_argument('--out', required=True)
 ap.add_argument('--reloc', action='store_true')
+ap.add_argument('--guess', default='', help='reloc: search around "x,y,yaw_deg" instead of the TF pose (TF reset or far off)')
 a = ap.parse_args()
 
 rclpy.init()
@@ -61,6 +62,9 @@ if a.reloc:
     q0 = b0.transform.rotation
     y0 = math.atan2(2 * (q0.w * q0.z + q0.x * q0.y), 1 - 2 * (q0.y * q0.y + q0.z * q0.z))
     x0, yy0 = b0.transform.translation.x, b0.transform.translation.y
+    if a.guess:
+        x0, yy0, y0 = [float(v) for v in a.guess.split(',')]
+        y0 = math.radians(y0)
 
     def score(bx, by, bth):
         mx = bx + px * math.cos(bth) - py * math.sin(bth)

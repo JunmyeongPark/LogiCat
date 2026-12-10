@@ -15,9 +15,12 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
 
+plt.rcParams['font.family'] = ['Noto Sans CJK JP', 'DejaVu Sans']  # Korean labels (the .ttc is named JP in matplotlib, it has Hangul)
+plt.rcParams['axes.unicode_minus'] = False
+
 SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
 GRID, TEXT2 = '#e6e6e6', '#6b6b6b'
-STATE = {0: 'RUNNING', 1: 'SUCCEEDED', 2: 'FAILED', 3: 'CANCELED'}
+STATE = {0: '진행', 1: '성공', 2: '실패', 3: '취소'}
 
 
 def style(ax):
@@ -81,9 +84,9 @@ def plot_cmd(d, png, title):
             for ax in (a1, a2):
                 ax.axvline(wt - t0, color=TEXT2, linewidth=0.8, linestyle=':')
             a1.annotate(lab, (wt - t0, a1.get_ylim()[1]), fontsize=7, color=TEXT2, rotation=90, va='top', ha='right')
-    a1.set_ylabel('v (m/s)')
-    a2.set_ylabel('w (rad/s)')
-    a2.set_xlabel('time (s)')
+    a1.set_ylabel('선속도 v (m/s)')
+    a2.set_ylabel('각속도 w (rad/s)')
+    a2.set_xlabel('시간 (s)')
     a1.set_title(title)
     a1.legend(fontsize=8, frameon=False)
     for ax in (a1, a2):
@@ -101,10 +104,10 @@ def plot_latency(d, png):
     data = [[float(r['age']) * 1e3 for r in rs if r['topic'] == t] for t in topics]
     ax.boxplot(data, vert=False, labels=topics, showfliers=True, whis=(5, 95))
     ax.axvline(500, color=SERIES[7], linestyle='--', linewidth=1)
-    ax.text(500, 0.6, ' control data_timeout 0.5 s', color=SERIES[7], fontsize=8)
+    ax.text(500, 0.6, ' control 위치 시간 제한 0.5 s', color=SERIES[7], fontsize=8)
     ax.set_xscale('log')
-    ax.set_xlabel('age at PC (ms, log)  box = p25-p75, whiskers p5-p95')
-    ax.set_title('Stage 1: message age at the PC (robot still)')
+    ax.set_xlabel('PC에서 본 메시지 나이 (ms, 로그 축)  상자 = p25-p75, 수염 = p5-p95')
+    ax.set_title('1단계: PC에서 본 메시지 나이 (로봇 정지)')
     style(ax)
     fig.tight_layout()
     fig.savefig(png, dpi=110)
@@ -117,8 +120,8 @@ def plot_path(d, png, title):
     if len(path) < 2 or not pose:
         return False
     fig, (ax, a2) = plt.subplots(2, 1, figsize=(8, 6), gridspec_kw={'height_ratios': [3, 2]})
-    ax.plot(*zip(*path), '--', color=TEXT2, label='path')
-    ax.plot(*zip(*pose), color=SERIES[0], label='robot (TF map->base_footprint)')
+    ax.plot(*zip(*path), '--', color=TEXT2, label='경로')
+    ax.plot(*zip(*pose), color=SERIES[0], label='로봇 (TF map->base_footprint)')
     xs, ys = zip(*path)
     if min(max(xs) - min(xs), max(ys) - min(ys)) > 0.2:  # equal axes only when the path has a 2-D shape
         ax.set_aspect('equal')
@@ -148,9 +151,9 @@ def plot_path(d, png, title):
     a2.plot(along, err, color=SERIES[0])
     a2.axhline(0, color=TEXT2, linewidth=0.8)
     rmse = math.sqrt(sum(e * e for e in err) / len(err))
-    a2.set_title(f'cross-track error (+ left): RMSE {rmse:.2f} cm, max |e| {max(map(abs, err)):.2f} cm', fontsize=9)
-    a2.set_xlabel('distance along the path (m)')
-    a2.set_ylabel('error (cm)')
+    a2.set_title(f'옆 오차 (+ 왼쪽): RMSE {rmse:.2f} cm, 최대 |e| {max(map(abs, err)):.2f} cm', fontsize=9)
+    a2.set_xlabel('경로를 따라 간 거리 (m)')
+    a2.set_ylabel('옆 오차 (cm)')
     for a_ in (ax, a2):
         style(a_)
     fig.tight_layout()
@@ -193,11 +196,11 @@ def plot_summary(day, trials):
         fig, ax = plt.subplots(figsize=(8, 3.8))
         ax.axhspan(-0.03, 0.03, color='#e8f3e8')
         for i, r in enumerate(spins):
-            ax.plot(i, abs(r['tf_turn']) - abs(r['arg']), 'o', color=SERIES[0], label='TF (2 s after the end)' if i == 0 else None)
-            ax.plot(i, abs(r['li_turn']) - abs(r['arg']), 's', color=SERIES[1], label='LiDAR scan match' if i == 0 else None)
+            ax.plot(i, abs(r['tf_turn']) - abs(r['arg']), 'o', color=SERIES[0], label='TF (끝나고 2 s 뒤)' if i == 0 else None)
+            ax.plot(i, abs(r['li_turn']) - abs(r['arg']), 's', color=SERIES[1], label='LiDAR 스캔 맞춤' if i == 0 else None)
         ax.set_xticks(range(len(spins)), [f"{r['test']}\n{math.degrees(r['arg']):+.0f} deg" for r in spins], rotation=60, fontsize=7)
-        ax.set_ylabel('|turned| - |asked| (rad)')
-        ax.set_title('Stages 3-4 spins: angle error (green band = spin_tolerance 0.03 rad; below 0 = under-turn)', fontsize=9)
+        ax.set_ylabel('|돈 각도| - |명령 각도| (rad)')
+        ax.set_title('3~4단계 제자리 회전 각도 오차 (초록 띠 = 허용 0.03 rad, 0 아래 = 덜 돎)', fontsize=9)
         ax.legend(fontsize=8, frameon=False)
         style(ax)
         fig.tight_layout()
@@ -218,16 +221,16 @@ def plot_summary(day, trials):
                 ax.plot(r['tf_move'], r['wheel_move'], 'x', color=c)
             if back:
                 ax.annotate(r['test'], (r['tf_move'], r['li_move'] / 100), fontsize=7, color=c, xytext=(4, 2), textcoords='offset points')
-        ax.plot([], [], 'o', color=SERIES[0], label='forward: LiDAR')
-        ax.plot([], [], 'x', color=SERIES[0], label='forward: wheels')
-        ax.plot([], [], 'o', color=SERIES[7], label='backward: LiDAR')
-        ax.plot([], [], 'x', color=SERIES[7], label='backward: wheels')
+        ax.plot([], [], 'o', color=SERIES[0], label='전진: LiDAR')
+        ax.plot([], [], 'x', color=SERIES[0], label='전진: 바퀴')
+        ax.plot([], [], 'o', color=SERIES[7], label='후진: LiDAR')
+        ax.plot([], [], 'x', color=SERIES[7], label='후진: 바퀴')
         ax.set_xlim(0, top)
         ax.set_ylim(0, top)
         ax.set_aspect('equal')
-        ax.set_xlabel('TF (AMCL) says moved (m)  = what control uses')
-        ax.set_ylabel('really moved (m)')
-        ax.set_title('Stages 3-4 straight moves: TF vs LiDAR / wheels\n(on the line = TF right; above = robot went further than TF says)', fontsize=9)
+        ax.set_xlabel('TF(AMCL)가 말한 이동 거리 (m) = control이 쓰는 값')
+        ax.set_ylabel('실제 이동 거리 (m)')
+        ax.set_title('3~4단계 직선 이동: TF 대 LiDAR·바퀴\n(대각선 위 = TF가 맞음, 위쪽 = TF보다 실제로 더 감)', fontsize=9)
         ax.legend(fontsize=8, frameon=False, loc='upper left')
         style(ax)
         fig.tight_layout()
@@ -240,19 +243,19 @@ def plot_summary(day, trials):
         fig, ax = plt.subplots(figsize=(10, 4.2))
         xs = range(len(paths))
         ax.bar([x - 0.2 for x in xs], [r['rmse'] for r in paths], 0.4, color=SERIES[0], label='RMSE')
-        ax.bar([x + 0.2 for x in xs], [r['lmax'] for r in paths], 0.4, color=SERIES[1], label='max')
+        ax.bar([x + 0.2 for x in xs], [r['lmax'] for r in paths], 0.4, color=SERIES[1], label='최대')
         ax.axhline(1.0, color=SERIES[0], linestyle='--', linewidth=1)
         ax.axhline(2.5, color=SERIES[1], linestyle='--', linewidth=1)
         ax.set_xticks(list(xs), [f"{r['test']}\n({r['cmd']}, {r['speed']})" for r in paths], rotation=45, fontsize=7)
-        ax.set_ylabel('cross-track error (cm, TF)')
-        ax.set_title('Stages 3-4 path tracking (dashed: pass limits RMSE ~1 cm, max ~2.5 cm)', fontsize=9)
+        ax.set_ylabel('옆 오차 (cm, TF 기준)')
+        ax.set_title('3~4단계 경로 추종 (점선 = 기준 RMSE 약 1 cm, 최대 약 2.5 cm)', fontsize=9)
         ax.legend(fontsize=8, frameon=False)
         style(ax)
         fig.tight_layout()
         fig.savefig(day / 'summary_tracking.png', dpi=110)
         plt.close(fig)
         out.append(('경로 추종 옆 오차', 'summary_tracking.png',
-                    '직선·S자는 0.20 m/s까지 기준 안이다(v20_line150_1의 최대 3.4 cm는 멈춘 뒤 AMCL이 TF를 민 값). Nav2 경로(nav)는 0.08에서만 기준 안이고 0.15·0.20에서 최대 4~6 cm다. scurve_1은 시작부터 38° 어긋난 시험 경로 탓. reverse는 TF 기준으로는 작지만 TF 자체가 틀렸다(위 그래프).'))
+                    '직선·S자는 0.20 m/s까지 기준 안이다(v20_line150_1의 최대 3.4 cm는 멈춘 뒤 AMCL이 TF를 민 값). Nav2 경로(nav)는 0.08에서도 세 번 중 한 번만 기준 안이고, 0.15·0.20에서는 최대 4~6 cm다. scurve_1은 시작부터 38° 어긋난 시험 경로 탓. reverse는 TF 기준으로는 작지만 TF 자체가 틀렸다(위 그래프).'))
     return out
 
 
@@ -266,9 +269,9 @@ def main(day):
         if (d / 'samples.csv').exists():
             plot_latency(d, day / f'{name}.png')
             figs.append((t, f'{name}.png'))
-        elif (d / 'path.csv').exists() and plot_path(d, day / f'{name}_xy.png', f"{name}: path vs robot"):
+        elif (d / 'path.csv').exists() and plot_path(d, day / f'{name}_xy.png', f"{t['stage']}단계 {t['test']}: 경로와 로봇"):
             figs.append((t, f'{name}_xy.png'))
-        if plot_cmd(d, day / f'{name}_cmd.png', f"{name}: {t['command']}"):
+        if plot_cmd(d, day / f'{name}_cmd.png', f"{t['stage']}단계 {t['test']}: 속도 명령 (control 출력 → collision_monitor 뒤)"):
             figs.append((t, f'{name}_cmd.png'))
     lines = [f'# 주행 control 실물 검증 리포트 ({day.name})', '',
              '근거 원본: `data/<시험>/`, 설정·버전: `meta/`, 노드 로그: `logs/`. 이 파일과 그래프는 '
@@ -277,7 +280,7 @@ def main(day):
     for title, png, cap in plot_summary(day, trials):
         lines += [f'### {title}', '', f'![{png}]({png})', '', cap, '']
     lines += ['## 시험별 결과', '',
-             '| 단계 | 시험 | 기대 | 결과 | 눈으로 확인 | 통과 | 메모 |', '|---|---|---|---|---|---|---|']
+             '| 단계 | 시험 | 기대 | 결과 (TF·control 기록) | 따로 확인 (눈·LiDAR) | 통과 | 메모 |', '|---|---|---|---|---|---|---|']
     for t in trials:
         lines.append(f"| {t['stage']} | {t['test']} | {t['expected']} | {t['result']} | {t['human_check']} | "
                      f"{t['pass']} | {t['note']} |")
