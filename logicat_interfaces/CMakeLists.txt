@@ -7,6 +7,7 @@ find_package(builtin_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FaultCode.msg"
@@ -26,7 +27,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "action/Detect.action"
   "action/ExecutePick.action"
   "action/ExecutePlace.action"
-  DEPENDENCIES builtin_interfaces std_msgs geometry_msgs nav_msgs
+  "srv/ClassifyCrops.srv"
+  "srv/PredictChunk.srv"
+  DEPENDENCIES builtin_interfaces std_msgs geometry_msgs nav_msgs sensor_msgs
 )
 
 ament_export_dependencies(rosidl_default_runtime)

@@ -95,20 +95,14 @@ class FloorClassifier:
         self.cls_ids = class_token_ids(tk, self.classes)
 
     @torch.no_grad()
-    def detect(self, color, depth, K, mask):
+    def classify_crops(self, crops):
+        """RGB uint8 crops (any size; resized to the policy's image size) -> B x C class probabilities (VLM only)."""
         from lerobot.utils.constants import OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TOKENS
 
-        t = time.perf_counter()
-        objs, (n, d, ratio), _ = find_objects(color, depth, K, self.det, mask)
-        res = dict(objs=objs, d=d, ratio=ratio, t_det=time.perf_counter() - t, t_cls=0.0, crops=[], probs=None)
-        if not objs:
-            return res
-        crops = [square_crop(hide_occluders(color, objs, i), o["bbox"], self.margin, (self.w, self.h))
-                 for i, o in enumerate(objs)]
+        crops = [c if c.shape[:2] == (self.h, self.w) else cv2.resize(c, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+                 for c in crops]
         imgs = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float().div(255).cuda()
-        B = len(objs)
-        torch.cuda.synchronize()
-        t = time.perf_counter()
+        B = len(crops)
         logp = 0
         for q in self.qs:
             batch = {OBS_LANGUAGE_TOKENS: q["input_ids"].expand(B, -1).cuda(),
@@ -118,8 +112,20 @@ class FloorClassifier:
             scores = torch.stack([logits[:, ids].max(1).values for ids in self.cls_ids], 1)  # B x C
             logp = logp + scores.log_softmax(1)
         torch.cuda.synchronize()
+        return (logp / len(self.qs)).softmax(1).cpu().numpy()
+
+    @torch.no_grad()
+    def detect(self, color, depth, K, mask):
+        t = time.perf_counter()
+        objs, (n, d, ratio), _ = find_objects(color, depth, K, self.det, mask)
+        res = dict(objs=objs, d=d, ratio=ratio, t_det=time.perf_counter() - t, t_cls=0.0, crops=[], probs=None)
+        if not objs:
+            return res
+        crops = [square_crop(hide_occluders(color, objs, i), o["bbox"], self.margin, (self.w, self.h))
+                 for i, o in enumerate(objs)]
+        t = time.perf_counter()
+        vlm = self.classify_crops(crops)
         res["t_cls"] = time.perf_counter() - t
-        vlm = (logp / len(self.qs)).softmax(1).cpu().numpy()
         shape_L = np.array([[class_likelihood(o.get("fit"), self.classes)[c] for c in self.classes] for o in objs])
         probs = vlm * shape_L
         res.update(crops=crops, vlm=vlm, shape_L=shape_L, probs=probs / probs.sum(1, keepdims=True))

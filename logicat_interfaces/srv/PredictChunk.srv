@@ -1,0 +1,10 @@
+# PC model server (learning/smolvla/model_server.py): one action chunk of the pick policy (SmolVLA).
+sensor_msgs/CompressedImage image     # wrist colour, JPEG, as captured (BGR when decoded by OpenCV)
+float32[] state                       # joints 1-4 [rad] as the policy expects (joint1 relative to the trial start)
+string task                           # instruction, e.g. "pick up the standing can"
+---
+float32[] actions                     # horizon x dim, row-major: joint goals 1-4 [rad], 10 Hz steps
+uint16 horizon
+uint16 dim
+float32 latency_ms
+string error                          # "" = ok
