@@ -354,14 +354,14 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
         if best is None and partials and look is not None and looks < max_looks:
             p, i, base, side = max(partials, key=lambda t: t[0])   # the partial one most like the chosen class
             yaw = math.atan2(base[1], base[0] - arm_ik.J1_X)
-            if side == "side" or looks > 0:      # a second try after up / down: also turn to it
-                q234 = tuple(q4[1:])
-            elif side == "down":
+            # always turn joint1 to it; a top / bottom cut also tilts the camera (from the detection pose, so
+            # repeated looks do not add up)
+            if side == "down":
                 q234 = LOOK_DOWN
+            elif side == "up":
+                q234 = (q_home[1], q_home[2], q_home[3] + LOOK_UP_J4)
             else:
-                q234 = (q4[1], q4[2], q4[3] + LOOK_UP_J4)
-            if side != "side" and looks == 0:
-                yaw = float(q4[0])
+                q234 = tuple(q_home[1:])
             if abs(yaw - q4[0]) > 0.03 or np.abs(np.subtract(q234, q4[1:])).max() > 0.03:
                 looks += 1
                 print(f"  [{i}] partial ({cls} {p:.2f}, cut {side}): joint1 {yaw:+.3f}, joints 2-4 "
