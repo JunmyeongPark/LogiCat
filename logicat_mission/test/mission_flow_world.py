@@ -2,15 +2,18 @@
 """Whole-mission check of the real mission_node on a virtual maze (docs/mission-flow.md).
 
 Starts mission_node (config/mission.yaml + scenario overrides) and robot_state_publisher (real URDF, robot:=team),
-and plays everything around them, so no ros2_control or Nav2 is needed:
-  - map -> odom -> base_footprint TF and /odom (the robot pose), /map (SLAM map: walls, boxes, bins)
+and plays everything around them, so no ros2_control is needed (2026-12-09: no Nav2 either):
+  - map -> odom -> base_footprint TF and /odom (the robot pose), /map (saved map: walls, boxes, bins)
+  - /scan_filtered (ray cast on the map and the box that appears while driving; the rear +-19 deg is blind)
+  - /cmd_vel (what reaches the wheels after the collision monitor)
   - arm / gripper FollowJointTrajectory servers and /joint_states, controller_manager list/switch services
-  - Nav2: compute_path_to_pose (A* around walls, boxes and /floor_objects/obstacles), is_path_valid,
-    follow_path (with the collision monitor's stop: /cmd_vel_nav moves, /cmd_vel zero), backup, spin
+  - control in place of logicat_control's control_master: /track/goal -> /track/status (NORMAL with the APPROACH
+    part, REVERSE, STRAIGHT, SPIN, STOP; the collision monitor holds the robot at the box: commanding, /cmd_vel zero)
+    and /arm/goal -> /arm/status (POSE, PICK, PLACE, STOP)
   - /detect: objects and bin AprilTags projected with the real camera TF (colour 69 x 42 deg, closed-jaw corner
     hidden, walls hide), floor plane from the TF
-  - /execute_pick, /execute_place (bins and the floor put-down)
-Floor objects are not in /map (below the LiDAR); driving over one that was never recorded is counted as a bump.
+Floor objects are not in /map (below the LiDAR); driving over one that was never recorded (not in the camera layer of
+/planning_grid) is counted as a bump.
 
     python3 mission_flow_world.py --scenario normal|corridor|hidden|swap|dynamic|miss|all [--timeout 600]
     python3 mission_flow_world.py --scenario p3_random [--seed N] [--hold] [--why-tags]   (docs/sm-scenario-random.md)
@@ -32,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from pathlib import Path
 
 import rclpy
@@ -41,18 +45,18 @@ from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.msg import ControllerState
 from controller_manager_msgs.srv import ListControllers, SwitchController
 from geometry_msgs.msg import Point, PoseStamped, TransformStamped
+from geometry_msgs.msg import TwistStamped
 from logicat_interfaces.action import Detect, ExecutePick, ExecutePlace
-from logicat_interfaces.msg import Detection, FaultCode, HwState, MissionEvent, MissionState
-from nav2_msgs.action import BackUp, ComputePathToPose, DriveOnHeading, FollowPath, Spin
-from nav2_msgs.srv import IsPathValid
+from logicat_interfaces.msg import (ArmGoal, ArmStatus, Detection, FaultCode, HwState, MissionEvent, MissionState,
+                                    TrackGoal, TrackStatus)
+from nav2_msgs.action import FollowPath, Spin   # result / feedback shapes reused by the motion emulation
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import JointState, PointCloud2
-from sensor_msgs_py import point_cloud2
+from sensor_msgs.msg import JointState, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
@@ -250,6 +254,10 @@ def _p3_random(seed):
     raise RuntimeError(f'seed {seed}: no layout with 3 objects and 5 boxes')
 
 
+def yaw_msg(yaw):
+    return SimpleNamespace(x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0))
+
+
 def yaw_q(yaw):
     return (0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
 
@@ -278,7 +286,9 @@ class World(Node):
         self.walls = list(spec['walls'])
         self.dynamic = None              # (x0, y0, x1, y1) once the box has appeared (LiDAR sees it, map does not)
         self.held, self.bumped, self.missed = None, set(), set()
-        self.floor_obstacles = []        # /floor_objects/obstacles points (map)
+        self.grid = None                 # last /planning_grid (camera layer = recorded floor objects)
+        self.track_job = None            # TrackGoal being played (control's part)
+        self.arm_job = None              # ArmGoal being played
         drive = yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').read_text())[
             'planning_master']['ros__parameters']['arm']['drive_pose']   # where the real arm is after bringup
         self.joints = dict(zip(('joint1', 'joint2', 'joint3', 'joint4'), map(float, drive)), gripper_left_joint=GRIP_CLOSED)
@@ -311,23 +321,22 @@ class World(Node):
         self.publish_static()
         self.publish_map()
 
-        ActionServer(self, ComputePathToPose, '/compute_path_to_pose', self.compute_path, callback_group=cb)
-        self.create_service(IsPathValid, '/is_path_valid', self.is_path_valid, callback_group=cb)
-        ActionServer(self, FollowPath, '/follow_path', self.follow_path, callback_group=cb,
-                     goal_callback=self.accept_follow, cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, BackUp, '/backup', self.backup, callback_group=cb,
-                     cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, Spin, '/spin', self.spin, callback_group=cb, cancel_callback=lambda g: CancelResponse.ACCEPT)
-        ActionServer(self, DriveOnHeading, '/drive_on_heading', self.drive_on_heading, callback_group=cb,
-                     cancel_callback=lambda g: CancelResponse.ACCEPT)
+        # control's part (logicat_control control_master): TrackGoal / ArmGoal in, statuses out (plan 7)
+        status_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.track_status_pub = self.create_publisher(TrackStatus, '/track/status', status_qos)
+        self.arm_status_pub = self.create_publisher(ArmStatus, '/arm/status', status_qos)
+        self.create_subscription(TrackGoal, '/track/goal', self.on_track_goal, 10, callback_group=cb)
+        self.create_subscription(ArmGoal, '/arm/goal', self.on_arm_goal, 10, callback_group=cb)
+        self.create_subscription(OccupancyGrid, '/planning_grid', lambda m: setattr(self, 'grid', m), latched,
+                                 callback_group=cb)
+        self.scan_pub = self.create_publisher(LaserScan, '/scan_filtered', 10)
+        self.create_timer(0.1, self.publish_track_status)
+        self.create_timer(0.2, self.publish_scan)
+        self.create_timer(0.05, lambda: self.cmd_out.publish(self.twist_msg(*self.twist)))
         if spec.get('external'):   # --external: tools/dev/virtual_detect.py + manual_executor.py --auto serve these
             self.create_subscription(String, '/virtual_detect/world', self.on_virtual_world, latched, callback_group=cb)
         else:
             ActionServer(self, Detect, '/detect', self.detect, callback_group=cb,
-                         cancel_callback=lambda g: CancelResponse.ACCEPT)
-            ActionServer(self, ExecutePick, '/execute_pick', self.execute_pick, callback_group=cb,
-                         cancel_callback=lambda g: CancelResponse.ACCEPT)
-            ActionServer(self, ExecutePlace, '/execute_place', self.execute_place, callback_group=cb,
                          cancel_callback=lambda g: CancelResponse.ACCEPT)
         for ctrl, names in (('arm_controller', ['joint1', 'joint2', 'joint3', 'joint4']),
                             ('gripper_controller', ['gripper_left_joint'])):
@@ -338,7 +347,6 @@ class World(Node):
                             callback_group=cb)
         self.create_service(SwitchController, '/controller_manager/switch_controller',
                             lambda req, res: setattr(res, 'ok', True) or res, callback_group=cb)
-        self.create_subscription(PointCloud2, '/floor_objects/obstacles', self.on_obstacles, 1, callback_group=cb)
         self.create_subscription(MissionEvent, '/mission/events', self.on_event, 50, callback_group=cb)
         self.create_subscription(MissionState, '/mission/state', lambda m: setattr(self, 'mission', m), latched,
                                  callback_group=cb)
@@ -398,7 +406,7 @@ class World(Node):
                 px, py = x + c * fx - s * fy, y + s * fx + c * fy
                 if self.occupied(px, py):
                     return True
-                if objects and any(math.hypot(ox - px, oy - py) < 0.02 for ox, oy in self.floor_obstacles):
+                if objects and any(math.hypot(ox - px, oy - py) < 0.07 for ox, oy in self.floor_obstacles):
                     return True
                 fy += RES / 2
             fx += RES / 2
@@ -414,7 +422,7 @@ class World(Node):
                 px, py = x + c * fx - s * fy, y + s * fx + c * fy
                 if self.occupied(px, py):
                     return f'map cell at ({px:.2f}, {py:.2f}) (footprint {fx:+.2f}, {fy:+.2f})'
-                near = [(ox, oy) for ox, oy in self.floor_obstacles if math.hypot(ox - px, oy - py) < 0.02]
+                near = [(ox, oy) for ox, oy in self.floor_obstacles if math.hypot(ox - px, oy - py) < 0.07]
                 if objects and near:
                     held = self.objects.get(self.held) if self.held else None
                     tag = (' = the held object\'s old spot' if held and
@@ -435,8 +443,170 @@ class World(Node):
         m.data = [100 if v else 0 for v in self.static_occ]
         self.map_pub.publish(m)
 
-    def on_obstacles(self, msg):
-        self.floor_obstacles = [(p[0], p[1]) for p in point_cloud2.read_points(msg, field_names=('x', 'y'), skip_nans=True)]
+    def grid_value(self, x, y):
+        g = self.grid
+        if g is None:
+            return 0
+        cx = int((x - g.info.origin.position.x) / g.info.resolution)
+        cy = int((y - g.info.origin.position.y) / g.info.resolution)
+        if cx < 0 or cy < 0 or cx >= g.info.width or cy >= g.info.height:
+            return 0
+        return g.data[cy * g.info.width + cx]
+
+    @property
+    def floor_obstacles(self):
+        """Recorded floor objects: their centre is an obstacle cell of /planning_grid that the map does not have."""
+        return [(o['x'], o['y']) for o in self.objects.values() if o['state'] == 'floor' and self.recorded(o)]
+
+    # ---- control's part: TrackGoal / ArmGoal (plays control_master) ---------------------------------------------
+    MODE_OF = {TrackGoal.NORMAL: TrackStatus.MODE_NORMAL, TrackGoal.REVERSE: TrackStatus.MODE_REVERSE,
+               TrackGoal.STRAIGHT: TrackStatus.MODE_STRAIGHT, TrackGoal.SPIN: TrackStatus.MODE_SPIN}
+
+    class Job:
+        """Goal-handle stand-in for the old Nav2 / executor handlers: cancel flag, feedback, one end status."""
+
+        def __init__(self, world, kind, gid, request, mode=0):
+            self.world, self.kind, self.id, self.request, self.mode = world, kind, gid, request, mode
+            self.cancel, self.ended, self.remaining, self.code, self.detail = False, False, 0.0, 0, ''
+
+        @property
+        def is_cancel_requested(self):
+            return self.cancel
+
+        def publish_feedback(self, fb):
+            self.remaining = float(fb.tracking_feedback.remaining_path_length)
+
+        def end(self, state):
+            if not self.ended:
+                self.ended = True
+                self.world.job_ended(self, state)
+
+        def succeed(self):
+            self.end('ok')
+
+        def abort(self):
+            self.end('failed')
+
+        def canceled(self):
+            self.end('canceled')
+
+        def inner(self):
+            """Handle for the pick / place emulation: it reports through its result, not by ending the job."""
+            job = self
+
+            class Inner:
+                request = job.request
+
+                @property
+                def is_cancel_requested(self):
+                    return job.cancel
+
+                def succeed(self):
+                    pass
+            return Inner()
+
+    def job_ended(self, job, state):
+        if job.kind == 'track':
+            s = TrackStatus(id=job.id, mode=job.mode, error_code=job.code if state == 'failed' else 0, detail=job.detail)
+            s.state = {'ok': TrackStatus.SUCCEEDED, 'failed': TrackStatus.FAILED, 'canceled': TrackStatus.CANCELED}[state]
+            if state == 'failed' and not s.error_code:
+                s.error_code = TrackStatus.ERROR_NO_PROGRESS
+            self.twist = (0.0, 0.0)
+            self.track_status_pub.publish(s)
+        else:
+            a = ArmStatus(id=job.id, holding=self.held is not None,
+                          gripper_position=float(self.joints['gripper_left_joint']))
+            a.state = {'ok': ArmStatus.SUCCEEDED, 'failed': ArmStatus.FAILED, 'canceled': ArmStatus.CANCELED}[state]
+            if state == 'failed':
+                a.fault = job.fault if getattr(job, 'fault', None) else FaultCode(code='F90', detail=job.detail)
+            self.arm_status_pub.publish(a)
+
+    def publish_track_status(self):
+        j = self.track_job
+        if j is not None and not j.ended:
+            self.track_status_pub.publish(TrackStatus(id=j.id, state=TrackStatus.RUNNING, mode=j.mode,
+                                                      remaining=j.remaining, commanding=True))
+
+    def on_track_goal(self, g):
+        old = self.track_job
+        if old is not None and not old.ended:
+            old.cancel = True              # ends CANCELED (replaced or stopped)
+        self.follow_goal += 1
+        if g.mode == TrackGoal.STOP:
+            self.track_status_pub.publish(TrackStatus(id=g.id, state=TrackStatus.SUCCEEDED))
+            return
+        poses = g.path.poses
+        if g.mode in (TrackGoal.NORMAL, TrackGoal.REVERSE) and not poses:
+            self.track_status_pub.publish(TrackStatus(id=g.id, state=TrackStatus.FAILED,
+                                                      error_code=TrackStatus.ERROR_INVALID_PATH, detail='empty path'))
+            return
+        req = SimpleNamespace(path=g.path, controller_id='Reverse' if g.mode == TrackGoal.REVERSE else 'FollowPath',
+                              approach_distance=float(g.approach_distance))
+        job = self.Job(self, 'track', g.id, req, self.MODE_OF.get(g.mode, 0))
+        self.track_job = job
+
+        def run():
+            if old is not None:
+                while not old.ended:       # the old handler stops within a step
+                    time.sleep(0.01)
+            if g.mode in (TrackGoal.NORMAL, TrackGoal.REVERSE):
+                self.follow_path(job)
+            elif g.mode == TrackGoal.STRAIGHT:
+                job.request.speed = 0.10 if g.distance > 0 else 0.05
+                self.straight(job, float(g.distance), None)
+            elif g.mode == TrackGoal.SPIN:
+                job.request.target_yaw = float(g.angle)
+                self.spin(job)
+            if not job.ended:
+                job.abort()
+        threading.Thread(target=run, daemon=True).start()
+
+    def arm_pose(self, name):
+        arm = yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').read_text())[
+            'planning_master']['ros__parameters']['arm']
+        return list(map(float, arm.get(f'{name}_pose', arm['drive_pose'])))
+
+    def on_arm_goal(self, g):
+        old = self.arm_job
+        if old is not None and not old.ended:
+            old.cancel = True
+        if g.mode == ArmGoal.STOP:
+            return
+        job = self.Job(self, 'arm', g.id, None)
+        self.arm_job = job
+
+        def run():
+            if old is not None:
+                while not old.ended:
+                    time.sleep(0.01)
+            cancelled = lambda: job.cancel  # noqa: E731
+            if g.mode == ArmGoal.POSE:
+                q = self.arm_pose(g.pose_name)
+                if not math.isnan(g.joint1):
+                    q[0] = float(g.joint1)
+                target = dict(zip(('joint1', 'joint2', 'joint3', 'joint4'), q))
+                with self.lock:
+                    largest = max(abs(v - self.joints[n]) for n, v in target.items())
+                speed = 0.6 if self.spec.get('real_arm') else 4.0
+                ok = self.move_arm(target, max(0.3, largest / speed), cancelled)
+                job.canceled() if not ok else job.succeed()
+                return
+            pose = SimpleNamespace(position=g.target.point, orientation=yaw_msg(g.yaw))
+            if g.mode == ArmGoal.PICK:
+                job.request = SimpleNamespace(object_pose=SimpleNamespace(pose=pose),
+                                              grasp_height=g.object_height * (g.grasp_height_ratio or 0.7))
+                res = self.execute_pick(job.inner())
+            else:
+                job.request = SimpleNamespace(place_pose=SimpleNamespace(pose=pose), bin_class=g.bin_class)
+                res = self.execute_place(job.inner())
+            if job.cancel:
+                job.canceled()
+            elif res.success:
+                job.succeed()
+            else:
+                job.fault = res.fault
+                job.abort()
+        threading.Thread(target=run, daemon=True).start()
 
     # ---- robot state ----------------------------------------------------------------------------------------
     def publish_static(self):
@@ -538,7 +708,36 @@ class World(Node):
                           f'w {self.twist[1]:.2f}, {self.motion}; object at {fx:+.2f} ahead, {fy:+.2f} left', flush=True)
 
     def recorded(self, o):
-        return any(math.hypot(px - o['x'], py - o['y']) < 0.08 for px, py in self.floor_obstacles)
+        return self.grid_value(o['x'], o['y']) == 100 and not self.occupied(o['x'], o['y'], lidar=False)
+
+    def publish_scan(self):
+        """LiDAR on base_footprint: 180 beams, 3 m, walls and the box that appeared; the rear +-19 deg (arm mount) is
+        blind (NaN, as scan_self_filter leaves it)."""
+        with self.lock:
+            x, y, yaw = self.pose
+        n, rmax = 180, 3.0
+        sc = LaserScan()
+        sc.header.stamp = self.get_clock().now().to_msg()
+        sc.header.frame_id = 'base_footprint'
+        sc.angle_min, sc.angle_increment = -math.pi, 2.0 * math.pi / n
+        sc.angle_max = sc.angle_min + (n - 1) * sc.angle_increment
+        sc.range_min, sc.range_max = 0.05, rmax
+        ranges = []
+        for i in range(n):
+            a = sc.angle_min + i * sc.angle_increment
+            if abs(abs(a) - math.pi) < math.radians(19):
+                ranges.append(float('nan'))
+                continue
+            c, s_ = math.cos(yaw + a), math.sin(yaw + a)
+            r, hit = 0.12, float('inf')
+            while r < rmax:
+                if self.occupied(x + r * c, y + r * s_):
+                    hit = r
+                    break
+                r += 0.02
+            ranges.append(hit)
+        sc.ranges = ranges
+        self.scan_pub.publish(sc)
 
     def drive_to(self, x, y, yaw, should_stop, check_lidar=True, speed=SPEED):
         """Move the pose there; False if should_stop() or the LiDAR-seen box blocks the next step."""
@@ -594,174 +793,12 @@ class World(Node):
             threading.Thread(target=appear, daemon=True).start()
             self.spec = dict(self.spec, dynamic=None)
 
-    # ---- Nav2 ------------------------------------------------------------------------------------------------
-    def clearance(self):
-        """Distance [m] from every cell to the nearest wall, box (LiDAR) or recorded floor object (brushfire)."""
-        INF = 1e9
-        dist = [INF] * (self.nx * self.ny)
-        heap = []
-        for cy in range(self.ny):
-            for cx in range(self.nx):
-                if self.occupied((cx + 0.5) * RES, (cy + 0.5) * RES):
-                    dist[cy * self.nx + cx] = 0.0
-                    heap.append((0.0, cx, cy))
-        for ox, oy in self.floor_obstacles:
-            cx, cy = int(ox // RES), int(oy // RES)
-            if 0 <= cx < self.nx and 0 <= cy < self.ny:
-                dist[cy * self.nx + cx] = 0.0
-                heap.append((0.0, cx, cy))
-        heapq.heapify(heap)
-        while heap:
-            d, cx, cy = heapq.heappop(heap)
-            if d > dist[cy * self.nx + cx] or d > 0.5:
-                continue
-            for ddx in (-1, 0, 1):
-                for ddy in (-1, 0, 1):
-                    nx_, ny_ = cx + ddx, cy + ddy
-                    if (ddx or ddy) and 0 <= nx_ < self.nx and 0 <= ny_ < self.ny:
-                        nd = d + math.hypot(ddx, ddy) * RES
-                        if nd < dist[ny_ * self.nx + nx_]:
-                            dist[ny_ * self.nx + nx_] = nd
-                            heapq.heappush(heap, (nd, nx_, ny_))
-        return dist
-
-    def astar(self, start, goal):
-        """Footprint-aware first (centre 0.21 m off obstacles, the footprint's rear reach), the inscribed radius
-        only if that finds nothing, like a lattice planner that checks the footprint."""
-        return self.astar_with(start, goal, 0.21) or self.astar_with(start, goal, INSCRIBED)
-
-    def astar_with(self, start, goal, need):
-        """NavFn-like: the centre keeps the inscribed radius from walls, boxes and recorded objects (the object being
-        approached too) and pays for cells inside the 0.35 m inflation, so paths stay off the walls. Goals at an
-        object or a bin come with mission_node's straight-in segment, so the planned goal is outside the inflation."""
-        gx, gy, gyaw = goal
-        if self.footprint_hits(gx, gy, gyaw):
-            if os.environ.get('WORLD_DEBUG'):
-                print(f'  .. plan ({need:.2f}): goal ({gx:.2f}, {gy:.2f}, {math.degrees(gyaw):.0f} deg) footprint hits '
-                      f'{self.footprint_hit_info(gx, gy, gyaw)}', flush=True)
-            return None
-        dist = self.clearance()
-        s = (int(start[0] // RES), int(start[1] // RES))
-        t = (int(gx // RES), int(gy // RES))
-
-        def ok(c):
-            if not (0 <= c[0] < self.nx and 0 <= c[1] < self.ny):
-                return False
-            x, y = (c[0] + 0.5) * RES, (c[1] + 0.5) * RES
-            near_end = min(math.hypot(x - start[0], y - start[1]), math.hypot(x - gx, y - gy)) <= 0.15
-            return (dist[c[1] * self.nx + c[0]] >= (INSCRIBED if near_end else need)
-                    or math.hypot(c[0] - s[0], c[1] - s[1]) * RES <= 0.12)
-
-        if not ok(t):
-            if os.environ.get('WORLD_DEBUG'):
-                print(f'  .. plan ({need:.2f}): goal cell ({gx:.2f}, {gy:.2f}) closer than {need:.2f} m to an obstacle '
-                      f'({dist[t[1] * self.nx + t[0]]:.2f})', flush=True)
-            return None
-
-        def cost(c):
-            d = dist[c[1] * self.nx + c[0]]
-            return 1.0 + 4.0 * max(0.0, (0.35 - d) / (0.35 - INSCRIBED))
-        g, parent, openq = {s: 0.0}, {s: None}, [(0.0, s)]
-        while openq:
-            _, c = heapq.heappop(openq)
-            if c == t:
-                break
-            for ddx in (-1, 0, 1):
-                for ddy in (-1, 0, 1):
-                    n = (c[0] + ddx, c[1] + ddy)
-                    if (not ddx and not ddy) or not ok(n):
-                        continue
-                    ng = g[c] + math.hypot(ddx, ddy) * RES * cost(n)
-                    if ng < g.get(n, 1e9):
-                        g[n], parent[n] = ng, c
-                        heapq.heappush(openq, (ng + math.hypot(n[0] - t[0], n[1] - t[1]) * RES, n))
-        if t not in parent:
-            if os.environ.get('WORLD_DEBUG'):
-                print(f'  .. plan ({need:.2f}): no cell path from ({start[0]:.2f}, {start[1]:.2f}) to ({gx:.2f}, {gy:.2f}), '
-                      f'{len(parent)} cells reached', flush=True)
-            return None
-        cells, c = [], t
-        while c is not None:
-            cells.append(c)
-            c = parent[c]
-        cells.reverse()
-        pts = [((cx + 0.5) * RES, (cy + 0.5) * RES) for cx, cy in cells]
-
-        def clear_line(a, b):   # keeps the inscribed clearance all along (like Nav2's smoother on the costmap)
-            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / (RES / 2)))
-            for k in range(n + 1):
-                x, y = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
-                cx, cy = int(x // RES), int(y // RES)
-                if not (0 <= cx < self.nx and 0 <= cy < self.ny) or dist[cy * self.nx + cx] < need:
-                    if math.hypot(x - start[0], y - start[1]) > 0.12:
-                        return False
-            return True
-        keep, i = [pts[0]], 0
-        while i < len(pts) - 1:
-            j = len(pts) - 1
-            while j > i + 1 and not clear_line(pts[i], pts[j]):
-                j -= 1
-            keep.append(pts[j])
-            i = j
-        dense = [keep[0]]
-        for a, b in zip(keep, keep[1:]):
-            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.03))
-            dense += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1)]
-        return dense
-
-    def compute_path(self, gh):
-        g = gh.request.goal.pose
-        with self.lock:
-            sx, sy, _ = self.pose
-        cells = self.astar((sx, sy), (g.position.x, g.position.y, q_yaw(g.orientation)))
-        res = ComputePathToPose.Result()
-        if not cells:
-            res.error_code = 304   # NO_VALID_PATH
-            gh.abort()
-            return res
-        cells[-1] = (g.position.x, g.position.y)
-        path = NavPath()
-        path.header.frame_id = 'map'
-        for i, (x, y) in enumerate(cells):
-            p = PoseStamped()
-            p.header.frame_id = 'map'
-            p.pose.position.x, p.pose.position.y = x, y
-            nxt = cells[min(i + 1, len(cells) - 1)]
-            yaw = q_yaw(g.orientation) if i == len(cells) - 1 else math.atan2(nxt[1] - y, nxt[0] - x)
-            (p.pose.orientation.x, p.pose.orientation.y, p.pose.orientation.z, p.pose.orientation.w) = yaw_q(yaw)
-            path.poses.append(p)
-        res.path = path
-        gh.succeed()
-        return res
-
-    def is_path_valid(self, req, res):
-        res.success, res.is_valid = True, True
-        poses = req.path.poses
-        with self.lock:
-            x, y, _ = self.pose
-        start = min(range(len(poses)), key=lambda i: math.hypot(poses[i].pose.position.x - x,
-                                                                 poses[i].pose.position.y - y)) if poses else 0
-        for i in range(start, len(poses)):
-            p = poses[i].pose
-            if self.footprint_hits(p.position.x, p.position.y, q_yaw(p.orientation), objects=True):
-                res.is_valid = False
-                res.invalid_pose_indices = [i]
-                if os.environ.get('WORLD_DEBUG'):
-                    print(f'  .. path invalid at pose {i}/{len(poses)} ({p.position.x:.2f}, {p.position.y:.2f}, '
-                          f'{math.degrees(q_yaw(p.orientation)):.0f} deg), robot yaw {math.degrees(self.pose[2]):.0f}: '
-                          f'{self.footprint_hit_info(p.position.x, p.position.y, q_yaw(p.orientation))}', flush=True)
-                break
-        return res
-
-    def accept_follow(self, goal):
-        self.follow_goal += 1
-        return GoalResponse.ACCEPT
-
-    def twist_msg(self, v):
-        from geometry_msgs.msg import TwistStamped
+    # ---- driving the TrackGoal motions -------------------------------------------------------------------
+    def twist_msg(self, v, w=0.0):
         t = TwistStamped()
         t.header.stamp = self.get_clock().now().to_msg()
-        t.twist.linear.x = v
+        t.twist.linear.x = float(v)
+        t.twist.angular.z = float(w)
         return t
 
     def follow_path(self, gh):
@@ -791,6 +828,10 @@ class World(Node):
                 near += 1
             remaining = math.hypot(poses[near][0] - x, poses[near][1] - y) + sum(
                 math.hypot(poses[k + 1][0] - poses[k][0], poses[k + 1][1] - poses[k][1]) for k in range(near, len(poses) - 1))
+            apd = getattr(gh.request, 'approach_distance', 0.0)
+            if apd > 0.0 and remaining <= apd and not approach:   # control switches to APPROACH by itself
+                approach, vmax = True, 0.06
+                gh.mode = TrackStatus.MODE_APPROACH
             fb = FollowPath.Feedback()
             fb.tracking_feedback.remaining_path_length = float(remaining)
             fb.tracking_feedback.distance_to_goal = float(remaining)
@@ -898,12 +939,6 @@ class World(Node):
         ok = self.drive_to(x + d * c, y + d * s_, yaw, lambda: gh.is_cancel_requested,
                            speed=max(gh.request.speed, 0.03))
         return self.finish(gh, result) if not ok else (gh.succeed() or result)
-
-    def backup(self, gh):
-        return self.straight(gh, -abs(gh.request.target.x), BackUp.Result())
-
-    def drive_on_heading(self, gh):
-        return self.straight(gh, abs(gh.request.target.x), DriveOnHeading.Result())
 
     def spin(self, gh):
         with self.lock:
@@ -1186,18 +1221,16 @@ def mission_overrides(spec, path):
         'hardware_state_machine': {'ros__parameters': {
             'watch': ['/odom:nav_msgs/msg/Odometry', '/joint_states:sensor_msgs/msg/JointState'],
             'battery': {'enabled': False},
-            'cancel_actions': ['/follow_path', '/compute_path_to_pose', '/backup', '/spin', '/drive_on_heading',
-                               '/detect', '/execute_pick', '/execute_place', '/arm_controller/follow_joint_trajectory',
+            'cancel_actions': ['/detect', '/arm_controller/follow_joint_trajectory',
                                '/gripper_controller/follow_joint_trajectory']}},
         'planning_master': {'ros__parameters': {
-            'arm': {'speed': 4.0, 'min_duration': 0.3},
             'search': {'settle': 0.1},
             'target_planner': {'viewpoints': vp, 'bin_poses': bins, 'bin_tag_ids': [int(b[1]) for b in bins_],
                                'bin_tag_classes': [b[0] for b in bins_]},
         }},
     }
     if spec.get('real_arm'):   # mission.yaml arm.speed / min_duration and search.settle
-        del o['planning_master']['ros__parameters']['arm'], o['planning_master']['ros__parameters']['search']
+        del o['planning_master']['ros__parameters']['search']
     if spec.get('bin_check_distance'):   # --bin-check-distance: try another tag reading distance
         o['planning_master']['ros__parameters']['target_planner']['bin_check_distance'] = float(spec['bin_check_distance'])
     if spec.get('no_turn_room'):   # --no-turn-room: the old behaviour, to compare

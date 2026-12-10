@@ -1,15 +1,29 @@
 // planning_master: runs the mission state machine, owns the modules, turns ROS inputs and module results into
 // events (docs/state-machine-design.md 1, 9.2). Publishes /mission/state and /mission/events.
+// Master rule (2026-12-09 plan 2): this node owns every subscription, publisher, action client and timer of the
+// planning block. Callbacks only store what arrived; the tick hands it to the modules (PlanningIO) and runs them.
 #pragma once
 
 #include <deque>
+#include <map>
+#include <vector>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 
+#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "logicat_interfaces/msg/arm_status.hpp"
 #include "logicat_interfaces/msg/mission_event.hpp"
+#include "logicat_interfaces/msg/track_status.hpp"
+#include "logicat_mission/planning/obstacle_grid.hpp"
+#include "logicat_mission/planning/planning_io.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "tf2_ros/transform_listener.hpp"
 #include "logicat_mission/planning/coverage.hpp"
 #include "logicat_mission/planning/path_planner.hpp"
 #include "logicat_mission/planning/path_tracker.hpp"
@@ -27,31 +41,45 @@
 namespace logicat_mission
 {
 
-// Time limits per state (docs 9.4), measured from the request (rule 9.2.2-6).
+// Time limits per state (docs 9.4), measured from the request (rule 9.2.2-6). 0 = no limit: the 2026-12-09 plan
+// sets no timeouts for now, so every default is 0 (config/mission.yaml keeps the old values as comments).
 struct Timeouts
 {
-  double search{60.0};
-  double plan{2.0};
-  double unstick{25.0};      // two Nav2 Spin tries before planning (K6, P6)
-  double track_min{30.0};    // track: max(track_min, track_factor * path length / track_speed)
-  double track_factor{3.0};
+  double search{0.0};
+  double plan{0.0};
+  double unstick{0.0};
+  double track_min{0.0};     // track: max(track_min, track_factor * path length / track_speed), 0 = off
+  double track_factor{0.0};
   double track_speed{0.08};
-  double retreat{20.0};
-  double pick{45.0};         // still wait + re-observation + executor + carry pose
-  double place{40.0};
-  double recovery{20.0};
-  double turn{20.0};       // X1: turn around before the floor put-down
-  double clear_move{20.0};   // straight move for room to turn (turn_clearance.hpp), before a plan or a put-down
+  double retreat{0.0};
+  double pick{0.0};
+  double place{0.0};
+  double recovery{0.0};
+  double turn{0.0};
+  double clear_move{0.0};
 };
 
-class PlanningMaster : public rclcpp::Node
+class PlanningMaster : public rclcpp::Node, public PlanningIO
 {
 public:
   explicit PlanningMaster(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
+  // PlanningIO (used by the modules, always from the tick)
+  rclcpp::Time now() const override {return get_clock()->now();}
+  uint64_t after(double seconds, std::function<void()> fn) override;
+  void cancel_after(uint64_t token) override;
+  void send_track(const logicat_interfaces::msg::TrackGoal & g) override;
+  void send_arm(const logicat_interfaces::msg::ArmGoal & g) override;
+  uint64_t detect(const Detect::Goal & g, DetectDone done, ErrorFn error) override;
+  void cancel_detect(uint64_t token) override;
+
 private:
   void post(const Event & e);   // thread-safe, from module callbacks
-  void tick();                  // drain events, check time limits and the gripper, run the state machine
+  void tick();                  // inputs to modules, timers, events, state machine
+  void take_inputs();           // stored messages -> robot state, grid, coverage, path_tracker, arm_motion
+  void update_grid();           // camera layer from the recorded objects, combine and pad
+  void defer(std::function<void()> fn);   // from ROS callbacks: run in the next tick
+  bool free_at(const Pose2D & p) const;   // footprint on map + LiDAR layers (turn_clearance moves)
   void apply(const Transition & t);
   void enter(const Transition & t);   // entry actions of 9.2.3
   void start_recovery(uint64_t request_id);
@@ -77,6 +105,7 @@ private:
   std::string state_line() const;
   void publish_state(bool force);
 
+  ObstacleGrid grid_;
   std::unique_ptr<RobotState> robot_;
   std::unique_ptr<TargetPlanner> targets_;
   std::unique_ptr<CoverageMap> coverage_;
@@ -117,6 +146,42 @@ private:
   rclcpp::Time grip_empty_since_;
   bool grip_lost_sent_{false};
 
+  // Inputs stored by the callbacks (master rule), taken over in the tick.
+  std::mutex in_mutex_;
+  nav_msgs::msg::Odometry::ConstSharedPtr in_odom_;
+  rclcpp::Time in_odom_time_;
+  sensor_msgs::msg::JointState::ConstSharedPtr in_joints_;
+  std::deque<sensor_msgs::msg::LaserScan::ConstSharedPtr> in_scans_;
+  nav_msgs::msg::OccupancyGrid::ConstSharedPtr in_map_;
+  std::vector<logicat_interfaces::msg::TrackStatus> in_track_;
+  std::vector<logicat_interfaces::msg::ArmStatus> in_arm_;
+  std::optional<std::pair<double, double>> in_cmd_vel_;
+  rclcpp::Time in_cmd_vel_time_;
+  std::deque<std::function<void()>> deferred_;
+  // after()
+  uint64_t next_timer_token_{0};
+  std::map<uint64_t, std::pair<rclcpp::Time, std::function<void()>>> timers_;
+  // detect()
+  std::unique_ptr<ActionCall<Detect>> detect_call_;
+  uint64_t detect_token_{0};
+  uint64_t detect_owner_{0};
+  uint64_t drive_detect_token_{0};
+  double drive_detect_period_{1.0};
+  rclcpp::Time last_drive_detect_;
+  rclcpp::Time last_publish_;
+
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+  rclcpp::SubscriptionBase::SharedPtr odom_sub_;
+  rclcpp::SubscriptionBase::SharedPtr joint_sub_;
+  rclcpp::SubscriptionBase::SharedPtr scan_sub_;
+  rclcpp::SubscriptionBase::SharedPtr map_sub_;
+  rclcpp::SubscriptionBase::SharedPtr track_status_sub_;
+  rclcpp::SubscriptionBase::SharedPtr arm_status_sub_;
+  rclcpp::SubscriptionBase::SharedPtr cmd_vel_sub_;
+  rclcpp::Publisher<logicat_interfaces::msg::TrackGoal>::SharedPtr track_pub_;
+  rclcpp::Publisher<logicat_interfaces::msg::ArmGoal>::SharedPtr arm_pub_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr coverage_pub_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_pub_;
   rclcpp::Subscription<HwState>::SharedPtr hw_sub_;
   rclcpp::Publisher<MissionState>::SharedPtr state_pub_;
   rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
@@ -125,8 +190,6 @@ private:
   // Detection while driving (docs/mission-flow.md): Detect at drive_detect_rate in PATH_TRACKING (NORMAL mode),
   // results registered like a scan step in the drive pose.
   void drive_detect();
-  std::unique_ptr<ActionCall<logicat_interfaces::action::Detect>> drive_detect_call_;
-  rclcpp::TimerBase::SharedPtr drive_detect_timer_;
   bool drive_detect_busy_{false};
 };
 

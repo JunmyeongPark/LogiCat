@@ -14,8 +14,9 @@ LogiCat의 상태 기계와 planning master입니다. 미로 바닥의 물체 3�
 Planning Master                planning_master 노드
    ├ target_planner   다음 목표, 접근 자세, 물체·재활용함 목록
    ├ coverage         카메라로 본 바닥 지도(/coverage)와 frontier 목표
-   ├ path_planner     전진 경로(Nav2) / 후진은 path_tracker가 BackUp으로
-   ├ path_tracker     Nav2 FollowPath에 주행 모드 전달, 막힘 감지
+   ├ grid             map + LiDAR + camera 층, 주행용·회전용 패딩(실측할 값)
+   ├ path_planner     주행 격자 위 8방향 A*
+   ├ path_tracker     control 창구: TrackGoal / TrackStatus, 주행 중 재검사, 막힘 감지
    ├ search           팔 회전 스캔 + 물체 검출
    ├ pick             집기 가능 검사 → 집기
    └ place            놓기 가능 검사 → 놓기

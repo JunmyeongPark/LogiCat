@@ -1,6 +1,5 @@
 #include "logicat_mission/tasks/arm_motion.hpp"
 
-#include <algorithm>
 #include <cmath>
 
 namespace logicat_mission
@@ -19,76 +18,73 @@ std::vector<double> pose_param(rclcpp::Node & node, const std::string & name, co
 }
 }  // namespace
 
-ArmMotion::ArmMotion(rclcpp::Node & node, RobotState & robot)
-: node_(node), robot_(robot),
-  arm_(node, node.declare_parameter("arm.action", std::string("/arm_controller/follow_joint_trajectory"))),
-  gripper_(node, node.declare_parameter("arm.gripper_action", std::string("/gripper_controller/follow_joint_trajectory")))
+ArmMotion::ArmMotion(rclcpp::Node & node, RobotState & robot, PlanningIO & io)
+: node_(node), robot_(robot), io_(io)
 {
   drive_ = pose_param(node_, "arm.drive_pose", drive_);
   observe_ = pose_param(node_, "arm.observe_pose", observe_);
   carry_ = pose_param(node_, "arm.carry_pose", carry_);
   bin_look_ = pose_param(node_, "arm.bin_look_pose", bin_look_);
-  speed_ = node_.declare_parameter("arm.speed", speed_);
-  min_duration_ = node_.declare_parameter("arm.min_duration", min_duration_);
-  gripper_joint_ = node_.get_parameter("grip.joint").as_string();
+  next_id_ = static_cast<uint32_t>((node.now().nanoseconds() / 1000000) & 0x3fffffff);
 }
 
-void ArmMotion::move(const std::vector<double> & joints, Done done)
+void ArmMotion::send(ArmGoal g, StatusDone done)
 {
-  send(arm_, arm_joints_, joints, std::move(done));
+  g.id = ++next_id_;
+  goal_id_ = g.id;
+  done_ = std::move(done);
+  io_.send_arm(g);
 }
 
-void ArmMotion::observe(double joint1, Done done)
+void ArmMotion::to_pose(const std::string & name, Done done, double joint1)
 {
-  auto j = observe_;
-  j[0] = joint1;
-  move(j, std::move(done));
+  ArmGoal g;
+  g.mode = ArmGoal::POSE;
+  g.pose_name = name;
+  g.joint1 = static_cast<float>(joint1);
+  send(g, [done](const ArmStatus & s) {
+      const bool ok = s.state == ArmStatus::SUCCEEDED;
+      done(ok, ok ? "" : s.state == ArmStatus::CANCELED ? "canceled by control" :
+      (s.fault.code + " " + s.fault.detail));
+    });
 }
 
-void ArmMotion::look_for_bins(double joint1, Done done)
+void ArmMotion::pick(ArmGoal g, StatusDone done)
 {
-  auto j = bin_look_;
-  j[0] = joint1;
-  move(j, std::move(done));
+  g.mode = ArmGoal::PICK;
+  send(std::move(g), std::move(done));
 }
 
-void ArmMotion::gripper(double position, Done done)
+void ArmMotion::place(ArmGoal g, StatusDone done)
 {
-  send(gripper_, {gripper_joint_}, {position}, std::move(done));
+  g.mode = ArmGoal::PLACE;
+  send(std::move(g), std::move(done));
 }
 
 void ArmMotion::cancel()
 {
-  arm_.cancel();
-  gripper_.cancel();
+  if (goal_id_ == 0) {
+    return;
+  }
+  ArmGoal g;
+  g.mode = ArmGoal::STOP;
+  g.id = ++next_id_;
+  goal_id_ = 0;
+  done_ = nullptr;
+  io_.send_arm(g);
 }
 
-void ArmMotion::send(
-  ActionCall<Fjt> & call, const std::vector<std::string> & names, const std::vector<double> & target, Done done)
+void ArmMotion::on_status(const ArmStatus & s)
 {
-  double largest = 0.0;
-  for (size_t i = 0; i < names.size(); ++i) {
-    const auto now = robot_.joint(names[i]);
-    largest = std::max(largest, now ? std::fabs(target[i] - *now) : M_PI / 2);
+  if (s.id != goal_id_ || goal_id_ == 0 || s.state == ArmStatus::RUNNING) {
+    return;
   }
-  const double duration = std::max(min_duration_, largest / speed_);
-
-  Fjt::Goal goal;
-  goal.trajectory.joint_names = names;
-  trajectory_msgs::msg::JointTrajectoryPoint p;
-  p.positions = target;
-  p.velocities.assign(target.size(), 0.0);
-  p.time_from_start = rclcpp::Duration::from_seconds(duration);
-  goal.trajectory.points.push_back(p);
-
-  call.send(
-    goal,
-    [done](const ActionCall<Fjt>::Result & r) {
-      const bool ok = r.code == rclcpp_action::ResultCode::SUCCEEDED && r.result &&
-      r.result->error_code == Fjt::Result::SUCCESSFUL;
-      done(ok, ok ? "" : "trajectory failed: " + (r.result ? r.result->error_string : std::string("no result")));
-    },
-    [done](const std::string & why) {done(false, why);});
+  auto done = std::move(done_);
+  goal_id_ = 0;
+  done_ = nullptr;
+  if (done) {
+    done(s);
+  }
 }
 
 }  // namespace logicat_mission

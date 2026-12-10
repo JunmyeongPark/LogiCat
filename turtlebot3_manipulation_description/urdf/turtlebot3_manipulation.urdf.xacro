@@ -67,7 +67,8 @@
     team: 12-02 DYNAMIXEL Wizard 실측 범위(모터 62~285 도 등)와 원래 OMX 한계가 겹치는 구간
           (docs/smolvla-implementation-plan.md). joint3 하한 -1.08 = 관측 자세 joint3 -1.072 (12-03 결정,
           실물이 -1.272 까지 감), joint3 상한 0.5 pi = 접힌 자세 joint3 1.552 (12-04 실측, 실측 상한 1.83 안),
-          joint4 = 혼 보정(-0.733) 뒤 [-0.567, 2.083].
+          joint4 = 혼 보정(-0.733) 뒤 [-0.567, 2.083]. joint2 하한 -2.10 (실측 -1.79 에서 넓힘, 12-08):
+          휴식 자세 arm_rest_positions joint2 -2.05 가 들어가야 하드웨어가 초기화된다 (원격조종 63135e0 과 같은 값).
     mine: 공식 조립 로봇. 휴식 자세(arm_rest_positions)가 들어가게 joint2 하한·joint3 상한을 OMX 보다 넓힘.
           손목 D435 가 있으면 joint4 하한 -1.30 (브라켓-link4 간격 -1.30 에서 10.4 mm, -1.60 에서 닿음, 12-02).
           joint3 하한 -1.08 = team 과 같음 (OMX -0.3 pi = -0.942 에서 넓힘, 2026-12-07): 관측·주행 자세 joint3
@@ -75,7 +76,7 @@
   <xacro:property name="joint4_lower_mine"
     value="${-1.30 if '$(arg wrist_d435)'.lower() in ('true', '1') else -pi*0.57}"/>
   <xacro:property name="arm_limits" value="${
-    [[-1.52, 1.52], [-1.79, 1.57], [-1.08, pi*0.5], [-0.567, 2.083]] if '$(arg robot)' == 'team' else
+    [[-1.52, 1.52], [-2.10, 1.57], [-1.08, pi*0.5], [-0.567, 2.083]] if '$(arg robot)' == 'team' else
     [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [joint4_lower_mine, pi*0.65]]}"/>
 
   <xacro:open_manipulator_x prefix="$(arg prefix)" arm_limits="${arm_limits}"

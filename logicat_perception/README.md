@@ -15,7 +15,7 @@ moved from `tools/floor_objects.py`, `tools/shape_fit.py`) → class by shape an
 
 | Result | Meaning |
 |---|---|
-| `fault H03` | fewer than `frames` pairs (or no camera_info) within `frame_timeout` |
+| `fault H03` | fewer than `frames` pairs (or no camera_info) within `frame_timeout` (default 0 = wait until they come; then H03 only when the goal is canceled) |
 | `fault F12`, `floor_valid false` | too few depth points, plane inliers < `min_plane_inliers`, camera < `min_camera_height` above it |
 | `floor_plane` | n·p + d = 0, camera optical frame, n toward the camera (d = camera height) |
 | object `yaw` | long axis on the floor, CCW from the camera forward direction, folded to (-90°, 90°]; 0 when standing |

@@ -64,6 +64,10 @@ const char * mode_name(uint8_t m)
 
 PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
 : Node("planning_master", options),
+  in_odom_time_(0, 0, get_clock()->get_clock_type()),
+  in_cmd_vel_time_(0, 0, get_clock()->get_clock_type()),
+  last_drive_detect_(0, 0, get_clock()->get_clock_type()),
+  last_publish_(0, 0, get_clock()->get_clock_type()),
   last_state_pub_(0, 0, get_clock()->get_clock_type()),
   deadline_(0, 0, get_clock()->get_clock_type()),
   grip_empty_since_(0, 0, get_clock()->get_clock_type())
@@ -100,20 +104,49 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   to.clear_move = declare_parameter("timeouts.clear_move", to.clear_move);
   grip_lost_time_ = declare_parameter("grip.lost_time", grip_lost_time_);
 
+  // Planning grid (plan 5-2): map + LiDAR + camera layers, two paddings. The paddings MUST be measured (plan S0).
+  GridParams gp;
+  gp.resolution = declare_parameter("grid.resolution", gp.resolution);
+  gp.occupied_from = static_cast<int>(declare_parameter("grid.occupied_from", static_cast<int64_t>(gp.occupied_from)));
+  gp.unknown_is_obstacle = declare_parameter("grid.unknown_is_obstacle", gp.unknown_is_obstacle);
+  gp.drive_padding = declare_parameter("grid.drive_padding", gp.drive_padding);
+  gp.rotate_padding = declare_parameter("grid.rotate_padding", gp.rotate_padding);
+  gp.clear_passes = static_cast<int>(declare_parameter("grid.clear_passes", static_cast<int64_t>(gp.clear_passes)));
+  gp.scan_max_range = declare_parameter("grid.scan_max_range", gp.scan_max_range);
+  grid_.set_params(gp);   // object_radius below, once target_planner has declared it
+  RCLCPP_INFO(get_logger(), "grid %.3f m, drive padding %.3f m, rotate padding %.3f m (measure them), LiDAR cells "
+    "cleared after %d passes", gp.resolution, gp.drive_padding, gp.rotate_padding, gp.clear_passes);
+
+  // /detect (D3: request type) has one client, here. 0 = wait for the server as long as it takes (no timeouts).
+  const auto detect_action = declare_parameter("perception.detect_action", std::string("/detect"));
+  detect_call_ = std::make_unique<ActionCall<Detect>>(*this, detect_action,
+    declare_parameter("perception.server_wait", 0.0));
+
   // Order matters: later modules read parameters declared by earlier ones (grip.*, search.*, perception.*).
   robot_ = std::make_unique<RobotState>(*this);
+  tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*robot_->tf_buffer(), this, false);
   targets_ = std::make_unique<TargetPlanner>(*this, *robot_);
+  gp.object_radius = get_parameter("target_planner.obstacle_radius").as_double();
+  grid_.set_params(gp);
   sm_ = std::make_unique<MissionStateMachine>(*targets_, limits);
   sm_->context().objects_goal = static_cast<uint8_t>(declare_parameter("objects_goal", 3));
-  arm_ = std::make_unique<ArmMotion>(*this, *robot_);
+  arm_ = std::make_unique<ArmMotion>(*this, *robot_, *this);
   auto sink = [this](const Event & e) {post(e);};
-  planner_ = std::make_unique<PathPlanner>(*this, sink, robot_->map_frame());
-  tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_);
-  search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_);
+  planner_ = std::make_unique<PathPlanner>(*this, sink, *robot_, grid_);
+  tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_, grid_, *this);
+  search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_, *this);
   coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
   targets_->set_frontier_source(coverage_.get());
-  targets_->set_approach_check([this](const Pose2D & p) {return coverage_->footprint_clear(p);},
-    planner_->config().approach_lead);
+  // The approach pose stands right at the object or bin: the body there must not cover an obstacle cell (map, LiDAR,
+  // other floor objects), the drive padding does not apply (the old check was the footprint on the map too).
+  targets_->set_approach_check([this](const Pose2D & p) {
+      if (!grid_.has_map()) {
+        return coverage_->footprint_clear(p);
+      }
+      const auto & tp = turn_params_;
+      return grid_.footprint_clear(p, tp.footprint_back, tp.footprint_front, tp.footprint_half_width,
+        get_parameter("coverage.clear_margin").as_double(), true);
+    }, planner_->config().approach_lead);
   // Views while driving: the arm is in the drive pose (empty-handed; the observation pose since 2026-12-04) or in the
   // carry pose (holding). Mark the polygon of the pose the arm is in now, nothing while it moves between poses.
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
@@ -135,15 +168,11 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
       }
     });
   const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
-  if (drive_rate > 0.0) {
-    drive_detect_call_ = std::make_unique<ActionCall<logicat_interfaces::action::Detect>>(
-      *this, get_parameter("perception.detect_action").as_string());
-    drive_detect_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / drive_rate), [this]() {drive_detect();});
-  }
-  pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_);
-  place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_);
+  drive_detect_period_ = drive_rate > 0.0 ? 1.0 / drive_rate : 0.0;
+  pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_, *this);
+  place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_, *this);
 
-  // Room to turn (turn_clearance.hpp): the footprint of the coverage map (nav2.yaml), the object ring of the
+  // Room to turn (turn_clearance.hpp): the footprint (coverage.footprint_*) on the map + LiDAR layers, the object ring of the
   // obstacle cloud, the put-down point and the retreat after it.
   auto & tp = turn_params_;
   turn_clearance_on_ = declare_parameter("turn_clearance.enabled", turn_clearance_on_);
@@ -161,8 +190,65 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   tp.drop_ahead = get_parameter("place.floor_x").as_double();
   tp.retreat = tracker_->config().retreat_distance;
   targets_->set_approach_footprint(tp);
+  planner_->set_footprint(tp.footprint_back, tp.footprint_front, tp.footprint_half_width);
   RCLCPP_INFO(get_logger(), "room to turn: %s, objects closer than %.3f m are moved out first",
     turn_clearance_on_ ? "on" : "off", tp.radius);
+
+  // Inputs (master rule): the callbacks only store, the tick takes them over.
+  const auto store = [this](auto & slot, auto m) {
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      slot = std::move(m);
+    };
+  odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+    declare_parameter("topics.odom", std::string("/odom")), rclcpp::SensorDataQoS(),
+    [this, store](nav_msgs::msg::Odometry::ConstSharedPtr m) {
+      store(in_odom_, std::move(m));
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      in_odom_time_ = get_clock()->now();
+    });
+  joint_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+    declare_parameter("topics.joint_states", std::string("/joint_states")), rclcpp::SensorDataQoS(),
+    [this, store](sensor_msgs::msg::JointState::ConstSharedPtr m) {store(in_joints_, std::move(m));});
+  scan_sub_ = create_subscription<sensor_msgs::msg::LaserScan>(
+    declare_parameter("topics.scan", std::string("/scan_filtered")), rclcpp::SensorDataQoS(),
+    [this](sensor_msgs::msg::LaserScan::ConstSharedPtr m) {
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      in_scans_.push_back(std::move(m));
+      if (in_scans_.size() > 20) {
+        in_scans_.pop_front();
+      }
+    });
+  map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
+    coverage_->map_topic(), rclcpp::QoS(1).reliable().transient_local(),
+    [this, store](nav_msgs::msg::OccupancyGrid::ConstSharedPtr m) {store(in_map_, std::move(m));});
+  track_status_sub_ = create_subscription<logicat_interfaces::msg::TrackStatus>(
+    declare_parameter("topics.track_status", std::string("/track/status")),
+    rclcpp::QoS(20).reliable().transient_local(), [this](logicat_interfaces::msg::TrackStatus::ConstSharedPtr m) {
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      in_track_.push_back(*m);
+    });
+  arm_status_sub_ = create_subscription<logicat_interfaces::msg::ArmStatus>(
+    declare_parameter("topics.arm_status", std::string("/arm/status")),
+    rclcpp::QoS(20).reliable().transient_local(), [this](logicat_interfaces::msg::ArmStatus::ConstSharedPtr m) {
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      in_arm_.push_back(*m);
+    });
+  // /cmd_vel after collision_monitor (stuck check, docs 4.3)
+  cmd_vel_sub_ = create_subscription<geometry_msgs::msg::TwistStamped>(
+    declare_parameter("topics.cmd_vel", std::string("/cmd_vel")), rclcpp::QoS(10),
+    [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr m) {
+      std::lock_guard<std::mutex> lock(in_mutex_);
+      in_cmd_vel_ = std::make_pair(m->twist.linear.x, m->twist.angular.z);
+      in_cmd_vel_time_ = get_clock()->now();
+    });
+  track_pub_ = create_publisher<logicat_interfaces::msg::TrackGoal>(
+    declare_parameter("topics.track_goal", std::string("/track/goal")), rclcpp::QoS(10).reliable());
+  arm_pub_ = create_publisher<logicat_interfaces::msg::ArmGoal>(
+    declare_parameter("topics.arm_goal", std::string("/arm/goal")), rclcpp::QoS(10).reliable());
+  coverage_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>(
+    coverage_->topic(), rclcpp::QoS(1).reliable().transient_local());
+  grid_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>(
+    declare_parameter("grid.topic", std::string("/planning_grid")), rclcpp::QoS(1).reliable().transient_local());
 
   // hw.run / hw.not_run are edges of the hardware state (9.2.1).
   hw_sub_ = create_subscription<HwState>(
@@ -194,25 +280,187 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
 
 void PlanningMaster::drive_detect()
 {
+  if (drive_detect_busy_ && detect_owner_ != drive_detect_token_) {
+    drive_detect_busy_ = false;   // replaced by a search / pick request
+  }
   const auto & c = sm_->context();
-  if (drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING || c.task.kind == TaskKind::Retreat ||
-    tracker_->mode() != MissionState::MODE_NORMAL)
+  if (drive_detect_period_ <= 0.0 || drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING ||
+    c.task.kind == TaskKind::Retreat || tracker_->mode() != MissionState::MODE_NORMAL ||
+    (now() - last_drive_detect_).seconds() < drive_detect_period_)
   {
     return;
   }
-  logicat_interfaces::action::Detect::Goal g;
+  last_drive_detect_ = now();
+  Detect::Goal g;
   g.detect_bins = !targets_->bins_confirmed();
   g.frames = 1;
   drive_detect_busy_ = true;
-  drive_detect_call_->send(
+  drive_detect_token_ = detect(
     g,
-    [this](const ActionCall<logicat_interfaces::action::Detect>::Result & r) {
+    [this](const ActionCall<Detect>::Result & r) {
       drive_detect_busy_ = false;
       if (r.result && !is_hardware_code(r.result->fault.code)) {
         search_->register_result(*r.result, ViewKind::Drive, !targets_->bins_confirmed());
       }
     },
     [this](const std::string &) {drive_detect_busy_ = false;});
+}
+
+// ---- PlanningIO ----------------------------------------------------------------------------------------------
+
+uint64_t PlanningMaster::after(double seconds, std::function<void()> fn)
+{
+  const uint64_t token = ++next_timer_token_;
+  timers_[token] = {now() + rclcpp::Duration::from_seconds(std::max(0.0, seconds)), std::move(fn)};
+  return token;
+}
+
+void PlanningMaster::cancel_after(uint64_t token)
+{
+  timers_.erase(token);
+}
+
+void PlanningMaster::send_track(const logicat_interfaces::msg::TrackGoal & g)
+{
+  track_pub_->publish(g);
+}
+
+void PlanningMaster::send_arm(const logicat_interfaces::msg::ArmGoal & g)
+{
+  arm_pub_->publish(g);
+}
+
+uint64_t PlanningMaster::detect(const Detect::Goal & g, DetectDone done, ErrorFn error)
+{
+  const uint64_t token = ++detect_token_;
+  detect_owner_ = token;
+  // ActionCall answers in a ROS callback: only store (defer), the module sees the result in the next tick.
+  detect_call_->send(
+    g,
+    [this, token, done](const ActionCall<Detect>::Result & r) {
+      defer([this, token, done, r]() {
+          if (token == detect_owner_) {
+            detect_owner_ = 0;
+            done(r);
+          }
+        });
+    },
+    [this, token, error](const std::string & why) {
+      defer([this, token, error, why]() {
+          if (token == detect_owner_) {
+            detect_owner_ = 0;
+            error(why);
+          }
+        });
+    });
+  return token;
+}
+
+void PlanningMaster::cancel_detect(uint64_t token)
+{
+  if (token != 0 && token == detect_owner_) {
+    detect_owner_ = 0;
+    detect_call_->cancel();
+  }
+}
+
+void PlanningMaster::defer(std::function<void()> fn)
+{
+  std::lock_guard<std::mutex> lock(in_mutex_);
+  deferred_.push_back(std::move(fn));
+}
+
+// ---- tick: inputs -> modules ---------------------------------------------------------------------------------
+
+void PlanningMaster::take_inputs()
+{
+  nav_msgs::msg::Odometry::ConstSharedPtr odom;
+  rclcpp::Time odom_time(0, 0, get_clock()->get_clock_type());
+  sensor_msgs::msg::JointState::ConstSharedPtr joints;
+  std::deque<sensor_msgs::msg::LaserScan::ConstSharedPtr> scans;
+  nav_msgs::msg::OccupancyGrid::ConstSharedPtr map;
+  std::vector<logicat_interfaces::msg::TrackStatus> track;
+  std::vector<logicat_interfaces::msg::ArmStatus> arm;
+  std::optional<std::pair<double, double>> cmd_vel;
+  rclcpp::Time cmd_vel_time(0, 0, get_clock()->get_clock_type());
+  std::deque<std::function<void()>> deferred;
+  {
+    std::lock_guard<std::mutex> lock(in_mutex_);
+    odom.swap(in_odom_);
+    odom_time = in_odom_time_;
+    joints.swap(in_joints_);
+    scans.swap(in_scans_);
+    map.swap(in_map_);
+    track.swap(in_track_);
+    arm.swap(in_arm_);
+    cmd_vel.swap(in_cmd_vel_);
+    cmd_vel_time = in_cmd_vel_time_;
+    deferred.swap(deferred_);
+  }
+  if (odom) {
+    robot_->on_odom(*odom, odom_time);
+  }
+  if (joints) {
+    robot_->on_joints(*joints);
+  }
+  if (map) {
+    coverage_->on_map(*map);
+    grid_.set_map(*map);
+  }
+  for (const auto & sc : scans) {
+    robot_->on_scan(sc);
+    // LiDAR layer: the sensor pose in the map at the scan time
+    if (const auto t = robot_->lookup(robot_->map_frame(), sc->header.frame_id, rclcpp::Time(sc->header.stamp))) {
+      grid_.add_scan(Pose2D{t->transform.translation.x, t->transform.translation.y, yaw_of(t->transform.rotation)},
+        sc->angle_min, sc->angle_increment, sc->ranges, sc->range_min, sc->range_max);
+    }
+  }
+  targets_->tick();
+  update_grid();
+  if (cmd_vel) {
+    tracker_->on_cmd_vel(cmd_vel->first, cmd_vel->second, cmd_vel_time);
+  }
+  for (const auto & st : track) {
+    tracker_->on_status(st);
+  }
+  for (const auto & st : arm) {
+    arm_->on_status(st);
+  }
+  for (auto & fn : deferred) {
+    fn();
+  }
+  // after(): due timers, in the order they fall due
+  const auto t = now();
+  std::vector<std::function<void()>> due;
+  for (auto it = timers_.begin(); it != timers_.end();) {
+    if (it->second.first <= t) {
+      due.push_back(std::move(it->second.second));
+      it = timers_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (auto & fn : due) {
+    fn();
+  }
+  tracker_->tick();
+  drive_detect();
+}
+
+void PlanningMaster::update_grid()
+{
+  grid_.set_objects(targets_->obstacle_objects());
+  grid_.update();
+}
+
+bool PlanningMaster::free_at(const Pose2D & p) const
+{
+  if (!grid_.has_map()) {
+    return coverage_->footprint_clear(p);
+  }
+  const auto & tp = turn_params_;
+  return grid_.footprint_clear(p, tp.footprint_back, tp.footprint_front, tp.footprint_half_width,
+    get_parameter("coverage.clear_margin").as_double());
 }
 
 void PlanningMaster::post(const Event & e)
@@ -223,6 +471,7 @@ void PlanningMaster::post(const Event & e)
 
 void PlanningMaster::tick()
 {
+  take_inputs();
   check_deadline();
   watch_grip();
   std::deque<Event> events;
@@ -252,6 +501,19 @@ void PlanningMaster::tick()
     }
   }
   publish_state(false);
+  if ((now() - last_publish_).seconds() >= 1.0) {   // coverage and planning grid views, 1 Hz
+    last_publish_ = now();
+    if (coverage_->has_map()) {
+      auto m = coverage_->coverage_msg();
+      m.header.stamp = now();
+      coverage_pub_->publish(m);
+    }
+    if (grid_.has_map()) {
+      auto m = grid_.to_msg(robot_->map_frame());
+      m.header.stamp = now();
+      grid_pub_->publish(m);
+    }
+  }
 }
 
 void PlanningMaster::apply(const Transition & t)
@@ -288,6 +550,7 @@ void PlanningMaster::enter(const Transition & t)
   const uint64_t id = ++c.request_id;
   deadline_armed_ = false;
   targets_->set_active_object(-1);
+  update_grid();   // the camera layer leaves the target out from now on
 
   switch (t.to) {
     case MissionState::SEARCH:
@@ -302,6 +565,7 @@ void PlanningMaster::enter(const Transition & t)
     case MissionState::PATH_PLANNING: {
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
+          update_grid();   // the camera layer leaves the target out from now on
         }
         const auto goal = targets_->goal_for(c.task);
         if (!goal) {
@@ -322,7 +586,7 @@ void PlanningMaster::enter(const Transition & t)
           if (c.task.target_id >= kBinCheck) {
             p.max_forward = 0.0;
           }
-          const auto free = [this](const Pose2D & q) {return coverage_->footprint_clear(q);};
+          const auto free = [this](const Pose2D & q) {return free_at(q);};
           if (const auto moved = goal_room_to_turn(*goal, targets_->floor_objects(), free, p)) {
             const double d = std::hypot(moved->x - goal->x, moved->y - goal->y);
             if (d > 1e-6) {
@@ -367,6 +631,7 @@ void PlanningMaster::enter(const Transition & t)
         const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin;
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
+          update_grid();   // the camera layer leaves the target out from now on
         }
         const double len = planner_->path_length();
         targets_->set_last_path(planner_->path());
@@ -393,6 +658,7 @@ void PlanningMaster::enter(const Transition & t)
 
     case MissionState::PICK:
       targets_->set_active_object(c.task.target_id);
+      update_grid();   // the camera layer leaves the target out from now on
       pick_->start(id, c.task.target_id);
       arm_deadline(Module::Pick, timeouts_.pick);
       break;
@@ -413,7 +679,7 @@ void PlanningMaster::enter(const Transition & t)
       break;
 
     case MissionState::DONE:
-      arm_->move(arm_->drive_pose(), [this](bool ok, const std::string & why) {
+      arm_->to_pose("drive", [this](bool ok, const std::string & why) {
           if (!ok) {
             RCLCPP_WARN(get_logger(), "DONE: arm to drive pose failed: %s", why.c_str());
           }
@@ -437,7 +703,7 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
     return;
   }
   const auto & c = sm_->context();
-  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  const auto free = [this](const Pose2D & p) {return free_at(p);};
   auto tc = turn_clearance(*r, targets_->floor_objects(), c.task.kind == TaskKind::Object ? c.task.target_id : -1,
     sm_->may_put_down_to_turn(), free, turn_params_);
   if ((tc.move == ClearMove::Forward || tc.move == ClearMove::Backward) && clear_failed_at_ &&
@@ -504,7 +770,7 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
   {
     return false;
   }
-  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  const auto free = [this](const Pose2D & p) {return free_at(p);};
   const auto tc = turn_room_on_map(*r, targets_->floor_objects(), free, turn_params_);
   if (tc.move == ClearMove::Blocked) {
     // No straight move gives room to turn (the pocket in front of a bin): back out the way it came in.
@@ -574,7 +840,7 @@ bool PlanningMaster::straight_approach_instead(uint64_t id)
     return false;
   }
   straight_request_ = id;
-  const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+  const auto free = [this](const Pose2D & p) {return free_at(p);};
   const auto poses = straight_approach(*r, c.task.goal, planner_->config().approach_lead, targets_->floor_objects(),
     c.task.kind == TaskKind::Object ? c.task.target_id : -1, free, turn_params_, straight_max_length_);
   if (!poses) {
@@ -592,7 +858,7 @@ void PlanningMaster::put_down_behind(uint64_t id)
   double back = 0.0;
   const auto r = robot_->pose();
   if (turn_clearance_on_ && r) {
-    const auto free = [this](const Pose2D & p) {return coverage_->footprint_clear(p);};
+    const auto free = [this](const Pose2D & p) {return free_at(p);};
     if (const auto b = put_down_backup(*r, targets_->floor_objects(), free, turn_params_)) {
       back = *b;
     } else {
@@ -638,7 +904,7 @@ void PlanningMaster::put_down_behind(uint64_t id)
 void PlanningMaster::start_recovery(uint64_t request_id)
 {
   const bool holding = sm_->context().holding;
-  arm_->move(holding ? arm_->carry_pose() : arm_->drive_pose(),
+  arm_->to_pose(holding ? "carry" : "drive",
     [this, request_id](bool ok, const std::string & why) {
       Event e;
       e.type = EventType::RecoveryResult;
@@ -654,6 +920,10 @@ void PlanningMaster::start_recovery(uint64_t request_id)
 
 void PlanningMaster::arm_deadline(Module m, double seconds)
 {
+  if (seconds <= 0.0) {   // 0 = no limit (no timeouts for now)
+    deadline_armed_ = false;
+    return;
+  }
   deadline_armed_ = true;
   deadline_ = now() + rclcpp::Duration::from_seconds(seconds);
   deadline_module_ = m;
@@ -707,6 +977,8 @@ void PlanningMaster::cancel_all()
   pick_->cancel();
   place_->cancel();
   arm_->cancel();
+  cancel_detect(drive_detect_token_);
+  drive_detect_busy_ = false;
 }
 
 // ---- state line (9.5) and /mission/state ------------------------------------------------------------------

@@ -1,13 +1,13 @@
-"""Real robot, PC side: mission_node + /detect server + pick / place executor (docs/real-robot-bringup.md).
+"""Real robot, Legion side: mission_node + /detect server + control_master (2026-12-09 plan).
 
     ros2 launch logicat_mission real.launch.py                          # full mission
     ros2 launch logicat_mission real.launch.py hardware_only:=true      # H1-H7 check, nothing moves
     ros2 launch logicat_mission real.launch.py maze:=/path/maze.yaml    # maze values (viewpoints, bin_poses)
 
-Runs on the PC in ROS domain 31 with the Pi's bringup and Nav2 and the PC's Cartographer already up.
-The /detect server (package logicat_perception, executable detect_server) and the IK executor (logicat_executor,
-ik_executor: /execute_pick, /execute_place) are started when installed; a missing package is skipped with a
-warning, so the mission still starts (its SEARCH / PICK / PLACE then fail with an Error, F90).
+Runs on Legion with the Pi4 bringup (sensor drivers, ros2_control) and the localization (map_server + AMCL + gyro
+odom, yawcomp_localization_kit) and collision_monitor already up. No Nav2 stack, no Cartographer while driving.
+The /detect server (logicat_perception detect_server) and control (logicat_control control_master: TrackGoal for the
+base, ArmGoal for the arm) are started when installed; a missing package is skipped with a warning.
 """
 from pathlib import Path
 
@@ -45,20 +45,19 @@ def start(context):
     if on('hardware_only'):
         return actions
 
-    # Defaults kept in step with config/mission.yaml; the *_params files override them.
-    # grip_open: open command 0.0215 lies above grip.open_threshold 0.020 (the executor's own default 0.019 does not,
-    # so the mission would take an opened gripper for a held object).
-    for flag, package, executable, params_arg, defaults in (
-            ('start_detect', 'logicat_perception', 'detect_server', 'detect_params', {}),
-            ('start_executor', 'logicat_executor', 'ik_executor', 'executor_params',
-             {'grip_open': 0.0215, 'grip_closed': -0.003, 'empty_margin': 0.002})):
+    # Perception (/detect) and control (control_master: base motion from TrackGoal, arm from ArmGoal; 2026-12-09 plan).
+    # control starts from its package config/control.yaml; the *_params files override it.
+    for flag, package, executable, params_arg, base_config in (
+            ('start_detect', 'logicat_perception', 'detect_server', 'detect_params', None),
+            ('start_control', 'logicat_control', 'control_master', 'control_params', 'config/control.yaml')):
         if not on(flag):
             continue
         if not installed(package):
             actions.append(LogInfo(msg=f'[real.launch] {package} is not installed: {executable} not started'))
             continue
+        base = [str(Path(get_package_share_directory(package)) / base_config)] if base_config else []
         actions.append(Node(package=package, executable=executable, output='screen',
-                            parameters=([defaults] if defaults else []) + files(arg(params_arg)) + [sim_time]))
+                            parameters=base + files(arg(params_arg)) + [sim_time]))
     return actions
 
 
@@ -71,9 +70,9 @@ def generate_launch_description():
         DeclareLaunchArgument('start_detect', default_value='true',
                               description='Start logicat_perception detect_server (/detect)'),
         DeclareLaunchArgument('detect_params', default_value='', description='Parameter file(s) for detect_server'),
-        DeclareLaunchArgument('start_executor', default_value='true',
-                              description='Start logicat_executor ik_executor (/execute_pick, /execute_place)'),
-        DeclareLaunchArgument('executor_params', default_value='', description='Parameter file(s) for ik_executor'),
+        DeclareLaunchArgument('start_control', default_value='true',
+                              description='Start logicat_control control_master (TrackGoal, ArmGoal)'),
+        DeclareLaunchArgument('control_params', default_value='', description='Parameter file(s) for control_master'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         OpaqueFunction(function=start),
     ])
