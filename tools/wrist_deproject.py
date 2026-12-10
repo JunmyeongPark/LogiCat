@@ -22,7 +22,7 @@ import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
-NS = "/camera/wrist_d435"
+NS = os.environ.get("WRIST_NS", "/camera/wrist_d435")   # /camera/wrist_d435_lo: 10 Hz relay (wrist_cam_throttle.py)
 
 
 def decode_color(msg):
