@@ -1,0 +1,5 @@
+cmd spin 0.5 0.0 heading 0.0 right False approach 0.0 precise False id 788794747
+end: CANCELED code 0 estop
+start (1.334, 0.576, -14.5 deg)  end (1.334, 0.576, -14.3 deg)  moved 0.000 m, turned 0.0030 rad
+tf age (incl. clock offset) mean 9 ms  p95 23 ms  max 26 ms  >0.5 s: 0/142
+status lateral_error max 0.00 cm, modes seen [5]

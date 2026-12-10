@@ -1,0 +1,4 @@
+^- ntp-nts-1.ps5.canonical.>     2   6   177    45    -28ms[  -28ms] +/-  162ms
+^* 192.168.30.9                  2   6   173    48    +34us[ -351us] +/- 5038us
+Reference ID    : C0A81E09 (192.168.30.9)
+System time     : 0.000268093 seconds slow of NTP time

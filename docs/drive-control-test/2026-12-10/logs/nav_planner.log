@@ -1,0 +1,72 @@
+[INFO] [launch]: All log files can be found below /home/pa28/.ros/log/2026-12-10-11-26-54-546240-pa28pc-839672
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [planner_server-1]: process started with pid [839676]
+[INFO] [lifecycle_manager-2]: process started with pid [839677]
+[lifecycle_manager-2] [INFO] [1796869614.640110169] [lifecycle_manager_drive_plan]: Creating
+[lifecycle_manager-2] [INFO] [1796869614.640374734] [lifecycle_manager_drive_plan]: [34m[1mCreating and initializing lifecycle publishers[0m[0m
+[lifecycle_manager-2] [INFO] [1796869614.640696248] [lifecycle_manager_drive_plan]: [34m[1mCreating and initializing lifecycle service clients[0m[0m
+[lifecycle_manager-2] [INFO] [1796869614.641948521] [lifecycle_manager_drive_plan]: [34m[1mCreating and initializing lifecycle service servers[0m[0m
+[planner_server-1] [INFO] [1796869614.642561312] [planner_server]: 
+[planner_server-1] 	planner_server lifecycle node launched. 
+[planner_server-1] 	Waiting on external lifecycle transitions to activate
+[planner_server-1] 	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[planner_server-1] [INFO] [1796869614.644195468] [planner_server]: Creating
+[lifecycle_manager-2] [INFO] [1796869614.646135460] [lifecycle_manager_drive_plan]: [34m[1mStarting managed nodes bringup...[0m[0m
+[lifecycle_manager-2] [INFO] [1796869614.646179600] [lifecycle_manager_drive_plan]: [34m[1mConfiguring planner_server[0m[0m
+[planner_server-1] [INFO] [1796869614.652588682] [global_costmap.global_costmap]: 
+[planner_server-1] 	global_costmap lifecycle node launched. 
+[planner_server-1] 	Waiting on external lifecycle transitions to activate
+[planner_server-1] 	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[planner_server-1] [INFO] [1796869614.653089975] [global_costmap.global_costmap]: Creating Costmap
+[planner_server-1] [INFO] [1796869614.653283613] [planner_server]: Configuring
+[planner_server-1] [INFO] [1796869614.653298428] [global_costmap.global_costmap]: Configuring
+[planner_server-1] [INFO] [1796869614.658208744] [global_costmap.global_costmap]: Using plugin "static_layer"
+[planner_server-1] [INFO] [1796869614.661250613] [global_costmap.global_costmap]: Subscribing to the map topic (/map) with transient local durability
+[planner_server-1] [INFO] [1796869614.662524214] [global_costmap.global_costmap]: Initialized plugin "static_layer"
+[planner_server-1] [INFO] [1796869614.662533895] [global_costmap.global_costmap]: Using plugin "obstacle_layer"
+[planner_server-1] [INFO] [1796869614.662588002] [global_costmap.global_costmap]: Subscribed to Topics: scan
+[planner_server-1] [INFO] [1796869614.663750521] [global_costmap.global_costmap]: Initialized plugin "obstacle_layer"
+[planner_server-1] [INFO] [1796869614.663760992] [global_costmap.global_costmap]: Using plugin "floor_objects_layer"
+[planner_server-1] [INFO] [1796869614.663809704] [global_costmap.global_costmap]: Subscribed to Topics: floor_objects scan_clearing
+[planner_server-1] [INFO] [1796869614.665808806] [global_costmap.global_costmap]: Subscribing to: /floor_objects/obstacles
+[planner_server-1] [INFO] [1796869614.666996403] [global_costmap.global_costmap]: Initialized plugin "floor_objects_layer"
+[planner_server-1] [INFO] [1796869614.667006417] [global_costmap.global_costmap]: Using plugin "inflation_layer"
+[planner_server-1] [INFO] [1796869614.667076065] [global_costmap.global_costmap]: Initialized plugin "inflation_layer"
+[planner_server-1] [INFO] [1796869614.667080152] [global_costmap.global_costmap]: Using costmap filter "keepout_filter"
+[planner_server-1] [INFO] [1796869614.676580730] [global_costmap.global_costmap]: Initialized costmap filter "keepout_filter"
+[planner_server-1] [INFO] [1796869614.676591390] [global_costmap.global_costmap]: Using costmap filter "speed_filter"
+[planner_server-1] [INFO] [1796869614.677086796] [global_costmap.global_costmap]: Initialized costmap filter "speed_filter"
+[planner_server-1] [INFO] [1796869614.697453788] [global_costmap.global_costmap]: StaticLayer: Resizing costmap to 55 X 48 at 0.050000 m/pix
+[planner_server-1] [WARN] [1796869614.697480423] [global_costmap.global_costmap]: StaticLayer: Costmap origin coordinates are not perfectly aligned with the resolution. This may cause misalignment aliasing between rolling and non-rolling costmaps.
+[planner_server-1] Map origin: (-0, -0) | Resolution: 0
+[planner_server-1] [INFO] [1796869614.701324177] [planner_server]: Created global planner plugin GridBased of type nav2_smac_planner::SmacPlannerLattice
+[planner_server-1] [INFO] [1796869614.701348685] [planner_server]: Configuring GridBased of type SmacPlannerLattice
+[planner_server-1] [INFO] [1796869614.702277119] [planner_server]: Even sized heuristic lookup table size set 140.000000, increasing size by 1 to make odd
+[planner_server-1] [INFO] [1796869614.730680807] [planner_server]: Configured plugin GridBased of type SmacPlannerLattice with maximum iterations 1000000, max on approach iterations 1000, and allowing unknown traversal. Tolerance 0.25. Using motion model: State Lattice. State lattice file: /home/pa28/workspaces/LogiCat_ws/install/turtlebot3_manipulation_bringup/share/turtlebot3_manipulation_bringup/config/lattice/diff_r030_3cm_16h.json.
+[planner_server-1] [INFO] [1796869614.730699937] [planner_server]: Planner Server has GridBased  planners available.
+[lifecycle_manager-2] [INFO] [1796869614.738762870] [lifecycle_manager_drive_plan]: [34m[1mActivating planner_server[0m[0m
+[planner_server-1] [INFO] [1796869614.738838956] [planner_server]: Activating
+[planner_server-1] [INFO] [1796869614.738856389] [global_costmap.global_costmap]: Activating
+[planner_server-1] [INFO] [1796869614.738860069] [global_costmap.global_costmap]: Checking transform
+[planner_server-1] [INFO] [1796869614.738877198] [global_costmap.global_costmap]: Timed out waiting for transform from base_link to map to become available, tf error: Invalid frame ID "base_link" passed to canTransform argument source_frame - frame does not exist
+[planner_server-1] [INFO] [1796869615.239033963] [global_costmap.global_costmap]: Timed out waiting for transform from base_link to map to become available, tf error: Invalid frame ID "base_link" passed to canTransform argument source_frame - frame does not exist
+[planner_server-1] [INFO] [1796869615.738936242] [global_costmap.global_costmap]: Timed out waiting for transform from base_link to map to become available, tf error: Invalid frame ID "base_link" passed to canTransform argument source_frame - frame does not exist
+[planner_server-1] [INFO] [1796869616.239026248] [global_costmap.global_costmap]: start
+[planner_server-1] [INFO] [1796869616.240056962] [global_costmap.global_costmap]: Subscribing to: /floor_objects/obstacles
+[planner_server-1] [INFO] [1796869616.240362095] [global_costmap.global_costmap]: KeepoutFilter: Subscribing to "/keepout_costmap_filter_info" topic for filter info...
+[planner_server-1] [INFO] [1796869616.249578069] [global_costmap.global_costmap]: SpeedFilter: Subscribing to "/speed_costmap_filter_info" topic for filter info...
+[planner_server-1] [INFO] [1796869617.250345319] [planner_server]: Activating plugin GridBased of type SmacPlannerLattice
+[planner_server-1] [INFO] [1796869617.251495321] [planner_server]: Creating bond (planner_server) to lifecycle manager.
+[lifecycle_manager-2] [INFO] [1796869617.504627183] [lifecycle_manager_drive_plan]: Server planner_server connected with bond.
+[lifecycle_manager-2] [INFO] [1796869617.504656487] [lifecycle_manager_drive_plan]: [34m[1mManaged nodes are active[0m[0m
+[lifecycle_manager-2] [INFO] [1796869617.504667886] [lifecycle_manager_drive_plan]: [34m[1mCreating bond timer...[0m[0m
+[planner_server-1] [INFO] [1796869653.725035266] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796869692.681146770] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796869946.586649975] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796870065.441718606] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796870116.434035636] [planner_server]: Computing path to goal.
+[planner_server-1] [WARN] [1796870116.458415912] [planner_server]: GridBasedplugin failed to plan from (1.77, 0.92) [q: 0.00, 0.00, 0.01, 1.00] (yaw: 0.03) to (0.45, 0.90) [q: 0.00, 0.00, 0.00, 1.00] (yaw: 0.00): "no valid path found"
+[planner_server-1] [WARN] [1796870116.458442921] [planner_server]: [compute_path_to_pose] [ActionServer] Aborting handle. error_code:208, error_msg:'GridBasedplugin failed to plan from (1.77, 0.92) [q: 0.00, 0.00, 0.01, 1.00] (yaw: 0.03) to (0.45, 0.90) [q: 0.00, 0.00, 0.00, 1.00] (yaw: 0.00): "no valid path found"'.
+[planner_server-1] [INFO] [1796870220.195504857] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796870338.976736111] [planner_server]: Computing path to goal.
+[planner_server-1] [INFO] [1796870400.507862471] [planner_server]: Computing path to goal.

@@ -1,0 +1,5 @@
+cmd spin 0.5 0.0 heading 0.0 right False approach 0.0 precise False id 788792830
+end: CANCELED code 0 stopped by goal 788792831
+start (0.556, 0.550, 0.1 deg)  end (0.557, 0.550, -0.1 deg)  moved 0.001 m, turned -0.0033 rad
+tf age (incl. clock offset) mean 10 ms  p95 24 ms  max 37 ms  >0.5 s: 0/288
+status lateral_error max 0.00 cm, modes seen [5]

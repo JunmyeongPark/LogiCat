@@ -1,0 +1,1 @@
+TF before fix (0.894, 0.863, 1.8 deg), ~1 min after the reverse; scan search best (0.85, 0.85-0.89, 0..2 deg); /initialpose (0.85, 0.87, 1 deg)

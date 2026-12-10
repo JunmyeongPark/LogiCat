@@ -1,0 +1,7 @@
+cmd line 1.5 0.0 heading 0.0 right False approach 0.0 precise False id 788819836
+end: SUCCEEDED code 0 
+at end status: (1.760, 0.963, 11.7 deg)  moved 1.251 m, turned 0.0870 rad
+start (0.517, 0.826, 6.7 deg)  end (1.762, 0.948, 11.0 deg)  moved 1.251 m, turned 0.0748 rad (after 2 s settle)
+tf age (incl. clock offset) mean 10 ms  p95 23 ms  max 29 ms  >0.5 s: 0/3956
+lateral (TF vs path) RMSE 0.69 cm  max 2.50 cm  end-to-goal 25.01 cm
+status lateral_error max 1.60 cm, modes seen [1]

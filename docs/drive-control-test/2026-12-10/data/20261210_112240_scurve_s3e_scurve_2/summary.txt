@@ -1,0 +1,7 @@
+cmd scurve 0.8 0.2 heading 0.0 right False approach 0.0 precise False id 788824409
+end: SUCCEEDED code 0 
+at end status: (1.553, 1.524, 65.9 deg)  moved 0.593 m, turned 0.2362 rad
+start (1.333, 0.973, 52.4 deg)  end (1.550, 1.508, 60.8 deg)  moved 0.577 m, turned 0.1467 rad (after 2 s settle)
+tf age (incl. clock offset) mean 12 ms  p95 28 ms  max 41 ms  >0.5 s: 0/2273
+lateral (TF vs path) RMSE 0.77 cm  max 1.36 cm  end-to-goal 24.80 cm
+status lateral_error max 0.95 cm, modes seen [1]

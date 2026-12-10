@@ -1,0 +1,1 @@
+initialpose (0.60, 0.88, 2 deg) from whole-arena scan search; mirror candidate (1.80, 1.12, 182 deg) fit equally (arena is 180-deg symmetric); user confirmed west side facing east

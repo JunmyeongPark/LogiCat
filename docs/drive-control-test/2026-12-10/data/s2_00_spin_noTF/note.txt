@@ -1,0 +1,2 @@
+First SPIN try: track_goal_cli.py printed "no TF map -> base_footprint" and sent nothing (localize was not running).
+Wheels did not move; cmd_vel files are empty. Kept as the record of that attempt.

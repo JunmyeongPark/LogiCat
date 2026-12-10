@@ -1,0 +1,12 @@
+[INFO] [1796866043.672454661] [control_master]: control_master: PP fixed L_d 0.12, NORMAL 0.08 / APPROACH 0.04 / REVERSE 0.05 m/s, pose map -> base_footprint, pick_method ik
+[INFO] [1796866205.545392933] [control_master]: track goal 788792830: CANCELED  stopped by goal 788792831
+[INFO] [1796866205.545593040] [control_master]: track goal 788792831: SUCCEEDED  stopped
+[INFO] [1796866269.425518392] [control_master]: track goal 788793441: SUCCEEDED  
+[INFO] [1796866325.345576752] [control_master]: track goal 788793909: CANCELED  stopped by goal 788793910
+[INFO] [1796866325.345805093] [control_master]: track goal 788793910: SUCCEEDED  stopped
+[INFO] [1796866395.865429465] [control_master]: track goal 788794747: CANCELED  estop
+[INFO] [1796866439.065490087] [control_master]: track goal 788795172: CANCELED  replaced by goal 788795197
+[INFO] [1796866440.565488873] [control_master]: track goal 788795197: CANCELED  stopped by goal 788795198
+[INFO] [1796866440.565690268] [control_master]: track goal 788795198: SUCCEEDED  stopped
+[WARN] [1796866454.725467934] [control_master]: track goal 900066453: FAILED 103 empty path
+[INFO] [1796866609.605639714] [control_master]: track goal 788796902: SUCCEEDED  stopped

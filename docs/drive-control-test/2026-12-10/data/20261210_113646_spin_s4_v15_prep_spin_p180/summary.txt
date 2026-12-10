@@ -1,0 +1,6 @@
+cmd spin 3.1416 0.0 via [] smooth False goal [] heading 0.0 right False approach 0.0 precise False id 788832867
+end: SUCCEEDED code 0 
+at end status: (1.776, 0.876, 179.6 deg)  moved 0.014 m, turned 3.1123 rad
+start (1.786, 0.886, 1.3 deg)  end (1.760, 0.878, 178.8 deg)  moved 0.027 m, turned 3.0982 rad (after 2 s settle)
+tf age (incl. clock offset) mean 12 ms  p95 25 ms  max 41 ms  >0.5 s: 0/1729
+status lateral_error max 0.00 cm, modes seen [5]

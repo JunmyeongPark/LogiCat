@@ -1,0 +1,1 @@
+TF before fix (0.856, 0.857, -2.4 deg) while robot stood still; scan search best (0.70-0.71, 0.85-0.89, +1 deg); /initialpose (0.705, 0.875, 1 deg)

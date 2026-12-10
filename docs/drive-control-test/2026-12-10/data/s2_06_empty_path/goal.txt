@@ -1,0 +1,1 @@
+ros2 topic pub --once /track/goal logicat_interfaces/msg/TrackGoal "{id: 900066453, mode: 0, path: {header: {frame_id: map}}}"

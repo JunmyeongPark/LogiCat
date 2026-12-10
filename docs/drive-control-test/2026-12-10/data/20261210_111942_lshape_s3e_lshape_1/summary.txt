@@ -1,0 +1,7 @@
+cmd lshape 0.3 0.6 heading 0.0 right False approach 0.0 precise False id 788822631
+end: SUCCEEDED code 0 
+at end status: (1.363, 1.478, -169.8 deg)  moved 0.466 m, turned 1.6089 rad
+start (1.753, 1.222, 98.0 deg)  end (1.345, 1.478, -169.8 deg)  moved 0.481 m, turned 1.6086 rad (after 2 s settle)
+tf age (incl. clock offset) mean 11 ms  p95 24 ms  max 45 ms  >0.5 s: 0/2257
+lateral (TF vs path) RMSE 0.76 cm  max 2.46 cm  end-to-goal 23.21 cm
+status lateral_error max 2.46 cm, modes seen [1]

@@ -1,0 +1,6 @@
+20 s, 2026-12-10 10:38:12
+/imu: 50.0 Hz  age mean 3.8 ms  p95 6.6 ms  max 17.9 ms
+/odom: 50.0 Hz  age mean 3.9 ms  p95 6.7 ms  max 17.9 ms
+/scan: 10.1 Hz  age mean 103.6 ms  p95 106.1 ms  max 109.8 ms
+/scan_filtered: 10.1 Hz  age mean 103.8 ms  p95 106.4 ms  max 110.0 ms
+tf odom->base_footprint: 50.0 Hz  age mean 3.8 ms  p95 6.6 ms  max 18.1 ms

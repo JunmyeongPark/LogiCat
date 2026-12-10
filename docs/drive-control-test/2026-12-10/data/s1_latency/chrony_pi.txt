@@ -1,0 +1,13 @@
+Reference ID    : C0A81E09 (192.168.30.9)
+Stratum         : 3
+Ref time (UTC)  : Thu Dec 10 01:36:45 2026
+System time     : 0.000061986 seconds slow of NTP time
+Last offset     : -0.000072194 seconds
+RMS offset      : 0.000484547 seconds
+Frequency       : 0.174 ppm slow
+Residual freq   : -0.009 ppm
+Skew            : 0.676 ppm
+Root delay      : 0.005614906 seconds
+Root dispersion : 0.002432088 seconds
+Update interval : 128.6 seconds
+Leap status     : Normal

@@ -1,0 +1,6 @@
+cmd spin 3.14159 0.0 heading 0.0 right False approach 0.0 precise False id 788819278
+end: SUCCEEDED code 0 
+at end status: (1.763, 0.899, -176.3 deg)  moved 0.019 m, turned 3.1125 rad
+start (1.777, 0.887, 5.4 deg)  end (1.759, 0.873, -176.8 deg)  moved 0.023 m, turned 3.1029 rad (after 2 s settle)
+tf age (incl. clock offset) mean 11 ms  p95 23 ms  max 33 ms  >0.5 s: 0/1704
+status lateral_error max 0.00 cm, modes seen [5]

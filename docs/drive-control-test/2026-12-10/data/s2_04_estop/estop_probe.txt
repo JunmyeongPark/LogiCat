@@ -1,0 +1,6 @@
+# drive-verify/estop_probe.py --after 1.5, printed output (2026-12-10 10:33:14, wheels lifted)
+moving
+estop sent
+first zero /cmd_vel 50 ms after estop, non-zero cmds after estop: 2
+wheel joint velocity < 0.05 rad/s at 140 ms after estop
+# the probe kept no timeline in this run; estop_probe.py now writes one with --out

@@ -1,0 +1,3 @@
+2026-12-10 10:46:39
+pose map->base_footprint (0.663, 0.644, -1.6 deg)
+scan points 326: dist to nearest wall cell median 2.2 cm, p90 3.0 cm, within 5 cm 97%, beyond 15 cm 3%

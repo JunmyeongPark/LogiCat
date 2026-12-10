@@ -1,0 +1,115 @@
+/control_master:
+  ros__parameters:
+    action_wait: 0.0
+    actions:
+      arm: /arm_controller/follow_joint_trajectory
+      gripper: /gripper_controller/follow_joint_trajectory
+    arm:
+      bin_look_pose:
+      - 0.0
+      - -1.0
+      - 0.7
+      - 0.3
+      bin_release_z: 0.25
+      carry_pose:
+      - 0.0
+      - -1.0
+      - 0.7
+      - 0.3
+      default_grasp_z: 0.09
+      drive_pose:
+      - 0.0
+      - -0.446
+      - -1.072
+      - 1.985
+      floor_clearance: 0.01
+      floor_release_z: 0.0
+      grasp_height_ratio: 0.7
+      min_duration: 1.0
+      move_time: 2.0
+      observe_pose:
+      - 0.0
+      - -0.446
+      - -1.072
+      - 1.985
+      pick_method: ik
+      segment_time: 1.2
+      speed: 0.6
+      timeout: 0.0
+    core:
+      carry_on_distance: 0.05
+      data_timeout: 0.5
+      map_frame: map
+      rate: 50.0
+      spin_gain: 1.5
+      spin_tolerance: 0.03
+      spin_w_min: 0.12
+      status_rate: 10.0
+      straight_heading_gain: 1.0
+      straight_tolerance: 0.005
+      straight_w_max: 0.3
+      zero_count: 5
+    frames:
+      arm_base: base_link
+      base: base_footprint
+      map: map
+    goal:
+      align_gain: 1.5
+      align_w: 0.4
+      align_w_min: 0.12
+      path_length_tolerance: 1.0
+      precise_xy_tolerance: 0.02
+      precise_yaw_tolerance: 0.05
+      reverse_xy_tolerance: 0.02
+      xy_tolerance: 0.25
+      yaw_tolerance: 0.25
+    gripper:
+      empty_margin: 0.002
+      grip_closed: -0.003
+      grip_open: 0.0215
+      gripper_time: 1.0
+      joint: gripper_left_joint
+      settle: 0.3
+    lateral:
+      k_hi: 3.5
+      k_lo: 1.5
+      ld: 0.12
+      ld_max: 0.15
+      ld_min: 0.1
+      mode: fixed
+      preview: 0.3
+      rotate_angle: 0.7853981633974483
+      rotate_done: 0.13962634015954636
+      rotate_w: 0.8
+      w_max: 1.5
+    longitudinal:
+      approach: 0.4
+      max_accel: 3.0
+      max_ang_accel: 3.5
+      track: 0.288
+      v_approach: 0.04
+      v_min: 0.05
+      v_normal: 0.08
+      v_reverse: 0.05
+      v_straight: 0.1
+      v_straight_back: 0.05
+      w_spin: 0.6
+      wheel_max: 0.23
+    progress:
+      max_lateral_error: 0.2
+      progress_distance: 0.02
+      progress_time: 0.0
+      time_budget_base: 0.0
+      time_budget_factor: 3.0
+    start_type_description_service: true
+    status_depth: 10
+    topics:
+      arm_goal: /arm/goal
+      arm_status: /arm/status
+      cmd_vel: /cmd_vel_smoothed
+      estop: /estop
+      joint_states: /joint_states
+      track_goal: /track/goal
+      track_status: /track/status
+    use_sim_time: false
+

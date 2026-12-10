@@ -1,0 +1,4 @@
+[collision_monitor-7] [INFO] [1796866310.365953144] [collision_monitor]: Robot to approach for 1.200000 seconds away from collision
+[collision_monitor-7] [INFO] [1796866325.376689123] [collision_monitor]: Robot to continue normal operation
+[collision_monitor-7] [INFO] [1796866438.093538509] [collision_monitor]: Robot to approach for 1.200000 seconds away from collision
+[collision_monitor-7] [INFO] [1796866438.215511697] [collision_monitor]: Robot to continue normal operation

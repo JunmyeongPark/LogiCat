@@ -1,0 +1,480 @@
+[1;36m[run][0m keep the robot still for 3 s (gyro zero)
+[INFO] [launch]: All log files can be found below /home/pa28/.ros/log/2026-12-10-10-29-29-366030-pa28pc-802109
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [launch.user]: kit localization: gyro /imu (z), yaw_compensation lidar (deskew 0), AMCL 4 Hz, start (0.55, 0.55, 0.0 deg)
+[INFO] [nice-1]: process started with pid [802163]
+[INFO] [nice-2]: process started with pid [802168]
+[INFO] [nice-3]: process started with pid [802169]
+[INFO] [map_server-4]: process started with pid [802170]
+[INFO] [amcl-5]: process started with pid [802171]
+[INFO] [lifecycle_manager-6]: process started with pid [802172]
+[INFO] [collision_monitor-7]: process started with pid [802173]
+[INFO] [lifecycle_manager-8]: process started with pid [802174]
+[lifecycle_manager-6] [INFO] [1796866169.468367346] [lifecycle_manager_localization]: Creating
+[lifecycle_manager-6] [INFO] [1796866169.468626740] [lifecycle_manager_localization]: [34m[1mCreating and initializing lifecycle publishers[0m[0m
+[lifecycle_manager-6] [INFO] [1796866169.468934099] [lifecycle_manager_localization]: [34m[1mCreating and initializing lifecycle service clients[0m[0m
+[collision_monitor-7] [INFO] [1796866169.469991767] [collision_monitor]: 
+[collision_monitor-7] 	collision_monitor lifecycle node launched. 
+[collision_monitor-7] 	Waiting on external lifecycle transitions to activate
+[collision_monitor-7] 	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[lifecycle_manager-8] [INFO] [1796866169.470040125] [lifecycle_manager_collision]: Creating
+[lifecycle_manager-8] [INFO] [1796866169.470297757] [lifecycle_manager_collision]: [34m[1mCreating and initializing lifecycle publishers[0m[0m
+[lifecycle_manager-8] [INFO] [1796866169.470644699] [lifecycle_manager_collision]: [34m[1mCreating and initializing lifecycle service clients[0m[0m
+[lifecycle_manager-6] [INFO] [1796866169.471582329] [lifecycle_manager_localization]: [34m[1mCreating and initializing lifecycle service servers[0m[0m
+[map_server-4] [INFO] [1796866169.471716938] [map_server]: 
+[map_server-4] 	map_server lifecycle node launched. 
+[map_server-4] 	Waiting on external lifecycle transitions to activate
+[map_server-4] 	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[map_server-4] [INFO] [1796866169.471749314] [map_server]: Creating
+[lifecycle_manager-8] [INFO] [1796866169.472010133] [lifecycle_manager_collision]: [34m[1mCreating and initializing lifecycle service servers[0m[0m
+[amcl-5] [INFO] [1796866169.472869367] [amcl]: 
+[amcl-5] 	amcl lifecycle node launched. 
+[amcl-5] 	Waiting on external lifecycle transitions to activate
+[amcl-5] 	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[amcl-5] [INFO] [1796866169.473379750] [amcl]: Creating
+[lifecycle_manager-6] [INFO] [1796866169.475907650] [lifecycle_manager_localization]: [34m[1mStarting managed nodes bringup...[0m[0m
+[lifecycle_manager-6] [INFO] [1796866169.475935744] [lifecycle_manager_localization]: [34m[1mConfiguring map_server[0m[0m
+[lifecycle_manager-8] [INFO] [1796866169.476145762] [lifecycle_manager_collision]: [34m[1mStarting managed nodes bringup...[0m[0m
+[lifecycle_manager-8] [INFO] [1796866169.476170366] [lifecycle_manager_collision]: [34m[1mConfiguring collision_monitor[0m[0m
+[collision_monitor-7] [INFO] [1796866169.476446755] [collision_monitor]: Configuring
+[map_server-4] [INFO] [1796866169.476779208] [map_server]: Configuring
+[map_server-4] [INFO] [1796866169.476835426] [map_io]: Loading yaml file: /home/pa28/workspaces/LogiCat_ws/src/maps/arena_p3.yaml
+[map_server-4] [INFO] [1796866169.476987980] [map_io]: resolution: 0.05
+[map_server-4] [INFO] [1796866169.476991481] [map_io]: origin[0]: -0.175
+[map_server-4] [INFO] [1796866169.476993429] [map_io]: origin[1]: -0.2
+[map_server-4] [INFO] [1796866169.476995235] [map_io]: origin[2]: 0
+[map_server-4] [INFO] [1796866169.476996990] [map_io]: free_thresh: 0.196
+[map_server-4] [INFO] [1796866169.476998582] [map_io]: occupied_thresh: 0.65
+[map_server-4] [INFO] [1796866169.477001442] [map_io]: mode: trinary
+[map_server-4] [INFO] [1796866169.477003474] [map_io]: negate: 0
+[map_server-4] [INFO] [1796866169.477122125] [map_io]: Loading image_file: /home/pa28/workspaces/LogiCat_ws/src/maps/arena_p3.pgm
+[map_server-4] [INFO] [1796866169.477284426] [map_io]: Read map /home/pa28/workspaces/LogiCat_ws/src/maps/arena_p3.pgm: 55 X 48 map @ 0.05 m/cell
+[collision_monitor-7] [INFO] [1796866169.478864778] [collision_monitor]: [scan]: Creating Scan
+[lifecycle_manager-6] [INFO] [1796866169.482703315] [lifecycle_manager_localization]: [34m[1mConfiguring amcl[0m[0m
+[amcl-5] [INFO] [1796866169.482850071] [amcl]: Configuring
+[collision_monitor-7] [INFO] [1796866169.482890309] [collision_monitor]: [FootprintApproach]: Creating Polygon
+[amcl-5] [INFO] [1796866169.483106042] [amcl]: initTransforms
+[collision_monitor-7] [INFO] [1796866169.487624824] [collision_monitor]: Collision monitor is enabled at startup.
+[lifecycle_manager-8] [INFO] [1796866169.488134080] [lifecycle_manager_collision]: [34m[1mActivating collision_monitor[0m[0m
+[collision_monitor-7] [INFO] [1796866169.488371633] [collision_monitor]: Activating
+[collision_monitor-7] [INFO] [1796866169.488388548] [collision_monitor]: Creating bond (collision_monitor) to lifecycle manager.
+[amcl-5] [INFO] [1796866169.488673619] [amcl]: initPubSub
+[amcl-5] [INFO] [1796866169.494912313] [amcl]: Subscribed to map topic.
+[lifecycle_manager-6] [INFO] [1796866169.497381359] [lifecycle_manager_localization]: [34m[1mActivating map_server[0m[0m
+[map_server-4] [INFO] [1796866169.497539767] [map_server]: Activating
+[map_server-4] [INFO] [1796866169.497573188] [map_server]: Creating bond (map_server) to lifecycle manager.
+[amcl-5] [INFO] [1796866169.497645390] [amcl]: Received a 55 X 48 map @ 0.050 m/pix
+[nice-1] [INFO] [1796866169.717308885] [scan_throttle]: /scan_filtered -> /scan_amcl at 4 Hz
+[lifecycle_manager-8] [INFO] [1796866169.740489540] [lifecycle_manager_collision]: Server collision_monitor connected with bond.
+[lifecycle_manager-8] [INFO] [1796866169.740516119] [lifecycle_manager_collision]: [34m[1mManaged nodes are active[0m[0m
+[lifecycle_manager-8] [INFO] [1796866169.740528881] [lifecycle_manager_collision]: [34m[1mCreating bond timer...[0m[0m
+[lifecycle_manager-6] [INFO] [1796866169.749908205] [lifecycle_manager_localization]: Server map_server connected with bond.
+[lifecycle_manager-6] [INFO] [1796866169.749932787] [lifecycle_manager_localization]: [34m[1mActivating amcl[0m[0m
+[amcl-5] [INFO] [1796866169.750094909] [amcl]: Activating
+[amcl-5] [INFO] [1796866169.750126602] [amcl]: initialPoseReceived
+[amcl-5] [INFO] [1796866169.750174945] [amcl]: Setting pose (1796866169.750175): 0.550 0.550 0.000
+[amcl-5] [INFO] [1796866169.750490776] [amcl]: Creating bond (amcl) to lifecycle manager.
+[nice-3] [INFO] [1796866169.774582265] [imu_odom]: A-2 yaw compensation on (reference lidar, gain 0.1, max jump 5.0 deg)
+[nice-3] [INFO] [1796866169.774875536] [imu_odom]: make sure the Pi runs with odom_tf:=false, else two nodes publish odom -> base_footprint (/tf publishers now: amcl, imu_odom)
+[nice-3] [INFO] [1796866169.813050371] [imu_odom]: measuring gyro bias (2 s): keep the robot still
+[nice-2] [INFO] [1796866169.863949743] [scan_self_filter]: LiDAR in base_footprint: x=-0.030 y=0.000 yaw=0.0 deg; removing points inside x[-0.225,0.145] y[-0.180,0.180]
+[nice-2] [INFO] [1796866169.864277679] [scan_self_filter]: scan 1: removed 163 self points
+[lifecycle_manager-6] [INFO] [1796866170.002739653] [lifecycle_manager_localization]: Server amcl connected with bond.
+[lifecycle_manager-6] [INFO] [1796866170.002767321] [lifecycle_manager_localization]: [34m[1mManaged nodes are active[0m[0m
+[lifecycle_manager-6] [INFO] [1796866170.002779411] [lifecycle_manager_localization]: [34m[1mCreating bond timer...[0m[0m
+[amcl-5] [INFO] [1796866170.865162745] [amcl]: Message Filter dropping message: frame 'base_scan' at time 1796866169.756 for reason 'the timestamp on the message is earlier than all the data in the transform cache'
+[nice-3] [INFO] [1796866171.808582457] [imu_odom]: running: gyro bias +0.00039 rad/s; TF odom -> base_footprint
+[amcl-5] [INFO] [1796866172.155554079] [amcl]: createLaserObject
+[nice-3] [INFO] [1796866174.768704562] [imu_odom]: IMU odom (+0.000, +0.000, -3.2 deg)  wheel (+0.000, +0.000, -0.0 deg)  heading diff -3.2 deg  bias +0.00132
+[nice-3] [INFO] [1796866174.769015323] [imu_odom]: yaw compensation (lidar): delta -3.29 deg, used 30, dropped jump 0 / no walls 0
+[nice-1] [INFO] [1796866179.712043419] [scan_throttle]: 9.9 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866179.768674093] [imu_odom]: IMU odom (+0.000, +0.000, -2.8 deg)  wheel (+0.000, +0.000, -0.1 deg)  heading diff -2.7 deg  bias +0.00075
+[nice-3] [INFO] [1796866179.768965984] [imu_odom]: yaw compensation (lidar): delta -2.82 deg, used 80, dropped jump 0 / no walls 0
+[nice-3] [INFO] [1796866184.768617324] [imu_odom]: IMU odom (+0.000, +0.000, -2.9 deg)  wheel (+0.000, +0.000, -0.1 deg)  heading diff -2.9 deg  bias +0.00014
+[nice-3] [INFO] [1796866184.768920424] [imu_odom]: yaw compensation (lidar): delta -2.86 deg, used 130, dropped jump 0 / no walls 0
+[nice-1] [INFO] [1796866189.711975226] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866189.768613611] [imu_odom]: IMU odom (+0.000, +0.000, -1.9 deg)  wheel (+0.000, +0.000, -0.1 deg)  heading diff -1.8 deg  bias +0.00001
+[nice-3] [INFO] [1796866189.768920643] [imu_odom]: yaw compensation (lidar): delta -1.81 deg, used 179, dropped jump 0 / no walls 0
+[nice-3] [INFO] [1796866194.768637068] [imu_odom]: IMU odom (+0.000, -0.000, -1.8 deg)  wheel (+0.000, +0.000, -0.0 deg)  heading diff -1.8 deg  bias +0.00002
+[nice-3] [INFO] [1796866194.769000349] [imu_odom]: yaw compensation (lidar): delta -1.76 deg, used 229, dropped jump 0 / no walls 0
+[nice-1] [INFO] [1796866199.712056513] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866199.768678124] [imu_odom]: IMU odom (-0.000, +0.000, -1.8 deg)  wheel (-0.000, +0.000, -0.1 deg)  heading diff -1.7 deg  bias +0.00862
+[nice-3] [INFO] [1796866199.769033524] [imu_odom]: yaw compensation (lidar): delta -2.70 deg, used 270, dropped jump 0 / no walls 9
+[nice-3] [INFO] [1796866204.768674952] [imu_odom]: IMU odom (+0.000, +0.000, -3.6 deg)  wheel (+0.000, +0.000, +70.4 deg)  heading diff -74.0 deg  bias -0.00206
+[nice-3] [INFO] [1796866204.768961493] [imu_odom]: yaw compensation (lidar): delta -3.48 deg, used 290, dropped jump 0 / no walls 39
+[nice-1] [INFO] [1796866209.711904131] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866209.768625136] [imu_odom]: IMU odom (-0.000, +0.000, -3.5 deg)  wheel (+0.000, -0.000, +100.0 deg)  heading diff -103.5 deg  bias -0.00018
+[nice-3] [INFO] [1796866209.768931694] [imu_odom]: yaw compensation (lidar): delta -3.77 deg, used 312, dropped jump 0 / no walls 67
+[nice-3] [INFO] [1796866214.768604407] [imu_odom]: IMU odom (-0.000, +0.000, -3.6 deg)  wheel (-0.000, -0.000, +100.0 deg)  heading diff -103.6 deg  bias -0.00001
+[nice-3] [INFO] [1796866214.768893118] [imu_odom]: yaw compensation (lidar): delta -3.91 deg, used 325, dropped jump 0 / no walls 104
+[nice-1] [INFO] [1796866219.711911624] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866219.768593546] [imu_odom]: IMU odom (-0.000, +0.000, -4.6 deg)  wheel (+0.000, -0.000, +100.0 deg)  heading diff -104.5 deg  bias -0.00672
+[nice-3] [INFO] [1796866219.768883057] [imu_odom]: yaw compensation (lidar): delta -4.09 deg, used 344, dropped jump 0 / no walls 135
+[nice-3] [INFO] [1796866224.768670650] [imu_odom]: IMU odom (-0.000, +0.000, -4.1 deg)  wheel (+0.000, -0.000, +100.0 deg)  heading diff -104.1 deg  bias -0.00063
+[nice-3] [INFO] [1796866224.768964480] [imu_odom]: yaw compensation (lidar): delta -4.31 deg, used 394, dropped jump 0 / no walls 135
+[nice-1] [INFO] [1796866229.711887220] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-2] [INFO] [1796866229.752819363] [scan_self_filter]: scan 600: removed 135 self points
+[nice-3] [INFO] [1796866229.768644735] [imu_odom]: IMU odom (-0.000, +0.000, -0.4 deg)  wheel (-0.000, -0.000, +100.0 deg)  heading diff -100.5 deg  bias +0.01656
+[nice-3] [INFO] [1796866229.768932938] [imu_odom]: yaw compensation (lidar): delta -2.60 deg, used 438, dropped jump 1 / no walls 141
+[nice-3] [INFO] [1796866234.768652988] [imu_odom]: IMU odom (-0.000, +0.000, -2.6 deg)  wheel (+0.000, -0.000, +100.0 deg)  heading diff -102.6 deg  bias -0.02077
+[nice-3] [INFO] [1796866234.768946157] [imu_odom]: yaw compensation (lidar): delta -0.55 deg, used 445, dropped jump 41 / no walls 144
+[nice-1] [INFO] [1796866239.712011460] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866239.768646123] [imu_odom]: IMU odom (-0.000, +0.000, +3.7 deg)  wheel (-0.000, -0.000, +100.0 deg)  heading diff -96.3 deg  bias +0.00998
+[nice-3] [INFO] [1796866239.768965011] [imu_odom]: yaw compensation (lidar): delta +2.22 deg, used 478, dropped jump 41 / no walls 161
+[nice-3] [INFO] [1796866244.768605635] [imu_odom]: IMU odom (-0.000, +0.000, -4.0 deg)  wheel (-0.000, +0.000, +100.0 deg)  heading diff -103.9 deg  bias +0.00004
+[nice-3] [INFO] [1796866244.768894008] [imu_odom]: yaw compensation (lidar): delta -4.27 deg, used 515, dropped jump 42 / no walls 173
+[nice-1] [INFO] [1796866249.711854079] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866249.768593852] [imu_odom]: IMU odom (-0.000, +0.000, -4.6 deg)  wheel (-0.000, +0.000, +100.0 deg)  heading diff -104.5 deg  bias +0.00002
+[nice-3] [INFO] [1796866249.768884727] [imu_odom]: yaw compensation (lidar): delta -4.88 deg, used 565, dropped jump 42 / no walls 173
+[nice-3] [INFO] [1796866254.768595641] [imu_odom]: IMU odom (-0.000, +0.000, -1.3 deg)  wheel (-0.000, -0.000, +100.0 deg)  heading diff -101.3 deg  bias +0.01154
+[nice-3] [INFO] [1796866254.769150011] [imu_odom]: yaw compensation (lidar): delta -2.70 deg, used 613, dropped jump 43 / no walls 175
+[nice-1] [INFO] [1796866259.712033104] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866259.768674937] [imu_odom]: IMU odom (-0.000, +0.000, -1.5 deg)  wheel (-0.000, -0.000, +100.0 deg)  heading diff -101.5 deg  bias -0.00092
+[nice-3] [INFO] [1796866259.768968591] [imu_odom]: yaw compensation (lidar): delta -1.71 deg, used 626, dropped jump 50 / no walls 205
+[nice-3] [INFO] [1796866264.768614165] [imu_odom]: IMU odom (+0.075, -0.002, -1.4 deg)  wheel (-0.013, +0.074, +100.1 deg)  heading diff -101.6 deg  bias -0.00012
+[nice-3] [INFO] [1796866264.768913649] [imu_odom]: yaw compensation (lidar): delta -1.71 deg, used 626, dropped jump 50 / no walls 255
+[nice-1] [INFO] [1796866269.711868869] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866269.768607688] [imu_odom]: IMU odom (+0.313, -0.008, -1.4 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.9 deg  bias -0.00012
+[nice-3] [INFO] [1796866269.768905429] [imu_odom]: yaw compensation (lidar): delta -1.71 deg, used 626, dropped jump 50 / no walls 305
+[nice-3] [INFO] [1796866274.768606553] [imu_odom]: IMU odom (+0.313, -0.008, -1.0 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.5 deg  bias +0.00006
+[nice-3] [INFO] [1796866274.768906164] [imu_odom]: yaw compensation (lidar): delta -1.30 deg, used 655, dropped jump 50 / no walls 326
+[nice-1] [INFO] [1796866279.711922330] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866279.768615984] [imu_odom]: IMU odom (+0.313, -0.008, +0.3 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -101.2 deg  bias -0.00055
+[nice-3] [INFO] [1796866279.768915951] [imu_odom]: yaw compensation (lidar): delta +0.07 deg, used 704, dropped jump 50 / no walls 327
+[nice-3] [INFO] [1796866284.768601554] [imu_odom]: IMU odom (+0.313, -0.008, -0.9 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.4 deg  bias -0.00136
+[nice-3] [INFO] [1796866284.768893200] [imu_odom]: yaw compensation (lidar): delta -1.29 deg, used 748, dropped jump 50 / no walls 334
+[nice-2] [INFO] [1796866289.659248065] [scan_self_filter]: scan 1200: removed 68 self points
+[nice-1] [INFO] [1796866289.712021414] [scan_throttle]: 9.9 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866289.768642145] [imu_odom]: IMU odom (+0.313, -0.008, +1.5 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -100.0 deg  bias +0.01709
+[nice-3] [INFO] [1796866289.768943149] [imu_odom]: yaw compensation (lidar): delta -0.98 deg, used 773, dropped jump 50 / no walls 358
+[nice-3] [INFO] [1796866294.768615885] [imu_odom]: IMU odom (+0.313, -0.008, -0.4 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.0 deg  bias +0.00021
+[nice-3] [INFO] [1796866294.768922321] [imu_odom]: yaw compensation (lidar): delta -0.94 deg, used 774, dropped jump 52 / no walls 405
+[nice-1] [INFO] [1796866299.711944726] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866299.768597996] [imu_odom]: IMU odom (+0.313, -0.008, -0.8 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.2 deg  bias +0.00233
+[nice-3] [INFO] [1796866299.768889224] [imu_odom]: yaw compensation (lidar): delta -1.63 deg, used 796, dropped jump 52 / no walls 433
+[nice-3] [INFO] [1796866304.768657136] [imu_odom]: IMU odom (+0.313, -0.008, -0.8 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -102.3 deg  bias -0.00378
+[nice-3] [INFO] [1796866304.768966560] [imu_odom]: yaw compensation (lidar): delta -1.02 deg, used 801, dropped jump 55 / no walls 475
+[nice-1] [INFO] [1796866309.711896497] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866309.768611578] [imu_odom]: IMU odom (+0.313, -0.008, -0.4 deg)  wheel (-0.057, +0.308, +101.5 deg)  heading diff -101.9 deg  bias -0.00026
+[nice-3] [INFO] [1796866309.768918794] [imu_odom]: yaw compensation (lidar): delta -1.02 deg, used 801, dropped jump 55 / no walls 525
+[collision_monitor-7] [INFO] [1796866310.365953144] [collision_monitor]: Robot to approach for 1.200000 seconds away from collision
+[nice-3] [INFO] [1796866314.768699063] [imu_odom]: IMU odom (+0.186, -0.007, -0.4 deg)  wheel (-0.032, +0.184, +101.3 deg)  heading diff -101.7 deg  bias -0.00018
+[nice-3] [INFO] [1796866314.769000465] [imu_odom]: yaw compensation (lidar): delta -1.02 deg, used 801, dropped jump 55 / no walls 575
+[nice-1] [INFO] [1796866319.711988709] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866319.768618516] [imu_odom]: IMU odom (+0.041, -0.006, -0.3 deg)  wheel (-0.004, +0.041, +100.1 deg)  heading diff -100.5 deg  bias -0.00018
+[nice-3] [INFO] [1796866319.768920723] [imu_odom]: yaw compensation (lidar): delta -1.02 deg, used 801, dropped jump 55 / no walls 625
+[nice-3] [INFO] [1796866324.768605583] [imu_odom]: IMU odom (-0.101, -0.005, -0.3 deg)  wheel (+0.018, -0.099, +97.7 deg)  heading diff -98.0 deg  bias -0.00018
+[nice-3] [INFO] [1796866324.768910406] [imu_odom]: yaw compensation (lidar): delta -1.02 deg, used 801, dropped jump 55 / no walls 676
+[collision_monitor-7] [INFO] [1796866325.376689123] [collision_monitor]: Robot to continue normal operation
+[nice-1] [INFO] [1796866329.711926748] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866329.768711986] [imu_odom]: IMU odom (-0.120, -0.005, -1.5 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -98.9 deg  bias +0.00208
+[nice-3] [INFO] [1796866329.769002488] [imu_odom]: yaw compensation (lidar): delta -2.53 deg, used 806, dropped jump 55 / no walls 721
+[nice-3] [INFO] [1796866334.768573261] [imu_odom]: IMU odom (-0.120, -0.005, -3.4 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -100.8 deg  bias +0.00465
+[nice-3] [INFO] [1796866334.768878331] [imu_odom]: yaw compensation (lidar): delta -4.69 deg, used 856, dropped jump 55 / no walls 721
+[nice-1] [INFO] [1796866339.711942001] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866339.768685452] [imu_odom]: IMU odom (-0.120, -0.005, -1.7 deg)  wheel (+0.020, -0.118, +97.3 deg)  heading diff -99.0 deg  bias +0.01727
+[nice-3] [INFO] [1796866339.768978895] [imu_odom]: yaw compensation (lidar): delta -4.50 deg, used 891, dropped jump 55 / no walls 736
+[nice-3] [INFO] [1796866344.768603148] [imu_odom]: IMU odom (-0.120, -0.005, -9.9 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -107.3 deg  bias -0.06169
+[nice-3] [INFO] [1796866344.768895157] [imu_odom]: yaw compensation (lidar): delta -4.22 deg, used 893, dropped jump 55 / no walls 784
+[nice-2] [INFO] [1796866349.504297973] [scan_self_filter]: scan 1800: removed 74 self points
+[nice-1] [INFO] [1796866349.711926455] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866349.768667037] [imu_odom]: IMU odom (-0.120, -0.005, +2.6 deg)  wheel (+0.020, -0.118, +97.3 deg)  heading diff -94.7 deg  bias +0.05330
+[nice-3] [INFO] [1796866349.768954846] [imu_odom]: yaw compensation (lidar): delta -4.22 deg, used 893, dropped jump 93 / no walls 796
+[nice-3] [INFO] [1796866354.768599687] [imu_odom]: IMU odom (-0.120, -0.005, -2.0 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -99.4 deg  bias +0.01887
+[nice-3] [INFO] [1796866354.768888187] [imu_odom]: yaw compensation (lidar): delta -5.10 deg, used 895, dropped jump 141 / no walls 796
+[nice-1] [INFO] [1796866359.712073670] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866359.768641430] [imu_odom]: IMU odom (-0.120, -0.005, -11.2 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -108.6 deg  bias -0.00834
+[nice-3] [INFO] [1796866359.768929722] [imu_odom]: yaw compensation (lidar): delta -11.16 deg, used 920, dropped jump 146 / no walls 816
+[nice-3] [INFO] [1796866364.768622303] [imu_odom]: IMU odom (-0.120, -0.005, -10.8 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -108.2 deg  bias -0.00548
+[nice-3] [INFO] [1796866364.768926600] [imu_odom]: yaw compensation (lidar): delta -11.16 deg, used 920, dropped jump 149 / no walls 861
+[nice-1] [INFO] [1796866369.711935037] [scan_throttle]: 9.8 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866369.768708952] [imu_odom]: IMU odom (-0.120, -0.005, -10.2 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -107.6 deg  bias -0.00035
+[nice-3] [INFO] [1796866369.769003685] [imu_odom]: yaw compensation (lidar): delta -11.16 deg, used 920, dropped jump 149 / no walls 912
+[nice-3] [INFO] [1796866374.768626485] [imu_odom]: IMU odom (-0.120, -0.005, -10.0 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -107.4 deg  bias +0.00117
+[nice-3] [INFO] [1796866374.768935381] [imu_odom]: yaw compensation (lidar): delta -11.16 deg, used 920, dropped jump 149 / no walls 961
+[nice-1] [INFO] [1796866379.711991465] [scan_throttle]: 9.9 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866379.768617642] [imu_odom]: IMU odom (-0.120, -0.005, -10.1 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -107.5 deg  bias +0.00094
+[nice-3] [INFO] [1796866379.768973814] [imu_odom]: yaw compensation (lidar): delta -11.16 deg, used 920, dropped jump 158 / no walls 1002
+[nice-3] [INFO] [1796866384.768663379] [imu_odom]: IMU odom (-0.120, -0.005, -13.2 deg)  wheel (+0.020, -0.118, +97.3 deg)  heading diff -110.5 deg  bias +0.01407
+[nice-3] [INFO] [1796866384.768962992] [imu_odom]: yaw compensation (lidar): delta -15.68 deg, used 954, dropped jump 163 / no walls 1013
+[nice-1] [INFO] [1796866389.712042719] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866389.768757057] [imu_odom]: IMU odom (-0.120, -0.005, -12.5 deg)  wheel (+0.020, -0.118, +97.4 deg)  heading diff -109.9 deg  bias +0.00179
+[nice-3] [INFO] [1796866389.769082175] [imu_odom]: yaw compensation (lidar): delta -13.57 deg, used 1004, dropped jump 163 / no walls 1013
+[nice-3] [INFO] [1796866394.768641597] [imu_odom]: IMU odom (-0.120, -0.005, -12.2 deg)  wheel (+0.020, -0.118, +107.3 deg)  heading diff -119.5 deg  bias +0.00020
+[nice-3] [INFO] [1796866394.768948589] [imu_odom]: yaw compensation (lidar): delta -13.07 deg, used 1023, dropped jump 163 / no walls 1045
+[nice-1] [INFO] [1796866399.712056087] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866399.768669332] [imu_odom]: IMU odom (-0.120, -0.005, -10.4 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -158.0 deg  bias +0.01350
+[nice-3] [INFO] [1796866399.768963889] [imu_odom]: yaw compensation (lidar): delta -12.71 deg, used 1024, dropped jump 163 / no walls 1094
+[nice-3] [INFO] [1796866404.768606219] [imu_odom]: IMU odom (-0.120, -0.005, -11.5 deg)  wheel (+0.020, -0.118, +147.5 deg)  heading diff -159.1 deg  bias +0.00290
+[nice-3] [INFO] [1796866404.768902478] [imu_odom]: yaw compensation (lidar): delta -12.71 deg, used 1024, dropped jump 163 / no walls 1144
+[nice-2] [INFO] [1796866409.610821936] [scan_self_filter]: scan 2400: removed 110 self points
+[nice-1] [INFO] [1796866409.711890522] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866409.768635215] [imu_odom]: IMU odom (-0.120, -0.005, -9.9 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -157.5 deg  bias +0.00057
+[nice-3] [INFO] [1796866409.768927040] [imu_odom]: yaw compensation (lidar): delta -10.83 deg, used 1060, dropped jump 166 / no walls 1155
+[nice-3] [INFO] [1796866414.768613250] [imu_odom]: IMU odom (-0.120, -0.005, -10.4 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -158.0 deg  bias -0.00185
+[nice-3] [INFO] [1796866414.768913907] [imu_odom]: yaw compensation (lidar): delta -11.03 deg, used 1082, dropped jump 186 / no walls 1163
+[nice-1] [INFO] [1796866419.711973052] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866419.768592967] [imu_odom]: IMU odom (-0.120, -0.005, -8.1 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -155.7 deg  bias +0.00067
+[nice-3] [INFO] [1796866419.768884689] [imu_odom]: yaw compensation (lidar): delta -9.02 deg, used 1123, dropped jump 186 / no walls 1172
+[nice-3] [INFO] [1796866424.768633313] [imu_odom]: IMU odom (-0.120, -0.005, -7.9 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -155.6 deg  bias +0.00006
+[nice-3] [INFO] [1796866424.768953246] [imu_odom]: yaw compensation (lidar): delta -8.78 deg, used 1172, dropped jump 186 / no walls 1173
+[nice-1] [INFO] [1796866429.711955028] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866429.768686019] [imu_odom]: IMU odom (-0.120, -0.005, -9.3 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -156.9 deg  bias +0.00165
+[nice-3] [INFO] [1796866429.768981372] [imu_odom]: yaw compensation (lidar): delta -10.32 deg, used 1218, dropped jump 186 / no walls 1178
+[nice-3] [INFO] [1796866434.768658803] [imu_odom]: IMU odom (-0.120, -0.005, -9.8 deg)  wheel (+0.020, -0.118, +147.6 deg)  heading diff -157.4 deg  bias +0.00016
+[nice-3] [INFO] [1796866434.768952382] [imu_odom]: yaw compensation (lidar): delta -10.63 deg, used 1268, dropped jump 186 / no walls 1178
+[collision_monitor-7] [INFO] [1796866438.093538509] [collision_monitor]: Robot to approach for 1.200000 seconds away from collision
+[collision_monitor-7] [INFO] [1796866438.215511697] [collision_monitor]: Robot to continue normal operation
+[nice-1] [INFO] [1796866439.712031430] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866439.768577526] [imu_odom]: IMU odom (-0.120, -0.005, -10.1 deg)  wheel (+0.020, -0.118, -140.4 deg)  heading diff +130.3 deg  bias +0.00010
+[nice-3] [INFO] [1796866439.768882164] [imu_odom]: yaw compensation (lidar): delta -11.10 deg, used 1318, dropped jump 186 / no walls 1178
+[nice-3] [INFO] [1796866444.768600936] [imu_odom]: IMU odom (-0.120, -0.005, -9.8 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +161.4 deg  bias +0.00011
+[nice-3] [INFO] [1796866444.768895123] [imu_odom]: yaw compensation (lidar): delta -10.75 deg, used 1368, dropped jump 186 / no walls 1178
+[nice-1] [INFO] [1796866449.711902131] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866449.768748843] [imu_odom]: IMU odom (-0.120, -0.005, -9.8 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +161.5 deg  bias -0.00000
+[nice-3] [INFO] [1796866449.769083925] [imu_odom]: yaw compensation (lidar): delta -10.73 deg, used 1417, dropped jump 186 / no walls 1178
+[nice-3] [INFO] [1796866454.768614088] [imu_odom]: IMU odom (-0.120, -0.005, -7.8 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.4 deg  bias +0.02073
+[nice-3] [INFO] [1796866454.768915194] [imu_odom]: yaw compensation (lidar): delta -11.10 deg, used 1467, dropped jump 186 / no walls 1178
+[nice-1] [INFO] [1796866459.711854115] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866459.768605046] [imu_odom]: IMU odom (-0.120, -0.005, -11.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +160.0 deg  bias -0.00295
+[nice-3] [INFO] [1796866459.768902418] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 216 / no walls 1183
+[nice-3] [INFO] [1796866464.768619319] [imu_odom]: IMU odom (-0.120, -0.005, -10.9 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +160.3 deg  bias +0.00019
+[nice-3] [INFO] [1796866464.768921971] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 266 / no walls 1183
+[nice-2] [INFO] [1796866469.574960451] [scan_self_filter]: scan 3000: removed 79 self points
+[nice-1] [INFO] [1796866469.712025616] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866469.768630940] [imu_odom]: IMU odom (-0.120, -0.005, -10.7 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +160.6 deg  bias +0.00071
+[nice-3] [INFO] [1796866469.768942593] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 316 / no walls 1183
+[nice-3] [INFO] [1796866474.768615369] [imu_odom]: IMU odom (-0.120, -0.005, -10.7 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +160.5 deg  bias +0.00042
+[nice-3] [INFO] [1796866474.768934916] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 365 / no walls 1183
+[nice-1] [INFO] [1796866479.712023042] [scan_throttle]: 9.8 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866479.768606735] [imu_odom]: IMU odom (-0.120, -0.005, -7.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +164.0 deg  bias +0.03077
+[nice-3] [INFO] [1796866479.768898433] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 409 / no walls 1189
+[nice-3] [INFO] [1796866484.768631473] [imu_odom]: IMU odom (-0.120, -0.005, -10.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +161.0 deg  bias +0.00451
+[nice-3] [INFO] [1796866484.768939827] [imu_odom]: yaw compensation (lidar): delta -11.58 deg, used 1482, dropped jump 459 / no walls 1189
+[nice-1] [INFO] [1796866489.712064945] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866489.768587531] [imu_odom]: IMU odom (-0.120, -0.005, +27.6 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff -161.2 deg  bias +0.31764
+[nice-3] [INFO] [1796866489.768878123] [imu_odom]: yaw compensation (lidar): delta -11.14 deg, used 1483, dropped jump 494 / no walls 1203
+[nice-3] [INFO] [1796866494.768607244] [imu_odom]: IMU odom (-0.120, -0.005, -3.7 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +167.5 deg  bias +0.04025
+[nice-3] [INFO] [1796866494.768915464] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 519 / no walls 1227
+[nice-1] [INFO] [1796866499.711898223] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866499.768607112] [imu_odom]: IMU odom (-0.120, -0.005, -7.6 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.6 deg  bias +0.00602
+[nice-3] [INFO] [1796866499.768904783] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 539 / no walls 1257
+[nice-3] [INFO] [1796866504.768683493] [imu_odom]: IMU odom (-0.120, -0.005, -8.0 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.2 deg  bias +0.00234
+[nice-3] [INFO] [1796866504.768987391] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 576 / no walls 1268
+[nice-1] [INFO] [1796866509.711907842] [scan_throttle]: 9.8 Hz in -> 3.9 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866509.768604788] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00066
+[nice-3] [INFO] [1796866509.768906330] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 619 / no walls 1275
+[nice-3] [INFO] [1796866514.768611412] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00032
+[nice-3] [INFO] [1796866514.768906176] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 657 / no walls 1287
+[nice-1] [INFO] [1796866519.711943626] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866519.768631811] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00052
+[nice-3] [INFO] [1796866519.768955775] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 700 / no walls 1294
+[nice-3] [INFO] [1796866524.768608832] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00060
+[nice-3] [INFO] [1796866524.768903877] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 735 / no walls 1309
+[nice-1] [INFO] [1796866529.711954087] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866529.768588522] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00050
+[nice-3] [INFO] [1796866529.768880741] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 774 / no walls 1321
+[nice-2] [INFO] [1796866529.866255673] [scan_self_filter]: scan 3600: removed 231 self points
+[nice-3] [INFO] [1796866534.768640770] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00032
+[nice-3] [INFO] [1796866534.768950007] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 808 / no walls 1336
+[nice-1] [INFO] [1796866539.712084788] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866539.768597938] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00062
+[nice-3] [INFO] [1796866539.768899823] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 843 / no walls 1352
+[nice-3] [INFO] [1796866544.768590396] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00040
+[nice-3] [INFO] [1796866544.768900168] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 881 / no walls 1364
+[nice-1] [INFO] [1796866549.711893944] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866549.768662138] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00021
+[nice-3] [INFO] [1796866549.768950180] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 912 / no walls 1383
+[nice-3] [INFO] [1796866554.768610604] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00018
+[nice-3] [INFO] [1796866554.768902480] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 942 / no walls 1403
+[nice-1] [INFO] [1796866559.711993497] [scan_throttle]: 9.9 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866559.768595364] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00052
+[nice-3] [INFO] [1796866559.768884460] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 975 / no walls 1418
+[nice-3] [INFO] [1796866564.768607331] [imu_odom]: IMU odom (-0.120, -0.005, -8.8 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.4 deg  bias -0.00449
+[nice-3] [INFO] [1796866564.768899906] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 983 / no walls 1460
+[nice-1] [INFO] [1796866569.711923620] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866569.768571715] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00037
+[nice-3] [INFO] [1796866569.768875969] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 983 / no walls 1510
+[nice-3] [INFO] [1796866574.768679490] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00000
+[nice-3] [INFO] [1796866574.768966219] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 983 / no walls 1560
+[nice-1] [INFO] [1796866579.711860108] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866579.768602810] [imu_odom]: IMU odom (-0.120, -0.005, -8.5 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.7 deg  bias -0.00205
+[nice-3] [INFO] [1796866579.768893157] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 985 / no walls 1608
+[nice-3] [INFO] [1796866584.768680378] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00041
+[nice-3] [INFO] [1796866584.769078904] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 986 / no walls 1657
+[nice-1] [INFO] [1796866589.711994845] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866589.768620691] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00035
+[nice-3] [INFO] [1796866589.768926663] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 987 / no walls 1706
+[nice-2] [INFO] [1796866589.987384754] [scan_self_filter]: scan 4200: removed 192 self points
+[nice-3] [INFO] [1796866594.768698969] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00022
+[nice-3] [INFO] [1796866594.768993391] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 987 / no walls 1756
+[nice-1] [INFO] [1796866599.711929448] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866599.768703268] [imu_odom]: IMU odom (-0.120, -0.005, -8.0 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.2 deg  bias +0.00225
+[nice-3] [INFO] [1796866599.769021922] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 987 / no walls 1806
+[nice-3] [INFO] [1796866604.768616631] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00045
+[nice-3] [INFO] [1796866604.768929464] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 988 / no walls 1855
+[nice-1] [INFO] [1796866609.711895765] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866609.768624613] [imu_odom]: IMU odom (-0.120, -0.005, -8.4 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.8 deg  bias -0.00151
+[nice-3] [INFO] [1796866609.768933759] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 992 / no walls 1901
+[nice-3] [INFO] [1796866614.768641339] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.8 deg  bias -0.00075
+[nice-3] [INFO] [1796866614.768965196] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 992 / no walls 1951
+[nice-1] [INFO] [1796866619.711866401] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866619.768615702] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00034
+[nice-3] [INFO] [1796866619.768913425] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 992 / no walls 2001
+[nice-3] [INFO] [1796866624.768684108] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00022
+[nice-3] [INFO] [1796866624.768978754] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 992 / no walls 2051
+[nice-1] [INFO] [1796866629.712042379] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866629.768614962] [imu_odom]: IMU odom (-0.120, -0.005, -8.6 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.6 deg  bias -0.00314
+[nice-3] [INFO] [1796866629.768918227] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 992 / no walls 2102
+[nice-3] [INFO] [1796866634.768610755] [imu_odom]: IMU odom (-0.120, -0.005, -8.8 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.5 deg  bias -0.00403
+[nice-3] [INFO] [1796866634.768907753] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1026 / no walls 2115
+[nice-1] [INFO] [1796866639.711905072] [scan_throttle]: 9.7 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866639.768677073] [imu_odom]: IMU odom (-0.120, -0.005, -8.4 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00046
+[nice-3] [INFO] [1796866639.768974336] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1026 / no walls 2165
+[collision_monitor-7] [WARN] [1796866640.666491841] [rclcpp]: Failed to get parameters: parameter 'FootprintApproach.max_points' is not initialized
+[nice-3] [INFO] [1796866644.768606778] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00037
+[nice-3] [INFO] [1796866644.768899569] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1026 / no walls 2215
+[nice-1] [INFO] [1796866649.711854506] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866649.768602226] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00003
+[nice-3] [INFO] [1796866649.768901468] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1026 / no walls 2265
+[nice-2] [INFO] [1796866650.200270817] [scan_self_filter]: scan 4800: removed 300 self points
+[nice-3] [INFO] [1796866654.768601375] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00000
+[nice-3] [INFO] [1796866654.768894788] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1026 / no walls 2315
+[nice-1] [INFO] [1796866659.711964032] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866659.768609241] [imu_odom]: IMU odom (-0.120, -0.005, -8.4 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.8 deg  bias -0.00080
+[nice-3] [INFO] [1796866659.768901465] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1027 / no walls 2365
+[nice-3] [INFO] [1796866664.768635524] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00021
+[nice-3] [INFO] [1796866664.768942397] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1027 / no walls 2415
+[nice-1] [INFO] [1796866669.711920406] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866669.768681030] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00002
+[nice-3] [INFO] [1796866669.769004372] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1027 / no walls 2465
+[nice-3] [INFO] [1796866674.768604901] [imu_odom]: IMU odom (-0.120, -0.005, -8.4 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.8 deg  bias -0.00069
+[nice-3] [INFO] [1796866674.768901784] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1027 / no walls 2515
+[nice-1] [INFO] [1796866679.712056365] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866679.768600573] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00083
+[nice-3] [INFO] [1796866679.768897605] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1028 / no walls 2564
+[nice-3] [INFO] [1796866684.768633786] [imu_odom]: IMU odom (-0.120, -0.005, -7.9 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.2 deg  bias +0.00314
+[nice-3] [INFO] [1796866684.768940430] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1028 / no walls 2614
+[nice-1] [INFO] [1796866689.711934807] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866689.768604654] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00021
+[nice-3] [INFO] [1796866689.768900296] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1028 / no walls 2665
+[nice-3] [INFO] [1796866694.768579799] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00003
+[nice-3] [INFO] [1796866694.768881785] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1028 / no walls 2715
+[nice-1] [INFO] [1796866699.711898626] [scan_throttle]: 10.1 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866699.768792738] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00006
+[nice-3] [INFO] [1796866699.769104221] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1028 / no walls 2765
+[nice-3] [INFO] [1796866704.768705085] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00035
+[nice-3] [INFO] [1796866704.769011435] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 2814
+[nice-1] [INFO] [1796866709.711938307] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866709.768584937] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00004
+[nice-3] [INFO] [1796866709.768888447] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 2864
+[nice-2] [INFO] [1796866709.974944203] [scan_self_filter]: scan 5400: removed 400 self points
+[nice-3] [INFO] [1796866714.768715723] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00005
+[nice-3] [INFO] [1796866714.769009206] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 2915
+[nice-1] [INFO] [1796866719.711997537] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866719.768603808] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00000
+[nice-3] [INFO] [1796866719.768904582] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 2965
+[nice-3] [INFO] [1796866724.768679471] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00006
+[nice-3] [INFO] [1796866724.768969774] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3015
+[nice-1] [INFO] [1796866729.712062832] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866729.768682176] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00049
+[nice-3] [INFO] [1796866729.768979039] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3065
+[nice-3] [INFO] [1796866734.768657566] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00004
+[nice-3] [INFO] [1796866734.768954627] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3115
+[nice-1] [INFO] [1796866739.711933895] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866739.768605469] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00005
+[nice-3] [INFO] [1796866739.768904709] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3165
+[nice-3] [INFO] [1796866744.768597307] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00000
+[nice-3] [INFO] [1796866744.768886561] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3215
+[nice-1] [INFO] [1796866749.711933265] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866749.768680032] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00000
+[nice-3] [INFO] [1796866749.768974337] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3265
+[nice-3] [INFO] [1796866754.768600501] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias -0.00000
+[nice-3] [INFO] [1796866754.768893769] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3315
+[nice-1] [INFO] [1796866759.712043796] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866759.768656381] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00125
+[nice-3] [INFO] [1796866759.768946436] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3365
+[nice-3] [INFO] [1796866764.768677989] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00021
+[nice-3] [INFO] [1796866764.768967883] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3415
+[nice-1] [INFO] [1796866769.711981789] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866769.768602258] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00117
+[nice-3] [INFO] [1796866769.768909958] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3465
+[nice-2] [INFO] [1796866769.928474854] [scan_self_filter]: scan 6000: removed 400 self points
+[nice-3] [INFO] [1796866774.768551037] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00105
+[nice-3] [INFO] [1796866774.769019519] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3515
+[nice-1] [INFO] [1796866779.711968450] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866779.768612870] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00013
+[nice-3] [INFO] [1796866779.768912409] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3565
+[nice-3] [INFO] [1796866784.769040421] [imu_odom]: IMU odom (-0.120, -0.005, -8.2 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00073
+[nice-3] [INFO] [1796866784.769342192] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3615
+[nice-1] [INFO] [1796866789.712013907] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866789.768613280] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00016
+[nice-3] [INFO] [1796866789.768920610] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3665
+[nice-3] [INFO] [1796866794.768615618] [imu_odom]: IMU odom (-0.120, -0.005, -8.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.9 deg  bias +0.00001
+[nice-3] [INFO] [1796866794.768917542] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1029 / no walls 3715
+[nice-1] [INFO] [1796866799.711896362] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866799.768529097] [imu_odom]: IMU odom (-0.120, -0.005, -1.1 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +170.2 deg  bias +0.06388
+[nice-3] [INFO] [1796866799.768764947] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1036 / no walls 3758
+[nice-3] [INFO] [1796866804.768607580] [imu_odom]: IMU odom (-0.120, -0.005, -7.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.9 deg  bias +0.00862
+[nice-3] [INFO] [1796866804.768899954] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1036 / no walls 3808
+[nice-1] [INFO] [1796866809.711967897] [scan_throttle]: 10.0 Hz in -> 4.0 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866809.768610015] [imu_odom]: IMU odom (-0.120, -0.005, -8.1 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +163.0 deg  bias +0.00151
+[nice-3] [INFO] [1796866809.768911378] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1040 / no walls 3853
+[nice-3] [INFO] [1796866814.768602839] [imu_odom]: IMU odom (-0.120, -0.005, -9.3 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +162.0 deg  bias -0.00850
+[nice-3] [INFO] [1796866814.768891379] [imu_odom]: yaw compensation (lidar): delta -10.97 deg, used 1484, dropped jump 1058 / no walls 3886
+[nice-1] [INFO] [1796866819.711933887] [scan_throttle]: 7.7 Hz in -> 3.1 Hz out (/scan_amcl)
+[nice-3] [INFO] [1796866819.768772563] [imu_odom]: IMU odom (-0.120, -0.005, -7.0 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +164.2 deg  bias +0.00767
+[nice-3] [INFO] [1796866819.769131091] [imu_odom]: yaw compensation (lidar): delta -10.53 deg, used 1486, dropped jump 1068 / no walls 3900
+[nice-3] [INFO] [1796866824.768841432] [imu_odom]: IMU odom (-0.120, -0.005, -7.0 deg)  wheel (+0.020, -0.118, -171.2 deg)  heading diff +164.2 deg  bias +0.00767
+[nice-3] [INFO] [1796866824.769203642] [imu_odom]: yaw compensation (lidar): delta -10.53 deg, used 1486, dropped jump 1068 / no walls 3900
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [lifecycle_manager-8]: sending signal 'SIGINT' to process[lifecycle_manager-8]
+[INFO] [collision_monitor-7]: sending signal 'SIGINT' to process[collision_monitor-7]
+[INFO] [lifecycle_manager-6]: sending signal 'SIGINT' to process[lifecycle_manager-6]
+[INFO] [amcl-5]: sending signal 'SIGINT' to process[amcl-5]
+[INFO] [map_server-4]: sending signal 'SIGINT' to process[map_server-4]
+[INFO] [nice-3]: sending signal 'SIGINT' to process[nice-3]
+[INFO] [nice-2]: sending signal 'SIGINT' to process[nice-2]
+[INFO] [nice-1]: sending signal 'SIGINT' to process[nice-1]
+[lifecycle_manager-8] [INFO] [1796866828.507690883] [rclcpp]: signal_handler(signum=2)
+[lifecycle_manager-8] [INFO] [1796866828.507757408] [lifecycle_manager_collision]: Running Nav2 LifecycleManager rcl preshutdown (lifecycle_manager_collision)
+[lifecycle_manager-8] [INFO] [1796866828.507779513] [lifecycle_manager_collision]: [34m[1mTerminating bond timer...[0m[0m
+[collision_monitor-7] [INFO] [1796866828.507868432] [rclcpp]: signal_handler(signum=2)
+[collision_monitor-7] [INFO] [1796866828.507907422] [collision_monitor]: Running Nav2 LifecycleNode rcl preshutdown (collision_monitor)
+[collision_monitor-7] [INFO] [1796866828.507940893] [collision_monitor]: Deactivating
+[collision_monitor-7] [INFO] [1796866828.507950867] [collision_monitor]: Destroying bond (collision_monitor) to lifecycle manager.
+[lifecycle_manager-6] [INFO] [1796866828.508439575] [rclcpp]: signal_handler(signum=2)
+[lifecycle_manager-6] [INFO] [1796866828.508492854] [lifecycle_manager_localization]: Running Nav2 LifecycleManager rcl preshutdown (lifecycle_manager_localization)
+[lifecycle_manager-6] [INFO] [1796866828.508511144] [lifecycle_manager_localization]: [34m[1mTerminating bond timer...[0m[0m
+[amcl-5] [INFO] [1796866828.508523526] [rclcpp]: signal_handler(signum=2)
+[amcl-5] [INFO] [1796866828.508614030] [amcl]: Running Nav2 LifecycleNode rcl preshutdown (amcl)
+[amcl-5] [INFO] [1796866828.508661754] [amcl]: Deactivating
+[amcl-5] [INFO] [1796866828.508681365] [amcl]: Destroying bond (amcl) to lifecycle manager.
+[map_server-4] [INFO] [1796866828.508920665] [rclcpp]: signal_handler(signum=2)
+[map_server-4] [INFO] [1796866828.508992409] [map_server]: Running Nav2 LifecycleNode rcl preshutdown (map_server)
+[map_server-4] [INFO] [1796866828.509020324] [map_server]: Deactivating
+[map_server-4] [INFO] [1796866828.509025431] [map_server]: Destroying bond (map_server) to lifecycle manager.
+[amcl-5] [INFO] [1796866828.608990865] [amcl]: Cleaning up
+[amcl-5] [INFO] [1796866828.619676997] [amcl]: Destroying bond (amcl) to lifecycle manager.
+[collision_monitor-7] [INFO] [1796866828.690269483] [collision_monitor]: Cleaning up
+[collision_monitor-7] [INFO] [1796866828.690299230] [collision_monitor]: [FootprintApproach]: Destroying Polygon
+[collision_monitor-7] [INFO] [1796866828.690313360] [collision_monitor]: [scan]: Destroying Scan
+[collision_monitor-7] [INFO] [1796866828.692371239] [collision_monitor]: Destroying bond (collision_monitor) to lifecycle manager.
+[lifecycle_manager-8] [INFO] [1796866828.693652348] [lifecycle_manager_collision]: Destroying lifecycle_manager_collision
+[lifecycle_manager-6] [INFO] [1796866828.704146560] [lifecycle_manager_localization]: Destroying lifecycle_manager_localization
+[collision_monitor-7] [INFO] [1796866828.704700203] [collision_monitor]: Destroying
+[collision_monitor-7] [WARN] [1796866828.704712464] [rclcpp_lifecycle]: LifecycleNode is not shut down: Node still in state(1) in destructor
+[map_server-4] [INFO] [1796866828.705180846] [map_server]: Cleaning up
+[map_server-4] [INFO] [1796866828.705204191] [map_server]: Destroying bond (map_server) to lifecycle manager.
+[map_server-4] [INFO] [1796866828.711774155] [map_server]: Destroying
+[map_server-4] [WARN] [1796866828.711786469] [rclcpp_lifecycle]: LifecycleNode is not shut down: Node still in state(1) in destructor
+[amcl-5] [INFO] [1796866828.711865137] [amcl]: Destroying
+[amcl-5] [WARN] [1796866828.711876154] [rclcpp_lifecycle]: LifecycleNode is not shut down: Node still in state(1) in destructor
+[INFO] [nice-1]: process has finished cleanly [pid 802163]
+[INFO] [nice-3]: process has finished cleanly [pid 802169]
+[INFO] [nice-2]: process has finished cleanly [pid 802168]
+[INFO] [lifecycle_manager-6]: process has finished cleanly [pid 802172]
+[INFO] [collision_monitor-7]: process has finished cleanly [pid 802173]
+[INFO] [amcl-5]: process has finished cleanly [pid 802171]
+[INFO] [lifecycle_manager-8]: process has finished cleanly [pid 802174]
+[INFO] [map_server-4]: process has finished cleanly [pid 802170]

@@ -1,0 +1,6 @@
+cmd straight -0.2 0.0 heading 0.0 right False approach 0.0 precise False id 788814603
+end: CANCELED code 0 stopped by goal 788814604
+at end status: (0.929, 0.866, 1.7 deg)  moved 0.184 m, turned 0.0305 rad
+start (1.113, 0.866, -0.1 deg)  end (0.969, 0.869, -1.0 deg)  moved 0.144 m, turned -0.0156 rad (after 2 s settle)
+tf age (incl. clock offset) mean 11 ms  p95 24 ms  max 33 ms  >0.5 s: 0/1663
+status lateral_error max 0.49 cm, modes seen [4]
