@@ -21,6 +21,11 @@ PathTrackerConfig read_config(rclcpp::Node & node)
   c.recheck_lookahead = node.declare_parameter("path_tracker.recheck.lookahead", c.recheck_lookahead);
   c.recheck_skip = node.declare_parameter("path_tracker.recheck.skip", c.recheck_skip);
   c.response_timeout = node.declare_parameter("path_tracker.response_timeout", c.response_timeout);
+  c.reverse_margin = node.declare_parameter("path_tracker.reverse.margin", c.reverse_margin);
+  c.reverse_side_margin = node.declare_parameter("path_tracker.reverse.side_margin", c.reverse_side_margin);
+  c.reverse_footprint_back = node.declare_parameter("path_tracker.reverse.footprint_back", c.reverse_footprint_back);
+  c.reverse_footprint_half_width =
+    node.declare_parameter("path_tracker.reverse.footprint_half_width", c.reverse_footprint_half_width);
   return c;
 }
 
@@ -112,14 +117,51 @@ void PathTracker::start_retreat(uint64_t request_id)
   running_ = true;
   path_.clear();
   mode_ = MissionState::MODE_RETREAT;
+  double d = config_.retreat_distance;
+  if (d > 0.0 && config_.reverse_margin >= 0.0) {
+    const double room = room_behind(d);
+    if (room < d - 1e-3) {
+      d = room < 0.01 ? 0.0 : room;
+      RCLCPP_WARN(node_.get_logger(), "retreat: %.2f m room behind, back up %.2f m of %.2f", room, d,
+        config_.retreat_distance);
+    }
+  }
   TrackGoal g;
   g.mode = TrackGoal::STRAIGHT;
-  g.distance = static_cast<float>(-config_.retreat_distance);
+  g.distance = static_cast<float>(-d);   // 0: control ends it at once
   send(g, Kind::Retreat);
+}
+
+bool PathTracker::rear_clear_at(const Pose2D & p) const
+{
+  return grid_.rear_clear(p, config_.reverse_footprint_back, config_.reverse_footprint_half_width,
+           config_.reverse_margin, config_.reverse_side_margin, true);
+}
+
+double PathTracker::room_behind(double want) const
+{
+  const auto r = robot_.pose();
+  if (!r) {
+    return 0.0;
+  }
+  return grid_.rear_room(*r, want, config_.reverse_footprint_back, config_.reverse_footprint_half_width,
+           config_.reverse_margin, config_.reverse_side_margin, true);
 }
 
 void PathTracker::drive_straight(double distance, Done done)
 {
+  if (distance < 0.0 && config_.reverse_margin >= 0.0) {
+    const double room = room_behind(-distance);
+    if (room < 0.01) {
+      RCLCPP_WARN(node_.get_logger(), "drive backward %.2f m: no room behind (map, LiDAR cells, objects)", -distance);
+      done(false, "no room behind");
+      return;
+    }
+    if (room < -distance - 1e-3) {
+      RCLCPP_WARN(node_.get_logger(), "drive backward: only %.2f m of %.2f m room behind", room, -distance);
+      distance = -room;
+    }
+  }
   RCLCPP_INFO(node_.get_logger(), "room to turn: drive %s %.2f m", distance >= 0.0 ? "forward" : "backward",
     std::fabs(distance));
   TrackGoal g;
@@ -130,10 +172,32 @@ void PathTracker::drive_straight(double distance, Done done)
 
 void PathTracker::follow_reverse(const nav_msgs::msg::Path & path, Done done)
 {
-  RCLCPP_INFO(node_.get_logger(), "back out along the way in (%zu poses)", path.poses.size());
+  nav_msgs::msg::Path kept = path;
+  if (config_.reverse_margin >= 0.0) {   // cut the way back before the first pose whose rear is not clear
+    size_t n = 0;
+    for (const auto & ps : path.poses) {
+      const auto & q = ps.pose.orientation;
+      const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+      if (!rear_clear_at(Pose2D{ps.pose.position.x, ps.pose.position.y, yaw})) {
+        break;
+      }
+      ++n;
+    }
+    if (n < 2) {
+      RCLCPP_WARN(node_.get_logger(), "back out along the way in: no room behind");
+      done(false, "no room behind");
+      return;
+    }
+    if (n < path.poses.size()) {
+      RCLCPP_WARN(node_.get_logger(), "back out along the way in: %zu of %zu poses clear behind", n,
+        path.poses.size());
+      kept.poses.resize(n);
+    }
+  }
+  RCLCPP_INFO(node_.get_logger(), "back out along the way in (%zu poses)", kept.poses.size());
   TrackGoal g;
   g.mode = TrackGoal::REVERSE;
-  g.path = path;
+  g.path = kept;
   g.precise_end = true;
   send(g, Kind::Motion, std::move(done));
 }

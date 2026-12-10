@@ -37,6 +37,13 @@ struct PathTrackerConfig
   double recheck_lookahead{-1.0};   // m of path ahead to check, -1 = all of it
   double recheck_skip{0.10};        // m: from this far ahead of the pose nearest the robot
   double response_timeout{0.0};     // s without a TrackStatus for the goal -> Error; 0 = off (no timeouts for now)
+  // Backing up (retreat, straight back, back out along the way in) is checked on the grid behind the body first and
+  // shortened to the room there (real robot 2026-12-10: the LiDAR barely sees behind, three backward moves hit a
+  // wall). reverse_margin < 0: no check (the earlier behaviour).
+  double reverse_margin{0.05};             // m kept behind the body
+  double reverse_side_margin{0.02};        // m beside the rear strip
+  double reverse_footprint_back{0.21};     // m wheel axle -> back of the body (nav2 footprint, coverage.footprint_back)
+  double reverse_footprint_half_width{0.158};
 };
 
 class PathTracker
@@ -76,6 +83,9 @@ private:
   void recheck_path();
   void watch_stuck();
   double freer_side() const;      // +1 left, -1 right
+  // Room to back straight up from where the robot stands, up to `want` (PathTrackerConfig reverse_*).
+  double room_behind(double want) const;
+  bool rear_clear_at(const Pose2D & p) const;
   void spin(double angle, bool retry_other_side, std::function<void()> done);
   void finish(bool ok, uint16_t code, const std::string & detail, bool canceled_by_other);
   void report(EventType type, TrackOutcome outcome, uint16_t code, const std::string & detail);

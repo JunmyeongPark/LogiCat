@@ -236,3 +236,49 @@ TEST(ObstacleGrid, FootprintCheckWithoutPadding)
   EXPECT_TRUE(g.footprint_clear(Pose2D{0.92, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.0, false));   // objects left out
   EXPECT_FALSE(g.footprint_clear(Pose2D{0.10, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.0, false));  // body over the wall
 }
+
+// ---- backing up (real robot 2026-12-10: three backward moves hit a wall, the LiDAR barely sees behind) ----
+
+TEST(ObstacleGrid, RearRoomStopsBeforeAWallBehind)
+{
+  ObstacleGrid g;
+  auto m = box_map();
+  add_wall(m, 0.30, 0.0, 0.33, 2.0);   // a wall from x 0.30 to 0.33
+  g.set_map(m);
+  g.update();
+  // Facing +x at x 0.80: the body's back at 0.59, the wall face at 0.33 -> 0.26 m to the wall
+  const Pose2D p{0.80, 1.0, 0.0};
+  const double room = g.rear_room(p, 0.50, 0.21, 0.158, 0.05, 0.0, false);
+  EXPECT_LT(room, 0.26 - 0.05 + 0.03);   // keeps the 5 cm margin (3 cm grid cells)
+  EXPECT_GT(room, 0.26 - 0.05 - 0.05);
+  EXPECT_DOUBLE_EQ(g.rear_room(p, 0.10, 0.21, 0.158, 0.05, 0.0, false), 0.10);   // short moves stay as asked
+  // Facing -x the same spot backs away from that wall toward open floor
+  EXPECT_DOUBLE_EQ(g.rear_room(Pose2D{0.80, 1.0, M_PI}, 0.50, 0.21, 0.158, 0.05, 0.0, false), 0.50);
+}
+
+TEST(ObstacleGrid, RearRoomZeroWhenAlreadyAtTheWall)
+{
+  ObstacleGrid g;
+  auto m = box_map();
+  add_wall(m, 0.30, 0.0, 0.33, 2.0);
+  g.set_map(m);
+  g.update();
+  EXPECT_DOUBLE_EQ(g.rear_room(Pose2D{0.56, 1.0, 0.0}, 0.20, 0.21, 0.158, 0.05, 0.0, false), 0.0);   // 2 cm behind
+  EXPECT_FALSE(g.rear_clear(Pose2D{0.56, 1.0, 0.0}, 0.21, 0.158, 0.05, 0.0, false));
+}
+
+TEST(ObstacleGrid, RearRoomSeesLidarCellsAndObjects)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.update();
+  // A box seen by the LiDAR earlier (from elsewhere) at x 0.40, and a recorded can at x 1.40
+  beam(g, 0.10, 1.0, 0.30f);
+  g.set_objects({{1.40, 1.0}});
+  g.update();
+  EXPECT_LT(g.rear_room(Pose2D{0.80, 1.0, 0.0}, 0.50, 0.21, 0.158, 0.05, 0.0, false), 0.20);   // LiDAR cell
+  const Pose2D facing_back{1.00, 1.0, M_PI};   // the can 0.40 m behind, the body's back 0.19 m from it
+  EXPECT_LT(g.rear_room(facing_back, 0.50, 0.21, 0.158, 0.05, 0.0, true), 0.20);
+  EXPECT_DOUBLE_EQ(g.rear_room(facing_back, 0.50, 0.21, 0.158, 0.05, 0.0, false), 0.50);   // objects left out
+}
+

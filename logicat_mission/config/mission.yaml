@@ -227,6 +227,15 @@ planning_master:
       footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
+      # Backing up (retreat, straight back to make room, back out along the way in) is checked on the grid behind the
+      # body (map, LiDAR cells, recorded objects) and shortened to the room there; none: the move is refused. The LiDAR
+      # barely sees behind (real robot 2026-12-10: half the rear beams blocked by the body, three backward moves hit a
+      # wall), so it relies on the map and on LiDAR cells seen earlier. margin < 0: no check.
+      reverse:
+        margin: 0.05
+        side_margin: 0.02
+        footprint_back: 0.21               # = coverage.footprint_back (nav2 footprint)
+        footprint_half_width: 0.158
       precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
       approach_distance: 0.30              # control drives the last 0.30 m in APPROACH (0.02 m / 0.05 rad)
       retreat_distance: 0.20

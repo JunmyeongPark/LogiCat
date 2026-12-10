@@ -256,6 +256,42 @@ bool ObstacleGrid::footprint_clear(const Pose2D & pose, double back, double fron
   return true;
 }
 
+bool ObstacleGrid::rear_clear(const Pose2D & pose, double back, double half_width, double rear_margin,
+  double side_margin, bool with_objects, double strip) const
+{
+  // footprint_clear covers x in [-back' - margin, front' + margin]: here [-back - rear_margin, -back + strip]
+  return footprint_clear(pose, back + rear_margin, -back + strip, half_width + side_margin, 0.0, with_objects);
+}
+
+double ObstacleGrid::rear_room(const Pose2D & pose, double want, double back, double half_width,
+  double rear_margin, double side_margin, bool with_objects) const
+{
+  if (want <= 0.0) {
+    return 0.0;
+  }
+  if (!has_map()) {
+    return want;
+  }
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  const auto clear_at = [&](double d) {
+      return rear_clear(Pose2D{pose.x - c * d, pose.y - s * d, pose.yaw}, back, half_width, rear_margin, side_margin,
+               with_objects);
+    };
+  if (!clear_at(0.0)) {
+    return 0.0;
+  }
+  const double step = 0.02;   // < strip + rear_margin: the checked strips overlap
+  double ok = 0.0;
+  for (double d = step; d < want + 1e-9; d += step) {
+    if (!clear_at(d)) {
+      return ok;
+    }
+    ok = d;
+  }
+  return clear_at(want) ? want : ok;
+}
+
 std::optional<size_t> ObstacleGrid::first_blocked(const std::vector<Pose2D> & poses, size_t from) const
 {
   for (size_t i = from; i < poses.size(); ++i) {

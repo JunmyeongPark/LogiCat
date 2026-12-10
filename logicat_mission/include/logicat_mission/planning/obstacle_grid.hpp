@@ -62,6 +62,15 @@ public:
   // object or a bin (the drive padding would refuse them; the old Nav2 check was the footprint on lethal cells too).
   bool footprint_clear(const Pose2D & pose, double back, double front, double half_width, double margin,
     bool with_objects = false) const;
+  // Backing up (real robot 2026-12-10: the LiDAR barely sees behind, the arm mast blocks half the rear beams, and
+  // three backward moves hit a wall). The rear strip of the body (its last `strip` m) plus `rear_margin` behind it,
+  // `half_width + side_margin` wide, at `pose`: no map, LiDAR (or with `with_objects` camera) cell under it.
+  bool rear_clear(const Pose2D & pose, double back, double half_width, double rear_margin, double side_margin,
+    bool with_objects, double strip = 0.05) const;
+  // How far the robot at `pose` can back straight up (along -heading) with rear_clear all the way, up to `want`
+  // (2 cm steps); 0 when the rear is not clear where it stands. No map: `want`.
+  double rear_room(const Pose2D & pose, double want, double back, double half_width, double rear_margin,
+    double side_margin, bool with_objects) const;
   // First pose (index >= from) whose cell is not drive-free; nothing if the whole rest is free.
   std::optional<size_t> first_blocked(const std::vector<Pose2D> & poses, size_t from = 0) const;
 
