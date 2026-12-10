@@ -26,7 +26,7 @@ from wrist_deproject import Receiver  # noqa: E402
 
 OUT = HERE.parent / "tests" / "data" / "floor_scenes"
 ARGS = argparse.Namespace(min_height=0.015, max_range=1.5, ignore_bottom=0.0, step=4, edge_dz=0.02, group_m=0.03,
-                          min_piece=30, min_pixels=300, edge_min_pixels=1500, min_range=0.35, fit=True)
+                          min_piece=30, min_pixels=300, edge_min_pixels=1500, min_range=0.27, fit=True)
 
 
 def main():

@@ -192,8 +192,10 @@ def fit_one(uv, h, tol, rng):
         # rect is.
         top = top_face_stats(uv, h, tol)
         if top is not None:
-            fill, aspect = top
-            want = "box" if aspect > 1.35 or fill > 0.9 else "cylinder"   # a slanted can top reads up to ~1.3
+            fill, aspect, short = top
+            # top short side: standing cans 43-50 mm, cartons 28-39 mm (2026-12-10, carpet + desk scenes); from 74 deg
+            # down a carton top (46 x 34) read aspect ~1.35 and fill 0.81, like a slanted can top (1.25-1.31)
+            want = "box" if short <= 0.041 or aspect > 1.35 or fill > 0.9 else "cylinder"
             near = [f for f in near if f["shape"] == want] or near
     lying_cyl = [f for f in cands if (f["shape"], f["pose"]) == ("cylinder", "lying")]
     box = [f for f in cands if (f["shape"], f["pose"]) == ("box", "flat")]
@@ -224,7 +226,7 @@ def top_width_ratio(uv, h, tol):
 
 
 def top_face_stats(uv, h, tol):
-    """(hull area / min-area-rect area, rect long/short side) of the top-face points, or None."""
+    """(hull area / min-area-rect area, rect long/short side, rect short side m) of the top-face points, or None."""
     import cv2
 
     top = np.percentile(h, 95)
@@ -235,7 +237,7 @@ def top_face_stats(uv, h, tol):
     (_, _), (w, l), _ = cv2.minAreaRect(pts)
     if min(w, l) <= 0:
         return None
-    return hull / (w * l), max(w, l) / min(w, l)
+    return hull / (w * l), max(w, l) / min(w, l), min(w, l)
 
 
 def split_by_valley(uv, h, cell=0.005, rels=(0.7, 0.75, 0.8, 0.85, 0.9), min_share=0.15, min_points=30):
