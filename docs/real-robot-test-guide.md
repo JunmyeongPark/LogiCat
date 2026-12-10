@@ -43,7 +43,7 @@ Pi 주소는 mDNS가 되면 `getent hosts <Pi 호스트>.local | awk '{print $1}
 
 ## 2. Pi에 코드 올리고 빌드하기
 
-Pi에서 쓰는 것은 bringup 쪽뿐이다. 미션(`logicat_mission`), `/detect`(`logicat_perception`), 집기·놓기 실행기(`logicat_executor`), Cartographer는 PC에서 돌린다.
+Pi에서 쓰는 것은 bringup 쪽과 위치 추정([yawcomp_localization_kit](../yawcomp_localization_kit/README.md): 지도 서버·AMCL·imu_odom·collision_monitor)이다. 미션(`logicat_mission`), `/detect`(`logicat_perception`), control(`logicat_control`)은 PC에서 돌린다. 주행 중에는 Nav2 스택도 Cartographer도 띄우지 않는다(`logicat_mission/launch/real.launch.py`).
 
 | 올릴 것 | 이유 |
 |---|---|
@@ -51,9 +51,11 @@ Pi에서 쓰는 것은 bringup 쪽뿐이다. 미션(`logicat_mission`), `/detect
 | `turtlebot3_manipulation_description` | URDF·xacro: robot별 보정값, 관절 한계(joint3 하한 −1.08), 준비 자세 = 관측 자세 |
 | `turtlebot3_manipulation_hardware` | 실기 드라이버. 보정값(`joint_position_offsets`)을 적용한다 |
 | `tools/` | Pi에서 쓰는 도구. 비상 정지 `tools/dev/real_estop.sh` 등 |
+| `yawcomp_localization_kit/` | 위치 추정. 빌드하지 않고 `run.sh`로 바로 실행한다(`COLCON_IGNORE`) |
+| `maps/` | 위치 추정이 쓰는 경기장 지도(예: `arena_p3.yaml`) |
 | (처음 한 번) `vendor/coin_d4_driver`, `vendor/dynamixel_sdk` | LiDAR 드라이버, 드라이버가 쓰는 DYNAMIXEL SDK. Pi에 이미 빌드되어 있으면 생략 |
 
-RealSense 드라이버(`realsense2_camera`)와 Nav2는 apt 패키지로 설치한다([install.md](install.md)).
+RealSense 드라이버(`realsense2_camera`)는 apt 패키지로 설치한다([install.md](install.md)). 위치 추정에 필요한 Nav2 AMCL·지도 서버·collision_monitor apt 패키지는 kit README 3-2절에 있다.
 
 **Pi가 git clone이면** 브랜치를 받는다: `git -C <Pi 작업공간>/src fetch && git -C <Pi 작업공간>/src checkout planning/bin-first-mission && git -C <Pi 작업공간>/src pull --ff-only`.
 
@@ -62,7 +64,7 @@ RealSense 드라이버(`realsense2_camera`)와 Nav2는 apt 패키지로 설치�
 # PC, 저장소(<PC 작업공간>/src)에서
 PI=<Pi 사용자>@<Pi 호스트>; PI_SRC=<Pi 작업공간>/src
 ssh $PI "tar czf ~/src_backup_\$(date +%Y%m%d_%H%M).tar.gz -C $PI_SRC ."            # 백업
-for p in turtlebot3_manipulation_bringup turtlebot3_manipulation_description turtlebot3_manipulation_hardware tools; do
+for p in turtlebot3_manipulation_bringup turtlebot3_manipulation_description turtlebot3_manipulation_hardware tools yawcomp_localization_kit maps; do
   rsync -n -c -r -i --exclude __pycache__ $p/ $PI:$PI_SRC/$p/                      # 미리 보기: 바뀔 파일
 done
 ```
@@ -87,16 +89,18 @@ grep -n -A2 "footprint:" src/turtlebot3_manipulation_bringup/config/nav2.yaml
 - xacro 출력: team이면 `1.5707963 0.0 0.0 -0.733`, mine이면 `0.0 0.0 0.0 0.0`이 나와야 한다. 그리고 joint3 한계 줄 `lower="-1.08"`이 있어야 한다.
 - footprint는 local·global 둘 다 `[[-0.210,-0.158],[0.100,-0.158],[0.100,0.158],[-0.210,0.158]]`이어야 한다. 옛 판 `[-0.205..0.125, ±0.16]`이면 bringup 패키지가 올라가지 않은 것이다.
 
-Pi의 `~/.bashrc`가 다른 작업 공간을 먼저 불러오는지 본다(우리 Pi는 `~/waffle_mpx`). 그런 셸에서 `source <Pi 작업공간>/install/setup.bash`를 해도, 같은 이름의 옛 패키지가 앞에 온다. 그래서 bringup·Nav2는 아래처럼 **새 tmux 세션에서 `bash -c`로** 띄운다.
+Pi의 `~/.bashrc`가 다른 작업 공간을 먼저 불러오는지 본다(우리 Pi는 `~/waffle_mpx`). 그런 셸에서 `source <Pi 작업공간>/install/setup.bash`를 해도, 같은 이름의 옛 패키지가 앞에 온다. 그래서 bringup·위치 추정은 아래처럼 **새 tmux 세션에서 `bash -c`로** 띄운다.
 
 ## 3. 시작 전 체크리스트
 
-- [ ] **로봇을 미로 시작 자리에 놓고, 자리와 방향을 바닥에 테이프로 표시한다.** B단계에서 Cartographer를 켜는 순간의 로봇 자세가 지도 원점이 된다. `maze.yaml` 좌표도 이 원점을 기준으로 한다. 다시 켤 때 같은 자리에 놓아야 한다.
+- [ ] **경기장 지도가 있는지 본다.** 위치 추정은 미리 저장한 지도 위에서 AMCL로 위치를 잡는다. 지도가 없으면 G-1로 먼저 만든다.
+- [ ] Pi kit 설정 `yawcomp_localization_kit/config/my_robot.env`를 만든다(`config/robot.env` 복사). `MAP`에 지도 YAML, `START_X/Y/YAW`에 출발 자세의 지도 위 좌표를 넣는다(`arena_p3`의 출발 자리는 `0.55 0.55 0`, 동쪽을 봄). `FOOTPRINT` 기본값 `-0.205 0.125 -0.16 0.16`은 옛 nav2 값이라 nav2.yaml의 지금 값과 다르니, 어느 쪽을 쓸지 정해 맞춘다.
+- [ ] **로봇을 `START_X/Y/YAW` 자리에 놓고, 자리와 방향을 바닥에 테이프로 표시한다.** B단계 위치 추정의 초기 위치가 이 자세다. `maze.yaml` 좌표는 그 지도(`MAP`) 좌표다.
 - [ ] 배터리를 확인하고, 팔 앞 0.4 m 안을 비운다. 팔 옆에 한 사람이 대기한다.
 - [ ] 그리퍼가 닫혀 있는지 본다(E·H 단계의 카메라 jaw 마스크는 닫힌 그리퍼 기준이다). bringup은 그리퍼를 켜질 때 위치 그대로 잡는다.
 - [ ] PC 저장소가 최신인지 본다: `git -C <PC 작업공간>/src pull --ff-only`. 새 커밋이 있으면 바뀐 패키지만 빌드한다.
 - [ ] 다른 사람이 같은 도메인을 쓰지 않는지 본다. PC에서 `grep -l "ROS_DOMAIN_ID=<도메인>" /proc/[0-9]*/environ 2>/dev/null`의 출력이 없어야 한다. 같은 Wi-Fi의 다른 로봇·PC가 같은 번호를 쓰면 토픽이 섞인다.
-- [ ] 시계: PC와 Pi 차이가 0.1 s 안이어야 한다(넘으면 Cartographer·Nav2가 실패한다). PC에서 잰다.
+- [ ] 시계: PC와 Pi 차이가 0.1 s 안이어야 한다(넘으면 PC에서 Pi의 TF `map→odom→base_footprint`를 못 쓴다). PC에서 잰다.
   ```bash
   t0=$(date +%s.%N); tp=$(ssh <Pi 사용자>@<Pi 호스트> date +%s.%N); t1=$(date +%s.%N)
   echo "Pi - PC = $(echo "$tp - ($t0 + $t1) / 2" | bc -l) s"
@@ -140,12 +144,12 @@ python3 src/tools/dev/mission_dashboard.py --expect-domain <도메인>
 | 단계 | 하는 일 | 로봇이 움직이나 |
 |---|---|---|
 | A | Pi bringup | **팔이 준비 자세로 감** |
-| B | PC Cartographer | 아니오 |
-| C | Pi Nav2 | 아니오(띄우기만) |
+| B | Pi 위치 추정 | **바퀴가 약 1초 멈춤**(odom TF 끄기) |
+| C | PC RViz로 위치 확인 | 아니오 |
 | D | 하드웨어 감시 H1–H7 | 아니오 |
 | E | `/detect` 단독 시험 | 아니오 |
 | F | 집기·놓기 실행기 단독 시험 | **팔·그리퍼** |
-| G | 미로 지도, `maze.yaml` | 바퀴(지도 만들 때) |
+| G | 지도, `maze.yaml` | 바퀴(지도 만들 때) |
 | H | 미션 1회 | **바퀴·팔 전부** |
 
 A–D는 미션을 띄우기 위한 기본이다. E–F는 미션 없이 부품을 하나씩 본다. G–H가 실제 미션이다.
@@ -172,24 +176,28 @@ tmux attach -t bringup        # 로그 보기. 빠져나올 때는 Ctrl+B, D (Ct
 
 - 끌 때는 반드시 tmux 안에서 Ctrl+C를 누른다. 드라이버가 팔을 접고 토크를 끈다(약 5 s). kill이나 SIGTERM으로 끄면 팔 토크가 남는다.
 
-### B. PC Cartographer
+### B. Pi 위치 추정
 
+로봇을 테이프 자리(`START_X/Y/YAW`)에 두고 Pi에서:
 ```bash
-ros2 launch turtlebot3_manipulation_cartographer cartographer.launch.py start_rviz:=false
+tmux new-session -d -s localize bash -c "source /opt/ros/lyrical/setup.bash && source $PI_WS/install/setup.bash && \
+  export ROS_DOMAIN_ID=$DOMAIN ROS_STATIC_PEERS=$PC_IP && cd $PI_WS/src/yawcomp_localization_kit && \
+  ./run.sh -c config/my_robot.env check && \
+  ./run.sh -c config/my_robot.env localize 2>&1 | tee -ia ~/localize_\$(date +%Y%m%d).log; exec bash"
+tmux attach -t localize        # 로그 보기. 빠져나올 때는 Ctrl+B, D
 ```
-- 이때 지도 원점이 정해진다. **시험이 끝날 때까지 다시 켜지 않는다.** 다시 켜야 하면 로봇을 테이프 자리로 되돌린 뒤 켜고, `maze.yaml` 값을 다시 확인한다.
-- RViz는 따로 띄워 지도가 라이다 모양대로 그려지는지 본다.
+- **처음 3 s 로봇을 건드리지 않는다**(자이로 영점).
+- `check`는 아무것도 바꾸지 않고 패키지·지도·`/odom`·`/scan`·`/imu`를 본다. 실패하면 `localize`는 뜨지 않는다.
+- `localize`는 먼저 바퀴 컨트롤러의 odom TF를 끈다(컨트롤러를 내렸다 올려서 바퀴가 약 1초 멈춘다). 그 뒤 `odom→base_footprint`는 imu_odom(바퀴 거리 + 자이로 회전, 50 Hz), `map→odom`은 AMCL(4 Hz)이 낸다. `/odom` 토픽은 그대로 나온다.
+- 위치 추정은 미션 내내 켜 둔다. 끄면 바퀴 odom TF가 꺼진 채로 남아 `odom→base_footprint`가 없어진다. 다시 켜거나 bringup을 다시 켠다.
+- 알려진 한계(2026-12-10 주행 검증): collision_monitor에는 감속 영역(TTC 1.2 s)만 있고 정지 영역이 없다. `scan_self_filter`가 몸 상자 + 2 cm 안의 점을 지워서 **범퍼에 닿은 장애물은 사라지고 로봇이 밀고 간다.** 이때 미션의 막힘 감지(`/cmd_vel` 0이 2 s)도 걸리지 않는다. LiDAR 높이보다 낮은 장애물은 보이지 않는다.
+- kit은 팀원 로봇에서 아직 돌려 보지 않았다(kit README 5절).
 
-### C. Pi Nav2 — 띄우기만
+### C. PC RViz로 위치 확인 — 움직이지 않음
 
-```bash
-tmux new-session -d -s nav2 bash -c "source /opt/ros/lyrical/setup.bash && source $PI_WS/install/setup.bash && \
-  export ROS_DOMAIN_ID=$DOMAIN ROS_STATIC_PEERS=$PC_IP && \
-  ros2 launch turtlebot3_manipulation_bringup auto_slam.launch.py start_cartographer:=false start_nav2:=true \
-  start_explore:=false max_speed:=0.08 max_turn:=0.4 reverse:=false backup:=false 2>&1 | tee -ia ~/nav2_\$(date +%Y%m%d).log; exec bash"
-```
-- "Managed nodes are active"가 20–45 s 안에 나오면 정상이다(`tmux attach -t nav2`).
-- `backup:=false`는 NavigateToPose 행동 트리에서 BackUp 복구만 뺀다(`slam_navigation.launch.py`). 미션이 직접 부르는 `/backup`·`/spin`·`/drive_on_heading`은 그대로 있다. `reverse:=false`여도 velocity smoother는 `/backup`용 후진 0.05 m/s(`retreat_speed`)를 통과시킨다. 이것은 코드로만 확인했다. H단계에서 후진(RETREAT)이 안 되면 이 값부터 본다.
+- RViz를 띄우고 Fixed Frame을 `map`으로 둔다. `/map`, `/scan_filtered`, 로봇 모형을 켠다.
+- 스캔이 지도 벽에 겹치면 정상이다. 어긋나 있으면 **2D Pose Estimate**로 실제 자리를 찍는다.
+- 경기장이 180° 돌려도 같은 모양이라 AMCL이 반대편 자세에 붙을 수 있다. 로봇 모형이 실물과 같은 쪽을 보는지 눈으로 확인한다. Pi를 다시 켜면 AMCL은 `START_X/Y/YAW`로 돌아간다.
 
 ### D. 하드웨어 감시 H1–H7 — 움직이지 않음
 
@@ -236,10 +244,11 @@ ros2 run logicat_executor ik_executor --ros-args \
 
 ### G. 미로 지도와 `maze.yaml` — 바퀴가 움직인다
 
-1. 지도를 만든다. 둘 중 하나로 한다.
-   - 로봇을 천천히 몰아서 미로 전체를 라이다로 훑는다. 주행 명령 `/cmd_vel`은 TwistStamped다.
-   - H단계를 `maze:=` 없이 돌린다. 그러면 frontier 탐색만으로 지도를 만든다.
-2. RViz에서 좌표를 읽어 `maze.example.yaml` 사본을 채운다: `cp src/logicat_mission/config/maze.example.yaml ~/maze.yaml`.
+1. 지도가 없으면 만든다(B단계 전에, 경기장이 바뀌었을 때만). 위치 추정을 끄고 bringup만 켠 상태에서 한다.
+   - PC에서 `ros2 launch turtlebot3_manipulation_cartographer cartographer.launch.py start_rviz:=false`를 켜고, 로봇을 천천히 몰아서 경기장 전체를 라이다로 훑는다. 주행 명령 `/cmd_vel`은 TwistStamped다.
+   - `ros2 run nav2_map_server map_saver_cli -f <저장소>/maps/<이름>`으로 저장하고 Cartographer를 끈다. Pi `my_robot.env`의 `MAP`을 그 YAML로 바꾼다.
+   - Cartographer를 켠 자리가 지도 원점이다. 그 자리에서 출발하면 `START_X/Y/YAW`는 `0 0 0`이다.
+2. 그 지도 위에서 RViz로 좌표를 읽어 `maze.example.yaml` 사본을 채운다: `cp src/logicat_mission/config/maze.example.yaml ~/maze.yaml`.
    - `viewpoints`: 함까지 가는 길의 스캔 지점 `[x, y, yaw_deg, …]`. 마지막 지점은 함이 보이는 자리다.
    - `bin_poses`: 함 3개의 대략 중심과 놓을 때 바라볼 방향 `[x, y, yaw_deg] × 3`.
    - `home_pose`(선택): 없으면 미션 시작 자세를 쓴다.
@@ -297,6 +306,6 @@ ros2 topic echo /mission/state --field state_line           # 상태 보기
 
 ## 8. 끝낼 때
 
-1. PC 미션(Ctrl+C) → Pi Nav2(`tmux attach -t nav2`, Ctrl+C) → Pi bringup(`tmux attach -t bringup`, Ctrl+C, 팔이 접히는지 본다) → PC Cartographer(Ctrl+C) 순서로 끈다.
+1. PC 미션(Ctrl+C) → Pi 위치 추정(`tmux attach -t localize`, Ctrl+C) → Pi bringup(`tmux attach -t bringup`, Ctrl+C, 팔이 접히는지 본다) 순서로 끈다.
 2. Pi OS 종료는 sudo 암호가 필요하므로 사람이 직접 한다.
 3. 결과와 잰 값을 기록하고, 저장소에 넣을 값은 작업 브랜치에 커밋한다(main 직접 커밋 금지).
