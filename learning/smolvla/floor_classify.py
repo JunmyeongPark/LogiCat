@@ -51,11 +51,11 @@ def square_crop(color_bgr, bbox, margin, size):
 
 
 def hide_occluders(color_bgr, objs, i):
-    """Gray out other objects that are nearer to the camera than object i (their image hull), so a can standing in
-    front of a carton does not end up in the carton's crop."""
+    """Gray out the other objects (their image hull) in object i's crop: one standing in front of it, and one touching
+    it side by side (a lying carton beside a red can was read as a can 0.6 from its crop, 2026-12-10)."""
     out = color_bgr
     for j, o in enumerate(objs):
-        if j != i and o["xyz"][2] < objs[i]["xyz"][2] - 0.01:
+        if j != i:
             if out is color_bgr:
                 out = color_bgr.copy()
             cv2.fillConvexPoly(out, o["hull"], (128, 128, 128))
