@@ -198,6 +198,10 @@ def enter_pressed():
 # clear class. Partial ones (cut by the image edge or the gripper mask) get a short length and a crop of a fragment,
 # e.g. a lying PET bottle half under the closed jaw read as "carton 0.56, 79 mm long" (2026-12-10).
 DETECT_MIN_PROB = 0.6
+# A partial object is still a target when the class is clear and the fitted size fits it: a standing can in front,
+# half behind the closed jaw, read "can 0.98, d44 x 133 mm" and a second look (camera down) put it in the jaw's depth
+# shadow, where it was not found at all (2026-12-10). The half-hidden PET bottle read "carton 0.56, 79 mm": still out.
+PARTIAL_OK_PROB = 0.9
 # fitted size per class (mm): long side min..max, short side max, middle side max. From the 2026-12-10 detections
 # (prob >= 0.6): can 105-133 x 44-59 x 21-50, bottle 138-178 x 44-60 x 44-60, carton 74-128 x 36-56 x 24-53, plus
 # margin. Rejects scraps at the jaw edge (a "carton" 47-50 mm long) and the arena's wall boxes: 205 x 205 x 70 mm
@@ -337,12 +341,12 @@ def detect_target(fc, rx, cp, q4, save_dir, k, scan=None, look=None, max_looks=2
             p = float(res["probs"][i][fc.classes.index(cls)])
             base = cp.to_base(list(q4), [o["xyz"]])[0]
             wall = lidar_reject(scan() if scan else None, base)
-            if o["touches_edge"]:
+            dp = detected_pose(o["shape"])
+            if o["touches_edge"] and not (p >= PARTIAL_OK_PROB and dp is not None and not size_reject(cls, o["shape"])):
                 if not wall and math.hypot(base[0] - arm_ik.J1_X, base[1]) <= LOOK_MAX_RANGE:
                     partials.append((p, i, base, look_for(o)))
                 print(f"  [{i}] skipped: partial (cut by the image edge or the gripper mask)", flush=True)
                 continue
-            dp = detected_pose(o["shape"])
             if dp is None or p < DETECT_MIN_PROB:
                 continue
             why = size_reject(cls, o["shape"]) or wall
