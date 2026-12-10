@@ -43,7 +43,7 @@ export ROS_DOMAIN_ID=<로봇 도메인> RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CY
 
 1. **통신.** PC에서 `ros2 topic pub /net_check std_msgs/msg/String "{data: pc}" -r 1`을 켜고, Pi에서 `ros2 topic echo /net_check --once`로 받는지 본다. 반대 방향도 확인한다. 연결이 안 되면 `echo --once`가 오류 없이 멈춰 있기만 한다.
 2. **시계.** Pi에서 `chronyc sources`를 보면 PC 줄 앞이 `^*`여야 한다. `chronyc tracking | grep "System time"`은 **0.1 s 이내**여야 하고, 정상이면 수 ms다.
-3. **대역폭**(카메라를 쓸 때만). PC에서 `iperf3 -s`, Pi에서 `iperf3 -c <PC IP>`. 카메라 color + depth는 약 27 Mbit/s다(6-8).
+3. **(선택) 대역폭**(카메라를 쓸 때만). PC에서 `iperf3 -s`, Pi에서 `iperf3 -c <PC IP>`. 카메라 color + depth는 약 27 Mbit/s다(6-8).
 4. **지연.** bringup 뒤 PC에서 `/odom` 같은 50 Hz 토픽의 나이(지금 시각 − header 시각)와 수신 Hz를 본다.
 
 ## 5. 우리 로봇 값 (예시, `robot:=mine`)
@@ -161,7 +161,7 @@ Host pi
 
 **설정 방법.** PC와 Pi를 같은 Wi-Fi에 붙이고, cyclone `NetworkInterface`를 Wi-Fi 인터페이스로 둔다.
 
-### 6-8. 카메라 대역폭과 주행
+### 6-8. 카메라 대역폭과 주행 (선택)
 
 **이유.** Pi 카메라 color + depth(JPEG)는 약 27 Mbit/s다. Pi → PC 대역폭은 시간대에 따라 26–72 Mbit/s로 오갔다. 카메라가 업링크를 채우면 `/scan`, `/odom`, `/imu`도 큐에 밀려 늦게 온다. 그러면 PC에서 돌리는 위치 추정과 주행 제어가 흔들린다.
 
