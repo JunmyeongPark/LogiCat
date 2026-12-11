@@ -1251,6 +1251,8 @@ def mission_overrides(spec, path):
         del o['planning_master']['ros__parameters']['search']
     if spec.get('bin_check_distance'):   # --bin-check-distance: try another tag reading distance
         o['planning_master']['ros__parameters']['target_planner']['bin_check_distance'] = float(spec['bin_check_distance'])
+    if spec.get('no_route'):   # --no-route: no viewpoints, as config/mission.yaml (the robot heads for the bins first)
+        del o['planning_master']['ros__parameters']['target_planner']['viewpoints']
     if spec.get('no_turn_room'):   # --no-turn-room: the old behaviour, to compare
         o['planning_master']['ros__parameters']['turn_clearance'] = {'enabled': False}
     if spec.get('no_approach_turn'):   # --no-approach-turn: approach variants as given, to compare
@@ -1392,6 +1394,8 @@ def main():
     ap.add_argument('--why-tags', action='store_true', help='print why a bin tag within 0.8 m was not read')
     ap.add_argument('--bin-check-distance', type=float, default=None,
                     help='override target_planner.bin_check_distance [m] (default: mission.yaml)')
+    ap.add_argument('--no-route', action='store_true',
+                    help='no route viewpoints, as config/mission.yaml: straight to the bins first, then the objects')
     ap.add_argument('--no-turn-room', action='store_true',
                     help='turn_clearance.enabled false: plan without making room to turn first (to compare)')
     ap.add_argument('--no-approach-turn', action='store_true',
@@ -1401,7 +1405,7 @@ def main():
     a = ap.parse_args()
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
-    opts = dict(external=a.external, why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room,
+    opts = dict(external=a.external, why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room, no_route=a.no_route,
                 no_approach_turn=a.no_approach_turn, param=a.param)
     if a.scenario == 'p3_random':
         import random
