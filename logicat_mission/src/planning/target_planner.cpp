@@ -27,6 +27,9 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   reach_x_ = node_.declare_parameter("target_planner.reach_x", reach_x_);
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
   infer_last_bin_ = node_.declare_parameter("target_planner.infer_last_bin", infer_last_bin_);
+  for (const auto i : node_.declare_parameter("target_planner.bin_read", std::vector<int64_t>{})) {
+    bin_read_.insert(static_cast<int32_t>(i));
+  }
   unknown_objects_block_ = node_.declare_parameter("target_planner.unknown_objects_block", unknown_objects_block_);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", merge_distance_);
   obstacle_radius_ = node_.declare_parameter("target_planner.obstacle_radius", obstacle_radius_);
@@ -294,19 +297,18 @@ bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
     RCLCPP_INFO(node_.get_logger(), "bin %d: tag %d -> %s at (%.2f, %.2f)", best, tag_id, cls.c_str(), tag.x,
       tag.y);
   }
-  // Read standing at its bin-front waypoint (normal or retry distance): placing goes back to that waypoint, as
-  // planned (facing the bin), not to wherever the tag happened to be read on the way (2026-12-11: read while driving
-  // up at -22 deg, and placing stood there askew).
-  if (const auto r = robot_.pose(); r && !tag_waypoint_.count(best)) {
-    for (const double dist : {bin_check_distance_, bin_check_distance_ + bin_check_retry_extra_}) {
-      const Pose2D w{bx0 - dist * std::cos(byaw), by0 - dist * std::sin(byaw), byaw};
-      if (std::hypot(w.x - r->x, w.y - r->y) < 0.08 && std::abs(std::remainder(w.yaw - r->yaw, 2.0 * M_PI)) < 0.2) {
-        tag_waypoint_[best] = w;
-        RCLCPP_INFO(node_.get_logger(), "bin %d: tag read at its waypoint (%.2f, %.2f, %.0f deg), placing comes back "
-          "here", best, w.x, w.y, w.yaw * 180.0 / M_PI);
-        break;
-      }
-    }
+  // Bins stand up to about one bin width off their configured place (user 2026-12-11). The tag gives where this
+  // one really is: its front waypoint (where placing goes) is taken from the tag, at bin_check_distance, facing the
+  // configured direction, and the offset is kept for a bin that is only inferred.
+  if (fresh) {
+    bin_offset_[best] = {tag.x - bx0, tag.y - by0};
+  }
+  tag_waypoint_[best] = Pose2D{tag.x - bin_check_distance_ * std::cos(byaw),
+    tag.y - bin_check_distance_ * std::sin(byaw), byaw};
+  if (fresh) {
+    const auto & w = tag_waypoint_[best];
+    RCLCPP_INFO(node_.get_logger(), "bin %d: %.2f m off its configured place, placing goes to (%.2f, %.2f, %.0f deg)",
+      best, std::hypot(tag.x - bx0, tag.y - by0), w.x, w.y, w.yaw * 180.0 / M_PI);
   }
   infer_last_bin();
   return true;
@@ -345,6 +347,16 @@ bool TargetPlanner::infer_from_other_two(const char * why)
     }
   }
   if (unknown_count == 1 && left.size() == 1) {
+    // never seen: move it by the mean offset of the bins read (they tend to shift together)
+    if (!bin_offset_.empty() && !bin_offset_.count(unknown)) {
+      double dx = 0.0, dy = 0.0;
+      for (const auto & [i, o] : bin_offset_) {dx += o.first; dy += o.second;}
+      dx /= bin_offset_.size();
+      dy /= bin_offset_.size();
+      bins_[unknown].pose.pose.position.x += dx;
+      bins_[unknown].pose.pose.position.y += dy;
+      bin_offset_[unknown] = {dx, dy};
+    }
     bins_[unknown].bin_class = *left.begin();
     bins_[unknown].source = RecycleBin::SOURCE_TAG;
     RCLCPP_INFO(node_.get_logger(), "bin %d: %s %s", unknown, bins_[unknown].bin_class.c_str(), why);
@@ -739,7 +751,9 @@ Task TargetPlanner::bin_check_task() const
     double best = std::numeric_limits<double>::max();
     for (size_t i = 0; i < bins_.size(); ++i) {
       const int32_t id = static_cast<int32_t>(i);
-      if (!bin_valid_[i] || !bins_[i].bin_class.empty() || (round == 0 && checked_bins_.count(id))) {
+      if (!bin_valid_[i] || !bins_[i].bin_class.empty() || (round == 0 && checked_bins_.count(id)) ||
+        (!bin_read_.empty() && !bin_read_.count(id)))
+      {
         continue;
       }
       const double yaw = yaw_of(bins_[i].pose.pose.orientation);

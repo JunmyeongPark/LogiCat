@@ -33,14 +33,21 @@ esac
 scp -q -o HostKeyAlias=pa01.local -o BatchMode=yes \
   "$HERE/ser_bridge.py" "$HERE/wrist_cam_mjpeg.py" "$HERE/wrist_cam_throttle.py" "pa01@$PI:/tmp/" 2>/dev/null || true
 $SSH "mkdir -p ~/logicat_vla && mv /tmp/ser_bridge.py /tmp/wrist_cam_mjpeg.py /tmp/wrist_cam_throttle.py ~/logicat_vla/"
+# C++ ser_bridge (logicat_pi_tools): built on the Pi in ~/logicat_vla/ws; ser_bridge.py is used if the build fails.
+$SSH "mkdir -p ~/logicat_vla/ws/src"
+rsync -a --delete -e "ssh -o HostKeyAlias=pa01.local -o BatchMode=yes" "$HERE/../logicat_pi_tools/" "pa01@$PI:logicat_vla/ws/src/logicat_pi_tools/"
+$SSH "source /opt/ros/*/setup.bash && cd ~/logicat_vla/ws && colcon build --packages-select logicat_pi_tools >build.log 2>&1" \
+  || echo "pa01: logicat_pi_tools build failed (~/logicat_vla/ws/build.log): using the Python tools"
 $SSH bash -s <<REMOTE
 E='export ROS_DOMAIN_ID=42 ROS_DISCOVERY_SERVER=$DS:11811; source /opt/ros/*/setup.bash'
 T=~/logicat_vla
+B=~/logicat_vla/ws/install/logicat_pi_tools/lib/logicat_pi_tools
 tmux has-session -t vla 2>/dev/null || tmux new-session -d -s vla -n bridge
 win() { tmux list-windows -t vla -F '#W' | grep -qx "\$1"; }
 if ! win bridge; then tmux new-window -d -t vla -n bridge; fi
 if ! tmux capture-pane -p -t vla:bridge | grep -q "on tcp 5555"; then
-  tmux send-keys -t vla:bridge "python3 \$T/ser_bridge.py /dev/ttyACM0 1000000 5555" Enter
+  if [ -x \$B/ser_bridge ]; then tmux send-keys -t vla:bridge "\$B/ser_bridge /dev/ttyACM0 1000000 5555" Enter
+  else tmux send-keys -t vla:bridge "python3 \$T/ser_bridge.py /dev/ttyACM0 1000000 5555" Enter; fi
 fi
 if ! win lidar; then
   tmux new-window -d -t vla -n lidar
@@ -52,10 +59,14 @@ win cam || tmux new-window -d -t vla -n cam
 win mjpeg || tmux new-window -d -t vla -n mjpeg
 tmux send-keys -t vla:cam "\$E; ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=wrist_d435 align_depth.enable:=true enable_depth:=true rgb_camera.color_profile:=640,480,$fps depth_module.depth_profile:=640,480,15 $extra" Enter
 sleep 10
-tmux send-keys -t vla:mjpeg "\$E; python3 \$T/wrist_cam_mjpeg.py --no-crosshair --quality 90 $mj --topic /camera/wrist_d435/color/image_raw" Enter
+# One JPEG encode per frame on the Pi: the driver encodes at q90 (as the dataset), mjpeg serves those bytes as they
+# are and the throttle relays the same messages (before 2026-12-11 mjpeg re-encoded the raw frames a second time).
+MJ="python3 \$T/wrist_cam_mjpeg.py --no-crosshair $mj --topic /camera/wrist_d435/color/image_raw/compressed"
+tmux send-keys -t vla:mjpeg "\$E; ros2 param set /camera/wrist_d435 camera.wrist_d435.color.image_raw.compressed.jpeg_quality 90; \$MJ" Enter
 if [ $relay = 1 ]; then
   tmux new-window -d -t vla -n throttle
-  tmux send-keys -t vla:throttle "\$E; python3 \$T/wrist_cam_throttle.py --hz 10" Enter
+  TH="python3 \$T/wrist_cam_throttle.py --hz 10"
+  tmux send-keys -t vla:throttle "\$E; \$TH" Enter
 fi
 REMOTE
 mkdir -p "$STATE"; echo "$mode" > "$STATE/cam_mode"; echo "$ns" > "$STATE/wrist_ns"

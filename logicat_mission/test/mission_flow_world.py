@@ -1233,7 +1233,7 @@ class World(Node):
 
 def mission_overrides(spec, path):
     vp = [v for x, y, a in spec['route'] for v in (float(x), float(y), float(a))]
-    bins = [v for b in spec.get('bins', BINS) for v in (b[2] + 0.06, b[3] - 0.05, b[4])]   # approximate, 8 cm off
+    bins = [v for b in spec.get('bins_config', spec.get('bins', BINS)) for v in (b[2] + 0.06, b[3] - 0.05, b[4])]   # approximate, 8 cm off
     bins_ = sorted(spec.get('bins', BINS), key=lambda b: b[1])   # tag table by id (30 can, 31 plastic, 32 paper), not by slot
     o = {
         'hardware_state_machine': {'ros__parameters': {
@@ -1394,6 +1394,8 @@ def main():
     ap.add_argument('--why-tags', action='store_true', help='print why a bin tag within 0.8 m was not read')
     ap.add_argument('--bin-check-distance', type=float, default=None,
                     help='override target_planner.bin_check_distance [m] (default: mission.yaml)')
+    ap.add_argument('--bin-jitter', type=float, default=0.0,
+                    help='p3_random: move each bin up to this far along the wall (m); the mission keeps the configured places')
     ap.add_argument('--no-route', action='store_true',
                     help='no route viewpoints, as config/mission.yaml: straight to the bins first, then the objects')
     ap.add_argument('--no-turn-room', action='store_true',
@@ -1410,7 +1412,14 @@ def main():
     if a.scenario == 'p3_random':
         import random
         seed = a.seed if a.seed is not None else random.randrange(10000)
-        results = [run('p3_random', a.timeout, env, dict(_p3_random(seed), **opts), a.hold)]
+        spec = _p3_random(seed)
+        if a.bin_jitter > 0:   # bins moved along the wall; the mission keeps the configured places (bins_config)
+            rng = random.Random(seed + 1)
+            spec['bins_config'] = spec['bins']
+            spec['bins'] = [(b[0], b[1], b[2], b[3] + rng.uniform(-a.bin_jitter, a.bin_jitter), *b[4:]) for b in spec['bins']]
+            print('  bins moved along the wall by ' + ', '.join('%+.2f' % (n[3] - o[3]) for n, o in
+                                                              zip(spec['bins'], spec['bins_config'])) + ' m')
+        results = [run('p3_random', a.timeout, env, dict(spec, **opts), a.hold)]
     else:
         names = list(DEFAULT) if a.scenario == 'all' else [a.scenario]
         results = [run(n, a.timeout, env, dict(WORLDS[n], **opts), a.hold) for n in names]

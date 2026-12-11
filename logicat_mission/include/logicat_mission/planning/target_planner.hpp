@@ -179,6 +179,7 @@ private:
   double reach_x_{0.16};
   bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
                                        // bases and box edges recorded as unknown closed every path)
+  std::set<int32_t> bin_read_;   // bins whose tag is read (indices of bin_poses); empty: all. The rest is inferred
   bool infer_last_bin_{true};   // false: the third bin also has to show its tag (mission order 2026-12-10)
   double bin_distance_{0.25};
   double merge_distance_{0.05};
@@ -186,6 +187,7 @@ private:
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
   double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
+  std::map<int32_t, std::pair<double, double>> bin_offset_;  // per bin: tag minus configured place (x, y)
   std::map<int32_t, Pose2D> tag_waypoint_;  // per bin: where the robot stood when it read the tag (place goal)
   std::set<int32_t> checked_bins_;
   double bin_check_retry_extra_{0.10};   // m farther from the bin on the F30 retry look (S17, L10)

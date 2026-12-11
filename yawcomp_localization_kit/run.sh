@@ -36,13 +36,35 @@ if [ -n "${WS_SETUP:-}" ] && [ -f "${WS_SETUP/#\~/$HOME}" ]; then source "${WS_S
 set -u
 command -v ros2 >/dev/null 2>&1 || die "ros2 not found: source your ROS 2 setup.bash first"
 
-topic_alive() {  # topic, seconds
-  timeout "$2" ros2 topic echo --once "$1" --field header.stamp >/dev/null 2>&1
+# C++ helpers of logicat_localization (IMPL=cpp, default): one process each instead of the Python ros2 CLI, which
+# takes ~4 s per call on a Pi 4. Found through AMENT_PREFIX_PATH (no `ros2 pkg prefix` call).
+LOC_BIN=""
+if [ "${IMPL:-cpp}" = "cpp" ]; then
+  IFS=: read -ra _prefixes <<< "${AMENT_PREFIX_PATH:-}"
+  for _p in "${_prefixes[@]}"; do
+    [ -x "$_p/lib/logicat_localization/start_pose_fit" ] && { LOC_BIN="$_p/lib/logicat_localization"; break; }
+  done
+fi
+topics_alive() {  # seconds topic... : one line per topic, status 0 when all delivered
+  if [ -n "$LOC_BIN" ]; then "$LOC_BIN/wait_topics" --timeout "$1" "${@:2}"; return; fi
+  local t bad=0
+  for t in "${@:2}"; do
+    if timeout "$1" ros2 topic echo --once "$t" --field header.stamp >/dev/null 2>&1; then echo "$t ok"
+    else echo "$t no data"; bad=1; fi
+  done
+  return $bad
 }
 odom_tf_on() {  # is the wheel controller publishing odom -> base_footprint?
+  if [ -n "$LOC_BIN" ]; then "$LOC_BIN/odom_tf_off" --check "$CTRL" 2>/dev/null; return; fi
   local v
   v=$(timeout 8 ros2 param get "/$CTRL" enable_odom_tf 2>/dev/null | awk '{print $NF}')
   [ "$v" = "True" ] || [ "$v" = "true" ]
+}
+odom_tf_off() {
+  if [ -n "$LOC_BIN" ]; then "$LOC_BIN/odom_tf_off" "$CTRL"; else "$KIT/scripts/odom_tf_off.sh" "$CTRL"; fi
+}
+start_pose_fit() {
+  if [ -n "$LOC_BIN" ]; then "$LOC_BIN/start_pose_fit" "$@"; else python3 "$KIT/tools/start_pose_fit.py" "$@"; fi
 }
 
 case "$CMD" in
@@ -60,9 +82,9 @@ case "$CMD" in
     if [ -z "$MAP_ABS" ]; then warn "MAP is not set in the settings file"; ok=0
     elif [ -f "$MAP_ABS" ]; then say "map: $MAP_ABS"
     else warn "map not found: $MAP_ABS"; ok=0; fi
-    for t in /odom "${SCAN_TOPIC:-/scan}" "${IMU_TOPIC:-/imu}"; do
-      if topic_alive "$t" 5; then say "topic $t: ok"; else warn "topic $t: no data (robot up? right topic name?)"; ok=0; fi
-    done
+    while read -r t st; do
+      if [ "$st" = ok ]; then say "topic $t: ok"; else warn "topic $t: no data (robot up? right topic name?)"; ok=0; fi
+    done < <(topics_alive 5 /odom "${SCAN_TOPIC:-/scan}" "${IMU_TOPIC:-/imu}")
     if odom_tf_on; then
       if [ "${ODOM_TF_OFF:-auto}" = "auto" ]; then say "wheel odom TF is on: localize will turn it off (ODOM_TF_OFF=auto)"
       else warn "wheel odom TF is on and ODOM_TF_OFF=no"; ok=0; fi
@@ -73,7 +95,7 @@ case "$CMD" in
     ;;
 
   odom-tf-off)
-    "$KIT/scripts/odom_tf_off.sh" "$CTRL"
+    odom_tf_off
     ;;
 
   localize)
@@ -82,7 +104,7 @@ case "$CMD" in
     # before imu_odom starts: restarting the wheel controller resets its odometry
     if odom_tf_on; then
       [ "${ODOM_TF_OFF:-auto}" = "auto" ] || die "the wheel controller still publishes odom -> base_footprint (set ODOM_TF_OFF=auto)"
-      "$KIT/scripts/odom_tf_off.sh" "$CTRL" || die "could not turn off the wheel odom TF"
+      odom_tf_off || die "could not turn off the wheel odom TF"
     fi
     say "keep the robot still for 3 s (gyro zero)"
     LAUNCH_ARGS=("map:=$MAP_ABS" \
@@ -95,10 +117,10 @@ case "$CMD" in
       ros2 launch "$KIT/launch/localization.launch.py" "${LAUNCH_ARGS[@]}" &
       LAUNCH_PID=$!
       trap 'kill -INT $LAUNCH_PID 2>/dev/null; wait $LAUNCH_PID; exit 0' INT TERM
-      sleep "${START_FIT_DELAY:-8}"
+      # no fixed delay (was 8 s): start_pose_fit itself waits for /map, the scan and AMCL's TF
       say "start pose from the scan (START_FIT=1)"
       # only around the start (the start zone): the mirror pose of a symmetric arena is never taken
-      python3 "$KIT/tools/start_pose_fit.py" "--near=${START_X:-0},${START_Y:-0},${START_RADIUS:-0.7}" || \
+      start_pose_fit --wait=40 "--near=${START_X:-0},${START_Y:-0},${START_RADIUS:-0.7}" || \
         warn "start pose not set: ./run.sh start-pose --pick=N (or --near=X,Y), or RViz 2D Pose Estimate"
       wait $LAUNCH_PID
       exit $?
@@ -112,7 +134,7 @@ case "$CMD" in
 
   start-pose)
     shift
-    exec python3 "$KIT/tools/start_pose_fit.py" "$@"
+    start_pose_fit "$@"
     ;;
 
   help|-h|--help|*)
