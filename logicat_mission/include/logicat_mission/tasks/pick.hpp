@@ -11,6 +11,7 @@
 #include <string>
 
 #include "logicat_interfaces/action/detect.hpp"
+#include "logicat_mission/tasks/floor_geometry.hpp"
 #include "logicat_mission/planning/action_call.hpp"
 #include "logicat_mission/planning/planning_io.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
@@ -58,6 +59,7 @@ private:
   double still_timeout_{0.0};   // s, 0 = wait as long as it takes (no timeouts for now)
   double settle_{0.5};
   int frames_{0};
+  PlaneLimits plane_limits_;
   double observe_joint1_{0.0};
   double grasp_height_ratio_{0.7};
 

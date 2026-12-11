@@ -15,7 +15,9 @@
 
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "logicat_interfaces/msg/arm_status.hpp"
+#include "logicat_interfaces/msg/floor_object_array.hpp"
 #include "logicat_interfaces/msg/mission_event.hpp"
+#include "logicat_interfaces/msg/recycle_bin_array.hpp"
 #include "logicat_interfaces/msg/track_status.hpp"
 #include "logicat_mission/planning/obstacle_grid.hpp"
 #include "logicat_mission/planning/planning_io.hpp"
@@ -85,6 +87,11 @@ private:
   void start_recovery(uint64_t request_id);
   // PATH_PLANNING entry: no recorded floor object within the turning circle before the plan (turn_clearance.hpp).
   // Drives straight first and then runs `next`, or asks the state machine to put the held object down (X4).
+  // Issue #29: before the base moves (PATH_PLANNING: room to turn, unstick, then tracking) the arm has to be in its
+  // travel pose (carry when holding, else drive); after a failed pick it stays above the object otherwise.
+  void arm_to_travel_pose(uint64_t id, std::function<void()> next);
+  double arm_travel_tolerance_{0.10};   // rad, any joint farther from the travel pose: move the arm first
+  bool precise_bin_view_{false};        // path_tracker.precise_bin_view: bin-front views end like an approach (issue #28)
   void make_room_to_turn(uint64_t request_id, std::function<void()> next);
   // The plan was refused at its start (the first turn sweeps a wall or a box where the robot stands): drive straight
   // to where it can turn and plan the same goal again (turn_room_on_map). False: pass the result on as it is.
@@ -98,8 +105,14 @@ private:
   void check_deadline();
   void watch_grip();
   void cancel_all();
+  // A behaviour without a transition row of its own (straight move before replanning, goal moved for the turn, ...):
+  // logs the text and puts it on /mission/events with from_state == to_state and the reason "act/<key>: <text>",
+  // so tools count it by key instead of by the log text (tools/dev/mission_dashboard.py BEHAVIOURS).
+  void report_action(const char * key, bool warn, const char * format, ...) __attribute__((format(printf, 4, 5)));
   std::string state_line() const;
   void publish_state(bool force);
+  // /mission/objects and /mission/bins (team request 2026-12-10): the target planner's lists, sent when they change.
+  void publish_lists(bool force);
 
   ObstacleGrid grid_;
   std::unique_ptr<RobotState> robot_;
@@ -181,6 +194,10 @@ private:
   rclcpp::Subscription<HwState>::SharedPtr hw_sub_;
   rclcpp::Publisher<MissionState>::SharedPtr state_pub_;
   rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
+  rclcpp::Publisher<logicat_interfaces::msg::FloorObjectArray>::SharedPtr objects_pub_;
+  rclcpp::Publisher<logicat_interfaces::msg::RecycleBinArray>::SharedPtr bins_pub_;
+  logicat_interfaces::msg::FloorObjectArray last_objects_;   // as last sent, header stamp zeroed (change check)
+  logicat_interfaces::msg::RecycleBinArray last_bins_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
   // Detection while driving (docs/mission-flow.md): Detect at drive_detect_rate in PATH_TRACKING (NORMAL mode),

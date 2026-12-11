@@ -88,6 +88,11 @@ public:
 
   std::optional<FloorObject> object(int32_t id) const;
   std::optional<RecycleBin> bin(int32_t index) const;
+  // /mission/objects, /mission/bins (dashboards, team request 2026-12-10): every record as it is now, bins in index
+  // order with their bin-front look done or not.
+  std::vector<FloorObject> all_objects() const;
+  const std::vector<RecycleBin> & all_bins() const {return bins_;}
+  std::vector<bool> bins_checked() const;
   int32_t held_object() const {return held_;}
   // Recorded objects lying on the floor where they were seen (not lost, picked, placed or held): the ones a turn on
   // the spot could sweep (turn_clearance.hpp).
@@ -127,6 +132,7 @@ public:
   Task bin_check_task() const override;
   void mark_bin_checked(int32_t bin_index) override {checked_bins_.insert(bin_index);}
   void retry_bin_checks() override;
+  bool infer_missing_bin() override;
   bool recheck_bin(int32_t bin_index) override;
   bool all_objects_found() const override;
   Task on_route_object_task() const override;
@@ -148,6 +154,7 @@ private:
   double distance_to_robot(double x, double y) const;
   double variant(uint8_t attempt) const;
   void infer_last_bin();
+  bool infer_from_other_two(const char * why);
   void found_again(int32_t object_id);   // a lost object has a fresh position: not lost any more
 
   rclcpp::Node & node_;
@@ -166,6 +173,9 @@ private:
   int32_t held_{-1};
   int32_t active_{-1};
   double reach_x_{0.16};
+  bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
+                                       // bases and box edges recorded as unknown closed every path)
+  bool infer_last_bin_{true};   // false: the third bin also has to show its tag (mission order 2026-12-10)
   double bin_distance_{0.25};
   double merge_distance_{0.05};
   double obstacle_radius_{0.05};

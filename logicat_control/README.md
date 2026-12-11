@@ -13,7 +13,7 @@
 | `longitudinal_controller.py` | 모드별 속도(NORMAL 0.20, APPROACH 0.04, REVERSE 0.05, STRAIGHT 0.10/0.05, SPIN 0.6 rad/s), 끝 0.40 m 앞 감속, 바퀴 한계 0.23 m/s(v·ω 같이 축소), 가속 제한(3.0 m/s², 3.5 rad/s², 0 = 끔) |
 | `goal_checker.py` | 도착: NORMAL 0.25 m → 방향 0.25 rad, APPROACH·`precise_end` 0.02 m → 0.05 rad, REVERSE 0.02 m. 마지막 점을 지나쳐도 도착 |
 | `progress_checker.py` | 옆 오차 > 0.20 m → 106. 진행 없음(105)·시간 예산(107)은 만들어 두고 끔(0) |
-| `arm_controller.py` | ArmGoal: POSE(drive/observe/carry/bin_look, joint1 지정), PICK·PLACE(`ik_executor` 순서와 F20/F21/F22/F30/F90 그대로), GRIP. `arm.pick_method: ik / vla` (vla는 아직 F90) |
+| `arm_controller.py` | ArmGoal: POSE(drive/observe/carry/bin_look, joint1 지정), PICK·PLACE(`ik_executor` 순서와 F20/F21/F22/F30/F90 그대로), GRIP. `arm.pick_method: ik / vla / dwell` (vla는 아직 F90. dwell은 팔을 안 뻗고 그리퍼만 `dwell_hold`(0.010, 쥠으로 읽힘)로 닫았다가 성공, 놓기는 그 자리에서 열고 닫음: 상태기계 시험용) |
 | `gripper_controller.py` | 열기·닫기 궤적, 잡음 판정(`gripper_left_joint` > grip_closed + empty_margin) |
 | `arm_ik.py` | `logicat_executor/arm_ik.py` 그대로 복사 (IK, pick/place 경유점) |
 | `robot_state.py` | master가 채우는 데이터: 위치(TF)와 관절 값 |

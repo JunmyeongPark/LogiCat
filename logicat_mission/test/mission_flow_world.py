@@ -197,6 +197,7 @@ def _p3(seed, objects=None, box=(0.205, 0.07), box_h=0.205, tags=(0, 1, 2), mate
 WORLDS['p3'] = _p3('p3')
 WORLDS['p3_dynamic'] = dict(_p3('p3_dynamic'), dynamic='ahead')   # a box appears across the path while driving (K14)
 WORLDS['p3_miss'] = dict(_p3('p3_miss'), miss=True)              # the first grasp of each object misses (C8)
+WORLDS['p3_miss_all'] = dict(_p3('p3_miss_all'), miss='all', expect_placed=2)      # every grasp of the can misses: C9, on (issue #29)
 # the bottle in the north-west corner behind I2: not seen from the start or the route, found by exploring (E1)
 WORLDS['p3_hidden'] = _p3('p3_hidden', [('can', 0.80, 0.95, 0.13), ('bottle', 0.35, 1.75, 0.18),
                                          ('carton', 1.35, 0.79, 0.12)])
@@ -286,6 +287,7 @@ class World(Node):
         self.walls = list(spec['walls'])
         self.dynamic = None              # (x0, y0, x1, y1) once the box has appeared (LiDAR sees it, map does not)
         self.held, self.bumped, self.missed = None, set(), set()
+        self.arm_out = 0                 # drive steps with the arm off its travel pose (issue #29)
         self.grid = None                 # last /planning_grid (camera layer = recorded floor objects)
         self.track_job = None            # TrackGoal being played (control's part)
         self.arm_job = None              # ArmGoal being played
@@ -295,7 +297,7 @@ class World(Node):
         self.follow_goal = 0
         self.drives = 0
         self.motion = 'idle'   # WORLD_DEBUG: what moves the robot now
-        self.events, self.mission, self.hw = [], None, None
+        self.events, self.actions, self.mission, self.hw = [], [], None, None
         self.virtual = None              # --external: last /virtual_detect/world
         cb = ReentrantCallbackGroup()
         w, h = spec.get('size', (2.0, 2.3))
@@ -692,6 +694,7 @@ class World(Node):
 
     # ---- driving ---------------------------------------------------------------------------------------------
     def check_bumps(self):
+        self.check_arm_out()
         x, y, yaw = self.pose
         c, s = math.cos(yaw), math.sin(yaw)
         for k, o in self.objects.items():
@@ -706,6 +709,18 @@ class World(Node):
                 if os.environ.get('WORLD_DEBUG'):
                     print(f'  .. robot ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg), v {self.twist[0]:.2f} '
                           f'w {self.twist[1]:.2f}, {self.motion}; object at {fx:+.2f} ahead, {fy:+.2f} left', flush=True)
+
+    def check_arm_out(self):
+        """Issue #29: the base moves while the arm is off the drive pose (empty) / carry pose (holding)."""
+        v, w = self.twist
+        if abs(v) < 0.01 and abs(w) < 0.05:
+            return
+        want = self.arm_pose('carry' if self.held else 'drive')
+        off = max(abs(self.joints[n] - q) for n, q in zip(('joint1', 'joint2', 'joint3', 'joint4'), want))
+        if off > 0.10:
+            if self.arm_out == 0:
+                print(f'  !! driving with the arm {off:.2f} rad off its travel pose (issue #29)', flush=True)
+            self.arm_out += 1
 
     def recorded(self, o):
         return self.grid_value(o['x'], o['y']) == 100 and not self.occupied(o['x'], o['y'], lidar=False)
@@ -1144,7 +1159,7 @@ class World(Node):
             res.fault = FaultCode(code='F20', detail='cannot reach the grasp pose')
             gh.succeed()
             return res
-        if self.spec.get('miss') and k not in self.missed:
+        if self.spec.get('miss') == 'all' and o['cls'] == 'can' or self.spec.get('miss') is True and k not in self.missed:
             self.missed.add(k)
             self.move_arm({'gripper_left_joint': GRIP_CLOSED}, 0.5, cancelled)   # closes on nothing
             self.reach(bx, by, gz + 0.06, 0.8, cancelled)
@@ -1208,7 +1223,8 @@ class World(Node):
         if m.machine == MissionEvent.MACHINE_HARDWARE:
             return
         line = f'{STATES.get(m.from_state, "?")} -> {STATES.get(m.to_state, "?")}  {m.reason}'
-        self.events.append(m.reason.split(':')[0])
+        key = m.reason.split(':')[0]
+        (self.actions if key.startswith('act/') else self.events).append(key)   # act/<key>: behaviour, no row
         print(f'  {line}', flush=True)
 
 
@@ -1236,6 +1252,13 @@ def mission_overrides(spec, path):
         o['planning_master']['ros__parameters']['turn_clearance'] = {'enabled': False}
     if spec.get('no_approach_turn'):   # --no-approach-turn: approach variants as given, to compare
         o['planning_master']['ros__parameters']['target_planner']['approach_turn_deg'] = 0.0
+    for kv in spec.get('param') or []:   # --param search.scan_at_start=true: any planning_master parameter
+        key, value = kv.split('=', 1)
+        node = o['planning_master']['ros__parameters']
+        *parents, leaf = key.split('.')
+        for k in parents:
+            node = node.setdefault(k, {})
+        node[leaf] = yaml.safe_load(value)
     path.write_text(yaml.safe_dump(o))
 
 
@@ -1309,13 +1332,19 @@ def run(name, timeout, ws_env, spec=None, hold=False):
         home = spec.get('start', (0.30, 0.30, 0.0))
         at_home = math.hypot(x - home[0], y - home[1]) < 0.1
         bumps = len(w.bumped)
+        result['arm_out'] = w.arm_out
         swept = sum(rec for _, rec in w.bumped)   # recorded ones (finding 4: room to turn)
-        result.update(ok=bool(m and m.state == MissionState.DONE and placed == 3 and at_home), placed=placed,
+        result.update(ok=bool(m and m.state == MissionState.DONE and placed == spec.get('expect_placed', 3) and at_home
+                              and not w.arm_out), placed=placed,
                       state=STATES.get(m.state, '?') if m else '?', home=at_home, bumps=bumps, swept=swept,
-                      rows=list(w.events))
+                      rows=list(w.events), actions=list(w.actions))
         print(f'  rows: {" ".join(w.events)}')
+        if w.actions:
+            print(f'  actions: {" ".join(a[4:] for a in w.actions)}')
         print(f'  final {result["state"]}, placed {placed}/3, back home {at_home}, drove into {bumps} '
               f'object(s) ({swept} recorded), line "{m.state_line if m else ""}"', flush=True)
+        if w.arm_out:
+            print(f'  !! {w.arm_out} drive steps with the arm off its travel pose (issue #29)', flush=True)
         if hold:   # keep the world (and the viewer's picture) until Ctrl+C
             print('  --hold: world kept running, Ctrl+C to stop', flush=True)
             try:
@@ -1345,7 +1374,7 @@ def run(name, timeout, ws_env, spec=None, hold=False):
 NOT_PROVIDED = ('corridor', 'swap', 'dynamic', 'p3_dynamic')   # + no box appears while driving (2026-12-04)
 # 'all' runs the team maze only (arena_p3); the rectangle mazes and the scanned arena stay for debugging.
 DEFAULT = ('p3', 'p3_hidden', 'p3_miss')
-EXPECT = {'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
+EXPECT = {'p3_miss_all': ('C8',), 'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
 
 
 def main():
@@ -1364,11 +1393,13 @@ def main():
                     help='turn_clearance.enabled false: plan without making room to turn first (to compare)')
     ap.add_argument('--no-approach-turn', action='store_true',
                     help='target_planner.approach_turn_deg 0: approach headings not turned to fit the map (to compare)')
+    ap.add_argument('--param', action='append', metavar='KEY=VALUE',
+                    help='set a planning_master parameter, e.g. search.scan_at_start=true (repeatable)')
     a = ap.parse_args()
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '88'), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     os.environ.update(ROS_DOMAIN_ID=env['ROS_DOMAIN_ID'], ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     opts = dict(external=a.external, why_tags=a.why_tags, bin_check_distance=a.bin_check_distance, no_turn_room=a.no_turn_room,
-                no_approach_turn=a.no_approach_turn)
+                no_approach_turn=a.no_approach_turn, param=a.param)
     if a.scenario == 'p3_random':
         import random
         seed = a.seed if a.seed is not None else random.randrange(10000)

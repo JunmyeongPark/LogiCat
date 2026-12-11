@@ -90,6 +90,10 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_control_window test/test_control_window.cpp)
   target_link_libraries(test_control_window ${PROJECT_NAME}_core)
+
+  ament_add_gtest(test_hardware_rows test/test_hardware_rows.cpp)
+  target_link_libraries(test_hardware_rows ${PROJECT_NAME}_core)
+
   # Mission flow on three virtual mazes with a faked world (docs/mission-flow.md).
   ament_add_gtest_executable(sim_mission_flow test/sim_mission_flow.cpp)
   target_link_libraries(sim_mission_flow ${PROJECT_NAME}_core)

@@ -26,6 +26,8 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
 {
   reach_x_ = node_.declare_parameter("target_planner.reach_x", reach_x_);
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
+  infer_last_bin_ = node_.declare_parameter("target_planner.infer_last_bin", infer_last_bin_);
+  unknown_objects_block_ = node_.declare_parameter("target_planner.unknown_objects_block", unknown_objects_block_);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", merge_distance_);
   obstacle_radius_ = node_.declare_parameter("target_planner.obstacle_radius", obstacle_radius_);
   active_obstacle_radius_ =
@@ -296,6 +298,20 @@ bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
 // when it is seen).
 void TargetPlanner::infer_last_bin()
 {
+  if (infer_last_bin_) {   // false: every bin is read from its own tag (bin_check_task visits the third bin too)
+    infer_from_other_two("inferred from the other two tags");
+  }
+}
+
+// S18 (user 2026-12-10): read every tag, but when the last bin front cannot be reached, infer it after all.
+bool TargetPlanner::infer_missing_bin()
+{
+  return infer_from_other_two("inferred from the other two tags (its front could not be reached)") &&
+         bins_confirmed();
+}
+
+bool TargetPlanner::infer_from_other_two(const char * why)
+{
   std::set<std::string> left{RecycleBin::BIN_CAN, RecycleBin::BIN_PLASTIC, RecycleBin::BIN_PAPER};
   int32_t unknown = -1;
   size_t unknown_count = 0;
@@ -313,9 +329,10 @@ void TargetPlanner::infer_last_bin()
   if (unknown_count == 1 && left.size() == 1) {
     bins_[unknown].bin_class = *left.begin();
     bins_[unknown].source = RecycleBin::SOURCE_TAG;
-    RCLCPP_INFO(node_.get_logger(), "bin %d: %s inferred from the other two tags", unknown,
-      bins_[unknown].bin_class.c_str());
+    RCLCPP_INFO(node_.get_logger(), "bin %d: %s %s", unknown, bins_[unknown].bin_class.c_str(), why);
+    return true;
   }
+  return false;
 }
 
 void TargetPlanner::update_position(int32_t object_id, double x, double y)
@@ -604,6 +621,27 @@ void TargetPlanner::mark_placed(int32_t object_id)
   if (held_ == object_id) {
     held_ = -1;
   }
+}
+
+std::vector<FloorObject> TargetPlanner::all_objects() const
+{
+  std::vector<FloorObject> out;
+  out.reserve(objects_.size());
+  for (const auto & [id, o] : objects_) {
+    out.push_back(o);
+  }
+  return out;
+}
+
+std::vector<bool> TargetPlanner::bins_checked() const
+{
+  std::vector<bool> out(bins_.size(), false);
+  for (const auto i : checked_bins_) {
+    if (i >= 0 && static_cast<size_t>(i) < out.size()) {
+      out[i] = true;
+    }
+  }
+  return out;
 }
 
 void TargetPlanner::forget_bin(int32_t bin_index)
@@ -911,6 +949,9 @@ std::vector<std::pair<double, double>> TargetPlanner::obstacle_objects() const
       o.status == FloorObject::STATUS_PLACED)
     {
       continue;
+    }
+    if (!unknown_objects_block_ && o.object_class == FloorObject::CLASS_UNKNOWN) {
+      continue;   // LiDAR still sees anything tall; the walls and boxes are in the map
     }
     out.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y);
   }

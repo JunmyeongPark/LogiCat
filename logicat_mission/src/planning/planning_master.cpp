@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 
@@ -87,6 +89,11 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.bin_view_retries = limit("limits.bin_view_retries", limits.bin_view_retries);
   limits.place_retries = limit("limits.place_retries", limits.place_retries);
   limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
+  limits.scan_at_start = declare_parameter("search.scan_at_start", false);
+  arm_travel_tolerance_ = declare_parameter("arm.travel_tolerance", arm_travel_tolerance_);
+  // Bin-front views (reading the tags) end like an approach: slow last part, 2 cm / 0.05 rad (issue #28). Off: the
+  // normal end (heading within 0.25 rad), the tag may sit at the image edge.
+  precise_bin_view_ = declare_parameter("path_tracker.precise_bin_view", precise_bin_view_);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -147,6 +154,15 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
     }, planner_->config().approach_lead);
   // Views while driving: the arm is in the drive pose (empty-handed; the observation pose since 2026-12-04) or in the
   // carry pose (holding). Mark the polygon of the pose the arm is in now, nothing while it moves between poses.
+  // search.unknown_wall_margin (m, 0 = off): an "unknown" sighting with a map wall or a LiDAR obstacle this close is
+  // the foot of that wall or box (real maze 2026-12-10: ~30 of them, each looked at again by S3).
+  const double wall_margin = declare_parameter("search.unknown_wall_margin", 0.0);
+  if (wall_margin > 0.0) {
+    search_->set_wall_check([this, wall_margin](double x, double y) {
+        return grid_.has_map() && !grid_.footprint_clear(Pose2D{x, y, 0.0}, wall_margin, wall_margin, wall_margin, 0.0,
+               false);
+      });
+  }
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
       if (v != ViewKind::Drive) {
         coverage_->add_view(tf, false);
@@ -262,6 +278,10 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
       }
     });
   state_pub_ = create_publisher<MissionState>("/mission/state", rclcpp::QoS(1).reliable().transient_local());
+  objects_pub_ = create_publisher<logicat_interfaces::msg::FloorObjectArray>("/mission/objects",
+    rclcpp::QoS(1).reliable().transient_local());
+  bins_pub_ = create_publisher<logicat_interfaces::msg::RecycleBinArray>("/mission/bins",
+    rclcpp::QoS(1).reliable().transient_local());
   event_pub_ = create_publisher<MissionEvent>("/mission/events", 20);
   reset_srv_ = create_service<std_srvs::srv::Trigger>(
     "/mission/reset",
@@ -274,6 +294,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
     });
   timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this]() {tick();});
   publish_state(true);
+  publish_lists(true);
 }
 
 void PlanningMaster::drive_detect()
@@ -499,6 +520,7 @@ void PlanningMaster::tick()
     }
   }
   publish_state(false);
+  publish_lists(false);
   if ((now() - last_publish_).seconds() >= 1.0) {   // coverage and planning grid views, 1 Hz
     last_publish_ = now();
     if (coverage_->has_map()) {
@@ -588,13 +610,13 @@ void PlanningMaster::enter(const Transition & t)
           if (const auto moved = goal_room_to_turn(*goal, targets_->floor_objects(), free, p)) {
             const double d = std::hypot(moved->x - goal->x, moved->y - goal->y);
             if (d > 1e-6) {
-              RCLCPP_INFO(get_logger(), "goal moved %.2f m along its heading: a recorded object lies within the "
-                "turning circle there", d);
+              report_action("goal_moved", false, "goal moved %.2f m along its heading: a recorded object lies "
+                "within the turning circle there", d);
             }
             plan_goal = *moved;
           } else {
-            RCLCPP_WARN(get_logger(), "a recorded object lies within the turning circle at the goal and no move "
-              "along its heading clears it: plan anyway (the turn there may sweep it)");
+            report_action("goal_turn_warn", true, "a recorded object lies within the turning circle at the goal "
+              "and no move along its heading clears it: plan anyway (the turn there may sweep it)");
           }
         }
         auto plan = [this, id, g = plan_goal]() {
@@ -617,7 +639,7 @@ void PlanningMaster::enter(const Transition & t)
             }
           };
         replan_ = plan;
-        make_room_to_turn(id, unstick_then_plan);
+        arm_to_travel_pose(id, [this, id, unstick_then_plan]() {make_room_to_turn(id, unstick_then_plan);});
         break;
       }
 
@@ -626,7 +648,9 @@ void PlanningMaster::enter(const Transition & t)
         tracker_->start_retreat(id);
         arm_deadline(Module::Track, timeouts_.retreat);
       } else {
-        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin;
+        const bool bin_view = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id >= kBinCheck;
+        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin ||
+          (precise_bin_view_ && bin_view);
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
           update_grid();   // the camera layer leaves the target out from now on
@@ -691,6 +715,50 @@ void PlanningMaster::enter(const Transition & t)
   }
 }
 
+// ---- arm in its travel pose before the base moves (issue #29) ----------------------------------------------------
+
+void PlanningMaster::arm_to_travel_pose(uint64_t id, std::function<void()> next)
+{
+  const bool holding = sm_->context().holding;
+  const auto & want = holding ? arm_->carry_pose() : arm_->drive_pose();
+  static const char * const names[] = {"joint1", "joint2", "joint3", "joint4"};
+  double off = 0.0;
+  bool known = true;
+  for (size_t i = 0; i < 4 && i < want.size(); ++i) {
+    const auto q = robot_->joint(names[i]);
+    if (!q) {
+      known = false;
+      break;
+    }
+    off = std::max(off, std::abs(*q - want[i]));
+  }
+  if (known && off <= arm_travel_tolerance_) {
+    next();
+    return;
+  }
+  const char * pose = holding ? "carry" : "drive";
+  if (known) {
+    report_action("arm_to_travel_pose", false, "arm %.2f rad off the %s pose: move it there before driving", off, pose);
+  } else {
+    report_action("arm_to_travel_pose", true, "arm joints unknown: send the %s pose before driving", pose);
+  }
+  arm_->to_pose(pose, [this, id, next, pose](bool ok, const std::string & why) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+        return;
+      }
+      if (!ok) {   // P8 (F90): FAULT entry sends the arm to this pose once more (start_recovery)
+        Event e;
+        e.type = EventType::Error;
+        e.module = Module::Plan;
+        e.request_id = id;
+        e.detail = std::string("arm to the ") + pose + " pose before driving: " + why;
+        post(e);
+        return;
+      }
+      next();
+    });
+}
+
 // ---- room to turn (turn_clearance.hpp, docs/mission-flow.md) ---------------------------------------------------
 
 void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
@@ -734,7 +802,7 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
       }
     default: {
         const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
-        RCLCPP_INFO(get_logger(), "%s: drive %s %.2f m before planning", what.c_str(),
+        report_action("clear_before_plan", false, "%s: drive %s %.2f m before planning", what.c_str(),
           clear_move_name(tc.move), tc.distance);
         arm_deadline(Module::Plan, timeouts_.clear_move);
         tracker_->drive_straight(d, [this, id, next, at = *r](bool ok, const std::string & why) {
@@ -785,8 +853,8 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
         p.pose.orientation = quaternion_from_yaw(q.yaw);
         path.poses.push_back(p);
       }
-      RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here, back out %zu poses "
-        "the way it came in, then plan again", *along, back->size());
+      report_action("reverse_out", false, "path collides %.2f m along its start: no room to turn here, back out %zu "
+        "poses the way it came in, then plan again", *along, back->size());
       arm_deadline(Module::Plan, timeouts_.clear_move);
       came_in_.clear();   // once: the next room check starts from where it backed out to
       tracker_->follow_reverse(path, [this, id, at = *r](bool ok, const std::string & why) {
@@ -804,14 +872,14 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
   }
   if (tc.move != ClearMove::Forward && tc.move != ClearMove::Backward) {
     if (tc.move == ClearMove::Blocked) {
-      RCLCPP_WARN(get_logger(), "path collides %.2f m along its start and no straight move gives room to turn",
-        *along);
+      report_action("straight_stuck_warn", true,
+        "path collides %.2f m along its start and no straight move gives room to turn", *along);
     }
     return false;  // None: the robot can turn here, the collision is something else
   }
   ++map_room_moves_;
-  RCLCPP_INFO(get_logger(), "path collides %.2f m along its start: no room to turn here (wall or box), drive %s "
-    "%.2f m and plan again", *along, clear_move_name(tc.move), tc.distance);
+  report_action("straight_replan", false, "path collides %.2f m along its start: no room to turn here (wall or box), "
+    "drive %s %.2f m and plan again", *along, clear_move_name(tc.move), tc.distance);
   arm_deadline(Module::Plan, timeouts_.clear_move);
   const double d = tc.move == ClearMove::Forward ? tc.distance : -tc.distance;
   tracker_->drive_straight(d, [this, id, at = *r](bool ok, const std::string & why) {
@@ -844,8 +912,8 @@ bool PlanningMaster::straight_approach_instead(uint64_t id)
   if (!poses) {
     return false;
   }
-  RCLCPP_INFO(get_logger(), "path collides %.2f m along (past its start): check a straight approach instead",
-    *along);
+  report_action("straight_approach", false,
+    "path collides %.2f m along (past its start): check a straight approach instead", *along);
   planner_->check_path(id, *poses);
   arm_deadline(Module::Plan, timeouts_.plan);
   return true;
@@ -885,8 +953,8 @@ void PlanningMaster::put_down_behind(uint64_t id)
     turn_and_drop();
     return;
   }
-  RCLCPP_INFO(get_logger(), "put-down: back up %.2f m first, so the turn and the retreat keep clear of the objects",
-    back);
+  report_action("putdown_backup", false,
+    "put-down: back up %.2f m first, so the turn and the retreat keep clear of the objects", back);
   tracker_->drive_straight(-back, [this, id, turn_and_drop](bool ok, const std::string & why) {
       if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
         return;
@@ -981,6 +1049,28 @@ void PlanningMaster::cancel_all()
 
 // ---- state line (9.5) and /mission/state ------------------------------------------------------------------
 
+void PlanningMaster::report_action(const char * key, bool warn, const char * format, ...)
+{
+  char buf[512];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(buf, sizeof(buf), format, args);
+  va_end(args);
+  if (warn) {
+    RCLCPP_WARN(get_logger(), "%s", buf);
+  } else {
+    RCLCPP_INFO(get_logger(), "%s", buf);
+  }
+  MissionEvent e;
+  e.header.stamp = now();
+  e.machine = MissionEvent::MACHINE_MISSION;
+  e.from_state = sm_->state();
+  e.to_state = e.from_state;
+  e.reason = std::string("act/") + key + ": " + buf;
+  e.state_line = state_line();
+  event_pub_->publish(e);
+}
+
 std::string PlanningMaster::state_line() const
 {
   const auto & c = sm_->context();
@@ -1064,6 +1154,29 @@ void PlanningMaster::publish_state(bool force)
   state_pub_->publish(s);
   last_state_pub_ = t;
   last_published_state_ = s.state;
+}
+
+// /mission/objects, /mission/bins: sent whenever the content changes (any status, class, pose, tag or check), compared
+// without the header stamp, so a dashboard started late gets the last lists at once (transient local).
+void PlanningMaster::publish_lists(bool force)
+{
+  logicat_interfaces::msg::FloorObjectArray objects;
+  objects.header.frame_id = robot_->map_frame();
+  objects.objects = targets_->all_objects();
+  if (force || !(objects == last_objects_)) {
+    last_objects_ = objects;
+    objects.header.stamp = now();
+    objects_pub_->publish(objects);
+  }
+  logicat_interfaces::msg::RecycleBinArray bins;
+  bins.header.frame_id = robot_->map_frame();
+  bins.bins = targets_->all_bins();
+  bins.checked = targets_->bins_checked();
+  if (force || !(bins == last_bins_)) {
+    last_bins_ = bins;
+    bins.header.stamp = now();
+    bins_pub_->publish(bins);
+  }
 }
 
 }  // namespace logicat_mission
