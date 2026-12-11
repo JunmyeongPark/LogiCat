@@ -444,7 +444,6 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 
   forget_sent_commands();  // write() resends everything once after activation
   RCLCPP_INFO(logger, "System starting");
-  opencr_->play_sound(opencr::SOUND::ASCENDING);
 
   return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -480,7 +479,6 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_deac
   }
   opencr_->wheels_torque(opencr::OFF);
   opencr_->joints_torque(opencr::OFF);
-  opencr_->play_sound(opencr::SOUND::DESCENDING);
 
   active_ = false;
   RCLCPP_INFO(logger, "System stopped");
