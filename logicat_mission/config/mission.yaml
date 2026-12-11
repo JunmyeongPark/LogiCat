@@ -123,6 +123,7 @@ planning_master:
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
       bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
+      tag_look_observe: true # bin tags read in arm.observe_pose (bin_check_distance 0.30 is too close for bin_look_pose)
       settle: 0.5            # s after each arm step before Detect
       frames: 0              # depth frames per Detect, 0 = server default
     pick:
@@ -167,9 +168,10 @@ planning_master:
       bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
-      bin_check_distance: 0.50  # m: read a bin's tag from its front, this far from its centre, facing it. In
-                                # bin_look_pose the tag is 7 deg below the image centre here (0.40 m: 14.8 deg, and a
-                                # bin_poses error of 6 cm pushed it out of the 21 deg half view, F30; 2026-12-04)
+      bin_check_distance: 0.30  # m: bin-front waypoint, this far from the bin centre facing it: the tag is read here
+                                # and placing comes back here (RViz sim 2026-12-11). This close the tag leaves
+                                # bin_look_pose's view, so it is read in observe_pose (search.tag_look_observe).
+                                # [0.50: tag 7 deg below the image centre in bin_look_pose; 2026-12-04]
       bin_check_retry_extra: 0.10  # m farther on the F30 retry look (S17, L10)
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)

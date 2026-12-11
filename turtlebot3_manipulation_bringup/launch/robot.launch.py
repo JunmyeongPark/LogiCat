@@ -4,11 +4,14 @@ from pathlib import Path
 import xacro
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+# tools/ is not installed: found through the --symlink-install link of this file back to the source tree.
+RELAY = Path(__file__).resolve().parents[2] / 'tools' / 'wrist_cam_throttle.py'
 
 
 def start(context):
@@ -58,13 +61,26 @@ def start(context):
                     'config_file': str(Path(share('turtlebot3_manipulation_bringup')) / 'config' /
                                        ('d435_stereo.yaml' if arg('stereo').lower() == 'true' else 'd435.yaml')),
                     'enable_infra1': arg('stereo'), 'enable_infra2': arg('stereo'),
-                    # camera_fps: 30 colour + depth frames a second (~19 Mbit/s) filled the Wi-Fi to the PC and delayed
-                    # /scan and /joint_states by ~0.5 s (HW state machine H05, maze 2026-12-10). 6 is enough for /detect.
+                    # camera_fps: 30 colour + depth frames a second sent whole (~19 Mbit/s) filled the Wi-Fi to the PC and
+                    # delayed /scan and /joint_states by ~0.5 s (H05, maze 2026-12-10). PC nodes now read /camera/relay
+                    # (camera_relay_hz below), so 30 stays on the Pi.
                     'depth_module.infra_profile': f"640,480,{arg('camera_fps')}",
                     'depth_module.depth_profile': f"640,480,{arg('camera_fps')}",
                     'rgb_camera.color_profile': f"640,480,{arg('camera_fps')}",
                 }.items()),
         ])
+        # Team decision 2026-12-11: the camera runs at 30 fps (dataset exposure) and only matched colour/depth pairs
+        # at camera_relay_hz cross the Wi-Fi under /camera/relay. PC nodes subscribe there, so the 30 fps topics stay
+        # on the Pi (DDS sends a topic only to matched subscribers). Reliable publisher: also matches detect_server
+        # image_reliability:=reliable.
+        hz = float(arg('camera_relay_hz'))
+        if hz > 0 and RELAY.is_file():
+            nodes.append(ExecuteProcess(cmd=['nice', '-n', '10', 'python3', str(RELAY), '--ns', '/camera',
+                                             '--out', '/camera/relay', '--hz', str(hz), '--reliable'],
+                                        output='screen'))
+        elif hz > 0:
+            nodes.append(LogInfo(msg=f'[robot.launch] {RELAY} not found (build with --symlink-install): '
+                                     'no /camera/relay'))
     nodes.append(Node(package='controller_manager', executable='spawner',
                       arguments=[*controllers, '--param-file', config, '--activate-as-group', '--switch-timeout', '120',
                                  '--controller-ros-args',
@@ -84,8 +100,11 @@ def generate_launch_description():
         DeclareLaunchArgument('mode', default_value='hardware', choices=['hardware', 'mock', 'isaac']),
         DeclareLaunchArgument('camera', default_value='true', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
-        DeclareLaunchArgument('camera_fps', default_value='6', choices=['6', '15', '30'],
-                              description='D435 colour/depth/infra frame rate at 640x480 (the Wi-Fi to the PC carries ~11 Mbit/s)'),
+        DeclareLaunchArgument('camera_fps', default_value='30', choices=['6', '15', '30'],
+                              description='D435 colour/depth/infra frame rate at 640x480 (30 = the VLA dataset exposure)'),
+        DeclareLaunchArgument('camera_relay_hz', default_value='15',
+                              description='Colour/depth pairs a second republished under /camera/relay for the PC '
+                                          '(tools/wrist_cam_throttle.py); 0 = no relay'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('robot', default_value='team', choices=['team', 'mine'],
