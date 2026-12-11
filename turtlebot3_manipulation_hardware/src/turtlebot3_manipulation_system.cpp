@@ -347,16 +347,35 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   }
 
   // Runtime change: ros2 param set /turtlebot3manipulationsystem gripper_goal_current <raw>
+  //                 (also joints_profile_acceleration / joints_profile_velocity, raw DYNAMIXEL profile units)
   auto node = get_node();
   if (node && !goal_current_cb_) {
     if (!node->has_parameter("gripper_goal_current")) {
       node->declare_parameter<int>("gripper_goal_current", gripper_goal_current_);
+    }
+    if (!node->has_parameter("joints_profile_acceleration")) {
+      node->declare_parameter<int>("joints_profile_acceleration", joints_acceleration_[0]);
+    }
+    if (!node->has_parameter("joints_profile_velocity")) {
+      node->declare_parameter<int>("joints_profile_velocity", joints_velocity_[0]);
     }
     goal_current_cb_ = node->add_on_set_parameters_callback(
       [this](const std::vector<rclcpp::Parameter> & params) {
         rcl_interfaces::msg::SetParametersResult result;
         result.successful = true;
         for (const auto & p : params) {
+          if (p.get_name() == "joints_profile_acceleration" || p.get_name() == "joints_profile_velocity") {
+            const auto v = p.as_int();
+            if (v < 0 || v > 32767) {
+              result.successful = false;
+              result.reason = p.get_name() + " must be 0..32767";
+            } else if (p.get_name() == "joints_profile_acceleration") {
+              pending_joints_acceleration_ = static_cast<int>(v);
+            } else {
+              pending_joints_velocity_ = static_cast<int>(v);
+            }
+            continue;
+          }
           if (p.get_name() != "gripper_goal_current") {
             continue;
           }
@@ -602,6 +621,24 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
     sent_gripper_command_ = dxl_gripper_commands_[0];
     gripper_sent_ = true;
     last_gripper_write_ = now;
+  }
+
+  const int pending_acc = pending_joints_acceleration_.exchange(-1);
+  if (pending_acc >= 0) {
+    joints_acceleration_.fill(pending_acc);
+    if (!opencr_->set_joint_profile_acceleration(joints_acceleration_)) {
+      RCLCPP_ERROR(logger, "Failed to write joint profile acceleration %d", pending_acc);
+    }
+  }
+  const int pending_vel = pending_joints_velocity_.exchange(-1);
+  if (pending_vel >= 0) {
+    joints_velocity_.fill(pending_vel);
+    if (!opencr_->set_joint_profile_velocity(joints_velocity_)) {
+      RCLCPP_ERROR(logger, "Failed to write joint profile velocity %d", pending_vel);
+    }
+  }
+  if (pending_acc >= 0 || pending_vel >= 0) {
+    RCLCPP_INFO(logger, "Joint profile: acceleration %d, velocity %d", joints_acceleration_[0], joints_velocity_[0]);
   }
 
   const int pending = pending_goal_current_.exchange(-1);

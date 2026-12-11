@@ -94,6 +94,10 @@ private:
   int16_t gripper_goal_current_{opencr::grippers::GOAL_CURRENT};
   // Set from the ROS parameter callback, applied in write() so serial access stays on one thread; -1 = none.
   std::atomic<int> pending_goal_current_{-1};
+  // Joint profile (acceleration, velocity) from joints_profile_acceleration / _velocity, -1 = none: the VLA pick
+  // runs with its own (robot_run --acc 20 --vel 150), moves between with the slow one (10, 40).
+  std::atomic<int> pending_joints_acceleration_{-1};
+  std::atomic<int> pending_joints_velocity_{-1};
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr goal_current_cb_;
 
   std::unique_ptr<OpenCR> opencr_;

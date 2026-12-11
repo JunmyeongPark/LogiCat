@@ -171,7 +171,9 @@ void Pick::check(const Detect::Result & r)
   const double dy = best_p.y - robot->y;
   const double bx = std::cos(robot->yaw) * dx + std::sin(robot->yaw) * dy;
   const double by = -std::sin(robot->yaw) * dx + std::cos(robot->yaw) * dy;
-  if (best->partial || bx < reach_x_min_ || bx > reach_x_max_ || std::fabs(by) > reach_y_) {
+  // A partly seen object goes on to the pick: execute_pick looks again as the VLA tests did (camera down / to the
+  // side, learning/smolvla/pick_detect.py) and fails F20 when it still cannot see it whole.
+  if (bx < reach_x_min_ || bx > reach_x_max_ || std::fabs(by) > reach_y_) {
     char buf[96];
     std::snprintf(buf, sizeof(buf), "at x %.3f, y %.3f m%s", bx, by, best->partial ? ", partly seen" : "");
     report_check(CheckReason::NotInReach, buf);

@@ -339,6 +339,7 @@ class DetectServer(Node):
             det.height = float(o["height"])
             det.confidence = float(conf)
             det.partial = bool(o["touches_edge"])
+            det.bbox = [int(v) for v in o["bbox"]]
             det.tag_id = -1
             res.detections.append(det)
         if goal.detect_bins:

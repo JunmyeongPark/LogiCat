@@ -2,17 +2,23 @@
 """/execute_pick action server (logicat_interfaces/action/ExecutePick): the VLA pick on the mission stack.
 
 The arm is ros2_control's (arm_controller / gripper_controller); the policy runs in the model server
-(learning/smolvla/model_server.py, /model/predict_chunk). Per goal, as learning/smolvla/robot_run.py --detect does it
-on the bare arm (the settings that worked on 2026-12-10):
+(learning/smolvla/model_server.py, /model/predict_chunk). Per goal, in the order and with the settings of
+learning/smolvla/robot_run.py --detect (learning/smolvla/integ.sh, the 2026-12-10 trials):
 
-  1. gripper open, joint1 to the object (object_pose, base_link), joints 2-4 at the start (observation) pose
-  2. VLA at 10 Hz: joint1 held at the object and given to the policy as 0 (relative: the dataset's joint1 is within
+  0. detection pose (start pose, joint1 0), gripper closed (-0.010: the jaw mask is the closed jaw), slow profile
+     (10/40); /detect, then robot_run's target rules and second looks (pick_detect.py): the robot's own plates and
+     LiDAR wall boxes out, a partial object only with >= 0.9 and a known pose, else joint1 to it and the camera down
+     / wrist up / to the side, and a scan behind the jaw when nothing is in sight. Target: the goal's class (and pose
+     first), or the nearest object of any class when the goal names none
+  1. joint1 to the object and the gripper open in one move (joints 2-4 at the start pose)
+  2. VLA at 10 Hz with the joint profile of the trials (--acc 20 --vel 150): joint1 held at the object and given to the policy as 0 (relative: the dataset's joint1 is within
      +-0.17 rad), chunks blended (ensemble), each step's goal sent as a short trajectory of 5 points 20 ms apart
      (the leader-follower recording streamed goals at 50 Hz); stop when the joints settle (approach_stop.py), when the
      commanded TCP stays still close to the object, or after max_steps
   3. TCP pushed straight forward to the object range when it stopped short (at most 8 cm)
-  4. gripper closed; holding = gripper above closed + empty_margin
-  5. back to the start pose with joint1 at the object, still holding (the lift)
+  4. gripper goal current per class (can 90, bottle 90, carton 60), closed to -0.010; holding = above closed +
+     empty_margin
+  5. back to the start pose with joint1 at the object, still holding (the lift), slow profile
 
 No terminal input: the target is the object planning_master chose (the nearest pickable one).
 
@@ -34,14 +40,18 @@ from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import CompressedImage, JointState
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import SetParameters
+from sensor_msgs.msg import CompressedImage, JointState, LaserScan
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "logicat_executor")]
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / "logicat_executor"), str(HERE.parents[1] / "tools")]
 from approach_stop import ApproachStop  # noqa: E402
 from logicat_executor import arm_ik  # noqa: E402
-from logicat_interfaces.action import ExecutePick  # noqa: E402
+from camera_pose import CameraPose, set_robot  # noqa: E402
+from logicat_interfaces.action import Detect, ExecutePick  # noqa: E402
+import pick_detect as PD  # noqa: E402
 from logicat_interfaces.msg import FaultCode  # noqa: E402
 from logicat_interfaces.srv import PredictChunk  # noqa: E402
 
@@ -49,6 +59,7 @@ ARM_JOINTS = ["joint1", "joint2", "joint3", "joint4"]
 GRIPPER_JOINT = "gripper_left_joint"
 LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.5707], [-0.567, 2.042]])   # logicat_control arm_ik (team ∩ mine)
 POSTURES = {1: "standing", 2: "lying"}
+GRIP_CURRENT = {"can": 90, "bottle": 90, "carton": 60}   # raw DYNAMIXEL goal current (robot_run.GRIP_CURRENT)
 
 
 def dur(t):
@@ -96,9 +107,19 @@ class PickServer(Node):
         self.settle_near = p("settle_near", 0.03)
         self.push = p("push", True)
         self.grip_open = p("grip_open", 0.0215)
-        self.grip_closed = p("grip_closed", -0.003)   # ros2_control lower limit (mission.yaml grip.closed)
+        self.grip_closed = p("grip_closed", -0.010)   # ros2_control lower limit (mission.yaml grip.closed), as robot_run
         self.empty_margin = p("empty_margin", 0.002)
         self.move_time = p("move_time", 2.5)          # s for the turn to the object / the way back
+        # robot_run --detect: detection before the pick, its gripper, the slow profile for moves and the VLA's profile
+        self.detect = p("detect", True)
+        self.detect_frames = int(p("detect_frames", 5))
+        self.detect_grip = p("detect_grip", -0.010)
+        self.goto_profile = [int(v) for v in p("goto_profile", [10, 40])]   # leader_follower GOTO_ACC, GOTO_VEL
+        self.vla_profile = [int(v) for v in p("vla_profile", [20, 150])]    # robot_run --acc --vel
+        self.hardware_node = p("hardware_node", "/turtlebot3manipulationsystem")
+        set_robot(p("robot", "mine"))
+        self.cp = CameraPose()
+        self.scan = None
         self.image_max_age = p("image_max_age", 1.0)
         group = ReentrantCallbackGroup()
         self.q, self.q_t = {}, 0.0
@@ -115,6 +136,10 @@ class PickServer(Node):
         self.grip_action = ActionClient(self, FollowJointTrajectory,
                                         p("gripper_action", "/gripper_controller/follow_joint_trajectory"),
                                         callback_group=group)
+        self.detect_action = ActionClient(self, Detect, p("detect_action", "/detect"), callback_group=group)
+        self.create_subscription(LaserScan, p("scan_topic", "/scan"), self.on_scan, qos_profile_sensor_data,
+                                 callback_group=group)
+        self.hw_params = self.create_client(SetParameters, f"{self.hardware_node}/set_parameters", callback_group=group)
         self.predict = self.create_client(PredictChunk, p("predict_service", "/model/predict_chunk"), callback_group=group)
         self.server = ActionServer(self, ExecutePick, p("action", "/execute_pick"), execute_callback=self.execute,
                                    goal_callback=lambda g: GoalResponse.ACCEPT,
@@ -127,6 +152,9 @@ class PickServer(Node):
         for n, v in zip(m.name, m.position):
             self.q[n] = v
         self.q_t = time.monotonic()
+
+    def on_scan(self, m):
+        self.scan = m
 
     def on_image(self, m):
         self.jpg, self.jpg_t = bytes(m.data), time.monotonic()
@@ -159,6 +187,98 @@ class PickServer(Node):
             return False
         r = self.wait_future(h.get_result_async(), t + 10.0, gh)
         return r is not None and r.result.error_code == FollowJointTrajectory.Result.SUCCESSFUL
+
+    def set_hw(self, **values):
+        """Driver parameters (joints_profile_acceleration / _velocity, gripper_goal_current), applied in its write()."""
+        if not self.hw_params.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warning(f"execute_pick: {self.hardware_node}/set_parameters not available: {values} not set")
+            return False
+        req = SetParameters.Request(parameters=[
+            Parameter(name=k, value=ParameterValue(type=ParameterType.PARAMETER_INTEGER, integer_value=int(v)))
+            for k, v in values.items()])
+        r = self.wait_future(self.hw_params.call_async(req), 3.0)
+        ok = r is not None and all(x.successful for x in r.results)
+        if not ok:
+            self.get_logger().warning(f"execute_pick: setting {values} failed")
+        time.sleep(0.1)   # one driver cycle
+        return ok
+
+    def profile(self, acc_vel):
+        return self.set_hw(joints_profile_acceleration=acc_vel[0], joints_profile_velocity=acc_vel[1])
+
+    def move(self, q4, grip=None, t=None, gh=None):
+        """Arm to q4 and, at the same time, the gripper to grip (None = stays); True when both arrived."""
+        t = self.move_time if t is None else t
+        results = {}
+        threads = [threading.Thread(target=lambda: results.__setitem__(
+            "arm", self.follow(self.arm_action, ARM_JOINTS, q4, t, gh)))]
+        if grip is not None:
+            threads.append(threading.Thread(target=lambda: results.__setitem__(
+                "grip", self.follow(self.grip_action, [GRIPPER_JOINT], [grip], 1.0, gh))))
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        return all(results.values())
+
+    def detect_once(self, gh):
+        """/detect at the current pose; (detections, their base_link xyz, the joints they were seen with) or None."""
+        if not self.detect_action.wait_for_server(timeout_sec=5.0):
+            return None
+        q4 = self.arm_q()
+        h = self.wait_future(self.detect_action.send_goal_async(Detect.Goal(detect_bins=False,
+                                                                             frames=self.detect_frames)), 10.0, gh)
+        if h is None or not h.accepted:
+            return None
+        r = self.wait_future(h.get_result_async(), 60.0, gh)
+        if r is None:
+            return None
+        res = r.result
+        if res.fault.code:
+            self.get_logger().warning(f"execute_pick: detect fault {res.fault.code}: {res.fault.detail}")
+            return [], [], q4
+        bases = self.cp.to_base(list(q4), [[d.position.x, d.position.y, d.position.z] for d in res.detections]) \
+            if res.detections else []
+        for i, (d, b) in enumerate(zip(res.detections, bases)):
+            self.get_logger().info(f"  [{i}] {d.object_class} {d.confidence:.2f} {POSTURES.get(d.posture, '?')}"
+                                   f"{' partial' if d.partial else ''}  base ({b[0]:+.3f}, {b[1]:+.3f}) "
+                                   f"bbox {list(d.bbox)}")
+        return list(res.detections), [np.asarray(b, float) for b in bases], q4
+
+    def find_target(self, gh, cls, pose):
+        """robot_run.detect_target without the menu: detection pose, gripper closed, detect, second looks.
+        Returns the target dict (pick_detect.TargetSearch) or a reason string."""
+        det_pose = np.r_[0.0, self.start_pose[1:]]
+        self.profile(self.goto_profile)
+        if np.abs(self.arm_q() - det_pose).max() > 0.03:
+            self.move(det_pose, t=self.move_time, gh=gh)
+            time.sleep(0.5)
+        self.follow(self.grip_action, [GRIPPER_JOINT], [self.detect_grip], 1.0, gh)
+        self.get_logger().info(f"execute_pick: gripper closed for detection: {self.q.get(GRIPPER_JOINT, 0):.4f} m")
+        search = PD.TargetSearch(det_pose, arm_ik.J1_X, cls, pose, log=lambda s: self.get_logger().info(s))
+        while True:
+            if gh.is_cancel_requested:
+                return "canceled"
+            time.sleep(0.5)   # a fresh, still frame
+            got = self.detect_once(gh)
+            if got is None:
+                return "detect not available"
+            kind, *rest = search.step(*got, self.scan)
+            if kind == "target":
+                t = rest[0]
+                self.get_logger().info(f"execute_pick: >>> target [{t['index']}] {t['cls']} {t['prob']:.2f} "
+                                       f"(detected {t['detected_pose']}), joint1 {t['yaw']:+.3f} rad, range "
+                                       f"{t['range']:.3f} m")
+                return t
+            if kind == "look":
+                (yaw, q234), why = rest
+                q = np.clip(np.r_[yaw, q234], LIMITS[:, 0], LIMITS[:, 1])
+                self.get_logger().info(f"execute_pick: {why}: joint1 {q[0]:+.3f}, joints 2-4 {np.round(q[1:], 2).tolist()}")
+                self.move(q, t=self.move_time, gh=gh)
+                continue
+            self.get_logger().info(f"execute_pick: {rest[0]}: back to the detection pose")
+            self.move(det_pose, t=self.move_time, gh=gh)
+            return rest[0]
 
     def stream(self, q_from, q_to, period):
         """The step's goal as `interp` points over one period (replaces the running trajectory)."""
@@ -206,22 +326,37 @@ class PickServer(Node):
             return fail("F90", "no /joint_states for the arm")
         if not self.predict.wait_for_service(timeout_sec=5.0):
             return fail("F90", "model server /model/predict_chunk not available")
-        x, y = g.object_pose.pose.position.x, g.object_pose.pose.position.y
-        yaw = float(np.clip(math.atan2(y, x - arm_ik.J1_X), *LIMITS[0]))
-        rng = math.hypot(x - arm_ik.J1_X, y)
-        task = g.task_text or f"pick up the {POSTURES.get(g.posture, 'standing')} {g.object_class}"
-        self.get_logger().info(f"execute_pick: {task!r}, joint1 {yaw:+.3f} rad, range {rng:.3f} m")
+        cls = g.object_class if g.object_class in PD.CLASSES else ""
+        pose = POSTURES.get(g.posture, "")
+        if self.detect:
+            # robot_run --detect: detection pose, gripper closed, detect + second looks, then the target's joints
+            phase("detect")
+            t = self.find_target(gh, cls, pose)
+            if isinstance(t, str):
+                return fail("F90" if t in ("canceled", "detect not available") else "F20", f"detection: {t}")
+            cls, pose, yaw, rng = t["cls"], t["pose"], float(t["yaw"]), float(t["range"])
+        else:
+            x, y = g.object_pose.pose.position.x, g.object_pose.pose.position.y
+            yaw, rng = math.atan2(y, x - arm_ik.J1_X), math.hypot(x - arm_ik.J1_X, y)
+            pose = pose or "standing"
+        yaw = float(np.clip(yaw, *LIMITS[0]))
+        task = g.task_text or f"pick up the {pose} {cls}"
+        current = int(g.gripper_goal_current) if g.gripper_goal_current > 0 else GRIP_CURRENT.get(cls, 0)
+        self.get_logger().info(f"execute_pick: {task!r}, joint1 {yaw:+.3f} rad, range {rng:.3f} m, grip current "
+                               f"{current or 'default'}")
 
-        phase("open")
-        if not self.follow(self.grip_action, [GRIPPER_JOINT], [self.grip_open], 1.0, gh):
-            return fail("F90", "gripper did not open")
-        start = np.r_[yaw, self.start_pose[1:]]
+        # joint1 to the object and the gripper open in one move (robot_run: one goal, slow profile)
         phase("turn")
-        if not self.follow(self.arm_action, ARM_JOINTS, start, self.move_time, gh):
-            return fail("F90", "turn to the object failed")
+        start = np.r_[yaw, self.start_pose[1:]]
+        self.profile(self.goto_profile)
+        if not self.move(start, grip=self.grip_open, t=self.move_time, gh=gh):
+            return fail("F90", "turn to the object / gripper open failed")
+        time.sleep(0.5)
 
         phase("approach")
+        self.profile(self.vla_profile)
         reason = self.run_policy(gh, yaw, rng, task)
+        self.profile(self.goto_profile)
         if reason in ("canceled", "no_image", "model"):
             return fail("F90", f"approach stopped: {reason}")
         if self.push:
@@ -229,10 +364,14 @@ class PickServer(Node):
             self.push_to_range(rng, gh)
 
         phase("close")
+        if current:
+            self.set_hw(gripper_goal_current=current)
         self.follow(self.grip_action, [GRIPPER_JOINT], [self.grip_closed], 1.0, gh)
-        time.sleep(0.5)
+        time.sleep(0.5)   # robot_run move_gripper: position read 1.5 s after the close command
         pos = float(self.q.get(GRIPPER_JOINT, float("nan")))
         holding = pos > self.grip_closed + self.empty_margin
+        self.get_logger().info(f"execute_pick: grip ({current or 'default'} raw): gripper {pos:.4f} m -> "
+                               f"{'HOLDING' if holding else 'EMPTY'}")
         phase("lift")
         self.follow(self.arm_action, ARM_JOINTS, start, self.move_time, gh)
         res.gripper_position = float(self.q.get(GRIPPER_JOINT, pos))
@@ -259,7 +398,7 @@ class PickServer(Node):
         goal4, pending = q.copy(), None
         stop = ApproachStop(q, max_steps=self.max_steps)
         tcp_recent, lat = [], []
-        t_next = time.monotonic()
+        t_next = t_run = time.monotonic()
         reason = None
         while reason is None:
             now = time.monotonic()
@@ -301,7 +440,9 @@ class PickServer(Node):
                         and np.ptp(np.array(tcp_recent), axis=0).max() < self.settle_tcp
                         and rng - tcp_recent[-1][0] < self.settle_near):
                     reason = "settled"
-        self.get_logger().info(f"execute_pick: stopped: {reason} after {stop.steps} steps, chunk latency median "
+        self.get_logger().info(f"execute_pick: stopped: {reason} after {stop.steps} steps in "
+                               f"{time.monotonic() - t_run:.1f} s ({stop.steps / max(time.monotonic() - t_run, 1e-3):.1f} Hz), "
+                               f"chunk latency median "
                                f"{1000 * np.median(lat) if lat else 0:.0f} ms")
         return reason
 
