@@ -117,8 +117,9 @@ public:
   Task object_task(int32_t object_id) const override;
   bool knows_bin_for_held_object() const override;
   Task bin_task() const override;
-  // Bin-front waypoint -> placing pose: drive this far straight at the bin before placing, and back after (m).
-  double bin_drive_in() const {return std::max(0.0, bin_check_distance_ - bin_distance_);}
+  // Straight move from `robot` to the placing pose (bin_distance from the bin, along the robot's heading): + forward,
+  // - backward (m). The bin pose moves to the tag once it is read, so this is measured, not the waypoint difference.
+  double bin_drive_in(const Pose2D & robot, int32_t bin_index) const;
   bool bin_from_config(int32_t bin_index) const override;
   bool viewpoints_left(size_t index) const override;
   Task viewpoint_task(size_t index) const override;

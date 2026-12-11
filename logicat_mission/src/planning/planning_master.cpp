@@ -710,7 +710,8 @@ void PlanningMaster::enter(const Transition & t)
       } else {
         // At the bin-front waypoint: straight in to the placing pose, place, and straight back out before the next
         // plan (rotate_back_out), so turns happen only outside the rotate padding.
-        const double in = targets_->bin_drive_in();
+        const auto rp = robot_->pose();
+        const double in = rp ? targets_->bin_drive_in(*rp, c.task.target_id) : 0.0;
         const auto do_place = [this, id, bin = c.task.target_id]() {
             if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
               return;
@@ -718,8 +719,9 @@ void PlanningMaster::enter(const Transition & t)
             place_->start(id, targets_->held_object(), bin);
             arm_deadline(Module::Place, timeouts_.place);
           };
-        if (in > 1e-3) {
-          report_action("bin_drive_in", false, "straight in %.2f m from the bin-front waypoint to place", in);
+        if (std::abs(in) > 0.01) {
+          report_action("bin_drive_in", false, "straight %s %.2f m from the bin-front waypoint to place",
+            in > 0.0 ? "in" : "back", std::abs(in));
           arm_deadline(Module::Place, timeouts_.place);
           tracker_->drive_straight(in, [this, id, do_place](bool ok, const std::string & why) {
               if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
