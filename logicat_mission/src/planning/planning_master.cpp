@@ -91,9 +91,6 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
   limits.scan_at_start = declare_parameter("search.scan_at_start", false);
   arm_travel_tolerance_ = declare_parameter("arm.travel_tolerance", arm_travel_tolerance_);
-  // Bin-front views (reading the tags) end like an approach: slow last part, 2 cm / 0.05 rad (issue #28). Off: the
-  // normal end (heading within 0.25 rad), the tag may sit at the image edge.
-  precise_bin_view_ = declare_parameter("path_tracker.precise_bin_view", precise_bin_view_);
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);

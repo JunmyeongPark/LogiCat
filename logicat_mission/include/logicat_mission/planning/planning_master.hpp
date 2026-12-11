@@ -91,7 +91,6 @@ private:
   // travel pose (carry when holding, else drive); after a failed pick it stays above the object otherwise.
   void arm_to_travel_pose(uint64_t id, std::function<void()> next);
   double arm_travel_tolerance_{0.10};   // rad, any joint farther from the travel pose: move the arm first
-  bool precise_bin_view_{false};        // path_tracker.precise_bin_view: bin-front views end like an approach (issue #28)
   void make_room_to_turn(uint64_t request_id, std::function<void()> next);
   // The plan was refused at its start (the first turn sweeps a wall or a box where the robot stands): drive straight
   // to where it can turn and plan the same goal again (turn_room_on_map). False: pass the result on as it is.

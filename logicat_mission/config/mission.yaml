@@ -255,7 +255,6 @@ planning_master:
         side_margin: 0.02
         footprint_back: 0.21               # = coverage.footprint_back (nav2 footprint)
         footprint_half_width: 0.158
-      precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
       approach_distance: 0.15              # control drives the last 0.15 m in APPROACH (0.02 m / 0.05 rad); 0.30
                                            # was a long slow end, now also at every bin-front waypoint (2026-12-11)
       retreat_distance: 0.20
