@@ -20,10 +20,10 @@ STATE=$HERE/../learning/smolvla/runs
 PI=${PI:-172.20.10.2}
 DS=${DS:-$(ip -4 route get "$PI" | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
 SSH="ssh -o ConnectTimeout=5 -o HostKeyAlias=pa01.local -o BatchMode=yes pa01@$PI"
-mode=$1; expo=${2:-166}; mjfps=0.0
+mode=$1; expo=${2:-166}
 case $mode in
   train) fps=30; extra=""; mj="";            ns=/camera/wrist_d435_lo; relay=1;;
-  relay) fps=30; extra=""; mj="--max-fps 10"; mjfps=10.0; ns=/camera/wrist_d435_lo; relay=1;;
+  relay) fps=30; extra=""; mj="--max-fps 10"; ns=/camera/wrist_d435_lo; relay=1;;
   c15)   fps=15; extra=""; mj="";            ns=/camera/wrist_d435;    relay=0;;
   exp)   fps=15; extra="rgb_camera.enable_auto_exposure:=false rgb_camera.exposure:=$expo"; mj=""
          ns=/camera/wrist_d435; relay=0; mode=exp$expo;;
@@ -33,7 +33,7 @@ esac
 scp -q -o HostKeyAlias=pa01.local -o BatchMode=yes \
   "$HERE/ser_bridge.py" "$HERE/wrist_cam_mjpeg.py" "$HERE/wrist_cam_throttle.py" "pa01@$PI:/tmp/" 2>/dev/null || true
 $SSH "mkdir -p ~/logicat_vla && mv /tmp/ser_bridge.py /tmp/wrist_cam_mjpeg.py /tmp/wrist_cam_throttle.py ~/logicat_vla/"
-# C++ ports (logicat_pi_tools): built on the Pi in ~/logicat_vla/ws; the .py tools are used if the build fails.
+# C++ ser_bridge (logicat_pi_tools): built on the Pi in ~/logicat_vla/ws; ser_bridge.py is used if the build fails.
 $SSH "mkdir -p ~/logicat_vla/ws/src"
 rsync -a --delete -e "ssh -o HostKeyAlias=pa01.local -o BatchMode=yes" "$HERE/../logicat_pi_tools/" "pa01@$PI:logicat_vla/ws/src/logicat_pi_tools/"
 $SSH "source /opt/ros/*/setup.bash && cd ~/logicat_vla/ws && colcon build --packages-select logicat_pi_tools >build.log 2>&1" \
@@ -61,13 +61,11 @@ tmux send-keys -t vla:cam "\$E; ros2 launch realsense2_camera rs_launch.py camer
 sleep 10
 # One JPEG encode per frame on the Pi: the driver encodes at q90 (as the dataset), mjpeg serves those bytes as they
 # are and the throttle relays the same messages (before 2026-12-11 mjpeg re-encoded the raw frames a second time).
-if [ -x \$B/wrist_cam_mjpeg ]; then MJ="\$B/wrist_cam_mjpeg --ros-args -p max_fps:=$mjfps"
-else MJ="python3 \$T/wrist_cam_mjpeg.py --no-crosshair $mj --topic /camera/wrist_d435/color/image_raw/compressed"; fi
+MJ="python3 \$T/wrist_cam_mjpeg.py --no-crosshair $mj --topic /camera/wrist_d435/color/image_raw/compressed"
 tmux send-keys -t vla:mjpeg "\$E; ros2 param set /camera/wrist_d435 camera.wrist_d435.color.image_raw.compressed.jpeg_quality 90; \$MJ" Enter
 if [ $relay = 1 ]; then
   tmux new-window -d -t vla -n throttle
-  if [ -x \$B/wrist_cam_throttle ]; then TH="\$B/wrist_cam_throttle --ros-args -p hz:=10.0"
-  else TH="python3 \$T/wrist_cam_throttle.py --hz 10"; fi
+  TH="python3 \$T/wrist_cam_throttle.py --hz 10"
   tmux send-keys -t vla:throttle "\$E; \$TH" Enter
 fi
 REMOTE

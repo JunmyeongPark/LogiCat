@@ -4,7 +4,7 @@
   <name>logicat_pi_tools</name>
   <version>0.1.0</version>
   <description>C++ ports of the Python helper nodes that run on the robot Pi (less CPU): scan_self_filter, scan_throttle,
-    wrist_cam_throttle, wrist_cam_mjpeg, ser_bridge</description>
+    ser_bridge (the wrist camera relay / MJPEG is logicat_camera_relay)</description>
   <maintainer email="noreply@example.com">LogiCat</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

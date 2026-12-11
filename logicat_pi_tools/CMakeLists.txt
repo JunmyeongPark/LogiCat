@@ -13,7 +13,7 @@ find_package(tf2 REQUIRED)
 find_package(tf2_msgs REQUIRED)
 find_package(Threads REQUIRED)
 
-foreach(n scan_self_filter scan_throttle wrist_cam_throttle wrist_cam_mjpeg)
+foreach(n scan_self_filter scan_throttle)
   add_executable(${n} src/${n}.cpp)
   target_link_libraries(${n} rclcpp::rclcpp ${sensor_msgs_TARGETS} Threads::Threads)
   install(TARGETS ${n} DESTINATION lib/${PROJECT_NAME})
