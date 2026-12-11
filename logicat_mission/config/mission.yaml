@@ -238,8 +238,8 @@ planning_master:
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
       precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
-      approach_distance: 0.15              # control drives the last 0.15 m in APPROACH (0.02 m / 0.05 rad); 0.30
-                                           # was a long slow end, now also at every bin-front waypoint (2026-12-11)
+      approach_distance: 0.08              # control drives the last 0.08 m in APPROACH (0.02 m / 0.05 rad); 0.30,
+                                           # then 0.15 were a long slow end (also at every bin-front waypoint, 2026-12-11)
       retreat_distance: 0.20
       unstick_angle: 0.6                   # rad, toward the freer side, the other side if the spin fails
       response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off
