@@ -71,26 +71,123 @@ uv venv -p 3.12 ~/.venvs/smolvla && VIRTUAL_ENV=~/.venvs/smolvla uv pip install 
 
 ## 3. 카메라 (손목 RealSense D435)
 
-### 3.1 개별 실험 (`tools/pa01_vla.sh train`)
+이 장만 보고 카메라를 실험 때와 같게 맞출 수 있게 적었습니다. 값의 출처는 세 가지입니다.
 
-| 항목 | 값 | 출처 |
-|---|---|---|
-| 컬러 | 640×480, **30 fps, 자동 노출** (데이터셋을 녹화한 설정) | `tools/pa01_vla.sh` train |
-| 깊이 | 640×480, 15 fps, 컬러에 정렬(`align_depth.enable:=true`) | 같음 |
-| VLA 입력 | Pi의 `tools/wrist_cam_mjpeg.py --no-crosshair --quality 90` → `http://<Pi>:8080/stream` (MJPEG **q90, 매 프레임**) | 같음 |
-| 검출 입력 | `tools/wrist_cam_throttle.py --hz 10`으로 10 Hz만 Wi-Fi로 보냄 (`/camera/wrist_d435_lo`) | 같음 |
-| 네임스페이스 | `camera_namespace:=camera camera_name:=wrist_d435` | 같음 |
+- **명시**: 실행 명령에 직접 넘긴 값입니다.
+- **launch 기본값**: `realsense2_camera` 4.57.7의 `rs_launch.py` 기본값입니다.
+- **장치 기본값**: D435 펌웨어가 켤 때 쓰는 값입니다. 드라이버가 따로 쓰지 않으면 이 값으로 돕니다.
 
-### 3.2 미션 스택 (같은 영상이 되게 맞춘 값)
+이번 실험에서 노출·화이트밸런스·밝기 같은 값을 손으로 바꾼 적은 **없습니다.** 모두 자동이거나 기본값입니다.
+
+### 3.1 소프트웨어
 
 | 항목 | 값 |
 |---|---|
-| bringup | `robot.launch.py mode:=hardware camera:=true camera_fps:=30 robot:=mine` (컬러·깊이 640×480 30 fps, 자동 노출) |
-| VLA 입력 | Pi에서 `python3 tools/wrist_cam_mjpeg.py --no-crosshair --quality 90 --topic /camera/color/image_raw`를 따로 띄우고, PC에서 `vla_image_url:=http://<Pi>:8080/stream` |
-| 검출 입력 | `/camera/color/image_raw/compressed` + `/camera/aligned_depth_to_color/image_raw/compressedDepth`, Wi-Fi에서는 detect_server `image_reliability:=reliable` |
+| ROS | lyrical (Pi·PC 모두 `/opt/ros/lyrical`) |
+| 드라이버 | `ros-lyrical-realsense2-camera` 4.57.7, `ros-lyrical-librealsense2` 2.57.7 (PC에서 확인. Pi 버전은 아직 확인하지 않음) |
+| 버전 확인 | `dpkg -l \| grep realsense` |
+| 영상 중계 | `tools/wrist_cam_mjpeg.py`(VLA 입력), `tools/wrist_cam_throttle.py`(검출 입력). 둘 다 Pi에서 돕니다 |
 
+### 3.2 데이터셋 녹화 때 (center_v1, `~/vla_dataset/HANDOFF.md`)
+
+정책이 학습한 영상이 이 설정입니다. VLA 입력은 이것과 같아야 합니다.
+
+```bash
+ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=camera rgb_camera.color_profile:=640,480,30 enable_depth:=false
+```
+
+```bash
+python3 tools/wrist_cam_mjpeg.py --topic /camera/camera/color/image_raw --no-crosshair --quality 90
+```
+
+- 컬러 640×480, 30 fps, RGB8, **자동 노출 켬**.
+- 노출을 고정하지 않은 이유: 장소마다 밝기가 달라서 자동 노출로 맞추기로 했습니다.
+- 자동 노출이라 빨리 움직이면 블러가 생깁니다. 그래서 천천히 시연했습니다(한 프레임 최대 관절 이동 약 0.08 rad).
+- 녹화는 MJPEG 스트림(q90, 십자선 없음)을 받아서 10 fps로 저장했습니다.
+
+### 3.3 개별 집기 실험 때 (`tools/pa01_vla.sh train`)
+
+Pi에서 실행된 카메라 명령:
+
+```bash
+ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=wrist_d435 align_depth.enable:=true enable_depth:=true rgb_camera.color_profile:=640,480,30 depth_module.depth_profile:=640,480,15
+```
+
+| 드라이버 파라미터 | 값 | 출처 |
+|---|---|---|
+| `camera_namespace` / `camera_name` | `camera` / `wrist_d435` (토픽 `/camera/wrist_d435/...`) | 명시 |
+| `rgb_camera.color_profile` | `640,480,30` | 명시 |
+| `rgb_camera.color_format` | `RGB8` | launch 기본값 |
+| `rgb_camera.enable_auto_exposure` | `true` (**자동 노출**) | launch 기본값 |
+| 컬러 수동 노출 `rgb_camera.exposure` | 166 (16.6 ms). 자동 노출이 켜져 있어 쓰이지 않음 | 장치 기본값 |
+| 컬러 화이트밸런스 | 자동 (`rgb_camera.enable_auto_white_balance` true) | 장치 기본값 |
+| 컬러 밝기·대비·감마·채도·선명도·게인 | 손대지 않음 | 장치 기본값 |
+| `enable_depth` | `true` | 명시 |
+| `depth_module.depth_profile` | `640,480,15` | 명시 |
+| `depth_module.depth_format` | `Z16` | launch 기본값 |
+| `depth_module.enable_auto_exposure` | `true` | launch 기본값 |
+| 깊이 수동 노출 / 게인 | 8500 / 16 (자동이라 쓰이지 않음) | launch 기본값 |
+| 적외선 패턴(emitter) | 켬 | 장치 기본값 |
+| `depth_module.hdr_enabled` | `false` | launch 기본값 |
+| `align_depth.enable` | `true` (깊이를 컬러에 정렬) | 명시 |
+| `enable_sync` | `false` | launch 기본값 |
+| `enable_infra1/2`, `enable_gyro/accel` | `false` | launch 기본값 |
+| `pointcloud.enable` | `false` | launch 기본값 |
+| 후처리 필터 (decimation, spatial, temporal, disparity, hole_filling) | 모두 끔 | launch 기본값 |
+| `clip_distance` | −2 (자르지 않음) | launch 기본값 |
+| `initial_reset` | `false` | launch 기본값 |
+| `config_file`, `json_file_path` | 없음 | launch 기본값 |
+| 컬러 압축 토픽 JPEG 품질 | 95 (image_transport 기본) | config_file 없음 |
+
+영상 경로:
+
+| 용도 | 경로 | 값 |
+|---|---|---|
+| VLA 입력 | Pi `wrist_cam_mjpeg.py --no-crosshair --quality 90 --topic /camera/wrist_d435/color/image_raw` → `http://<Pi>:8080/stream` | 원본 RGB를 Pi에서 JPEG **q90**으로 인코딩, **매 프레임**(30 fps) 보냄, 십자선 없음. PC는 받은 것 중 가장 최근 프레임을 씀 |
+| 검출 입력 | Pi `wrist_cam_throttle.py --hz 10` → `/camera/wrist_d435_lo` | 컬러 압축(q95)·정렬된 깊이 compressedDepth·camera_info를 짝 맞춰 10 Hz로 다시 보냄. 짝의 시간차 0.02 s 이내 |
+
+- 카메라 자체는 30 fps로 돌고, 무선으로 넘기는 양만 줄입니다. 그래서 노출(프레임 길이)이 데이터셋과 같습니다.
+- `pa01_vla.sh exp`(노출 고정)는 비교용이었고, 결과에 쓴 설정은 `train`입니다.
+
+### 3.4 미션 스택 (main, PR #42 이후)
+
+Pi `robot.launch.py mode:=hardware camera:=true robot:=mine`이 카메라를 띄웁니다.
+
+| 드라이버 파라미터 | 값 | 출처 |
+|---|---|---|
+| `camera_namespace` / `camera_name` | `''` / `camera` (토픽 `/camera/...`) | `robot.launch.py` |
+| 컬러·깊이·적외선 프로파일 | 모두 `640,480,<camera_fps>`, 기본 **30** | `robot.launch.py` |
+| 컬러 자동 노출 | 켬 (데이터셋과 같음) | launch 기본값 |
+| `align_depth.enable` | `true` | `robot.launch.py` |
+| `enable_sync` | **`true`** (개별 실험은 false) | `robot.launch.py` |
+| `config_file` | `config/d435.yaml`: 컬러 압축 JPEG 품질 **90** | PR #42 |
+| `stereo:=true`일 때 | `d435_stereo.yaml`: 적외선 패턴 끔 + 적외선 1·2 켬 (기본 false) | `robot.launch.py` |
+| 나머지 | 3.3 표의 launch·장치 기본값과 같음 | |
+
+영상 경로:
+
+| 용도 | 기본 | 개별 실험과 똑같이 하려면 |
+|---|---|---|
+| 검출 입력 | bringup이 띄우는 중계 `/camera/relay` (`camera_relay_hz` 기본 **15** Hz, reliable). `real.launch.py camera_ns` 기본값 | 개별 실험은 10 Hz였습니다. `camera_relay_hz:=10` |
+| VLA 입력 | `/camera/relay/color/image_raw/compressed` (q90, **15 Hz**) | Pi에서 `python3 tools/wrist_cam_mjpeg.py --no-crosshair --quality 90 --topic /camera/color/image_raw`를 띄우고, PC에서 `real.launch.py vla_image_url:=http://<Pi>:8080/stream`. 그러면 q90 **30 fps 매 프레임**으로 개별 실험과 같습니다 |
+
+- 2026-12-11 실물 집기 성공은 **MJPEG(`vla_image_url`)** 로 한 결과입니다. 15 Hz 중계 입력으로는 아직 집기를 시험하지 않았습니다.
 - 검출 때 그리퍼는 **닫아 둡니다**(−0.010 m). 검출 마스크 `logicat_perception/config/wrist_jaw_mask.png`가 닫힌 턱 모양이기 때문입니다. 학습 데이터는 연 상태로 녹화했으므로, VLA로 넘어갈 때 joint1 회전과 같이 엽니다.
 - 손목 카메라 아래쪽 절반은 턱이나 그 스테레오 그림자라서 깊이가 없습니다. 그래서 0.27 m보다 가까운 것은 검출하지 않습니다(`floor.py` `min_range`).
+
+### 3.5 실제 값 확인
+
+카메라가 돌고 있을 때 PC에서 전체 파라미터를 뽑아 이 장과 비교합니다. 노드 이름은 개별 실험이면 `/camera/wrist_d435`, 미션이면 `/camera/camera`입니다.
+
+```bash
+ros2 param dump /camera/camera > d435_params.yaml
+```
+
+```bash
+ros2 param get /camera/camera rgb_camera.enable_auto_exposure
+```
+
+- 수동 노출은 `rgb_camera.enable_auto_exposure:=false rgb_camera.exposure:=166`처럼 넘깁니다. 하지만 데이터셋은 자동 노출이라, 이렇게 하면 VLA 입력이 학습 때와 달라집니다.
 
 ## 4. 팔 (OpenMANIPULATOR-X, robot `mine`)
 
@@ -167,6 +264,8 @@ fastdds discovery -i 0 -p 11811
 tools/pa01_vla.sh train
 ```
 
+- `train`은 Pi tmux `vla`에 카메라(3.3절 명령), MJPEG(q90, 매 프레임, `:8080`), 검출 중계(`wrist_cam_throttle.py --hz 10` → `/camera/wrist_d435_lo`)를 띄우고, `learning/smolvla/runs/wrist_ns`에 중계 토픽을 적습니다. `integ.sh`는 이 값을 읽습니다.
+
 ```bash
 learning/smolvla/integ.sh
 ```
@@ -176,8 +275,11 @@ learning/smolvla/integ.sh
 Pi:
 
 ```bash
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true camera_fps:=30 robot:=mine opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
+ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true camera_fps:=30 camera_relay_hz:=15 robot:=mine opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0
 ```
+
+- 이 bringup이 카메라(30 fps, 자동 노출, JPEG q90)와 중계 `/camera/relay`(15 Hz, reliable)를 같이 띄웁니다. PC 노드는 중계만 받습니다(3.4절).
+- 아래 MJPEG는 VLA 입력을 개별 실험과 똑같이(q90, 30 fps 매 프레임) 하려고 따로 띄웁니다.
 
 ```bash
 python3 tools/wrist_cam_mjpeg.py --no-crosshair --quality 90 --topic /camera/color/image_raw
@@ -194,8 +296,10 @@ HF_HUB_OFFLINE=1 ~/.venvs/smolvla/bin/python learning/smolvla/pick_server.py --r
 ```
 
 ```bash
-ros2 run logicat_perception detect_server --ros-args -p classifier:=vlm -p image_reliability:=reliable
+ros2 run logicat_perception detect_server --ros-args -p classifier:=vlm -p image_reliability:=reliable -p color_topic:=/camera/relay/color/image_raw/compressed -p depth_topic:=/camera/relay/aligned_depth_to_color/image_raw/compressedDepth -p info_topic:=/camera/relay/color/camera_info
 ```
+
+- 2026-12-11 단발 시험 때는 PR #42 전이라 `/camera/...`를 직접 받았습니다. 지금은 위처럼 중계 토픽을 받습니다(`real.launch.py`도 같음).
 
 ```bash
 python3 tools/pick_once.py
