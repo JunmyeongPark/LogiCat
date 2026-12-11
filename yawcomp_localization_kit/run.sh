@@ -95,10 +95,10 @@ case "$CMD" in
       ros2 launch "$KIT/launch/localization.launch.py" "${LAUNCH_ARGS[@]}" &
       LAUNCH_PID=$!
       trap 'kill -INT $LAUNCH_PID 2>/dev/null; wait $LAUNCH_PID; exit 0' INT TERM
-      sleep "${START_FIT_DELAY:-8}"
+      # no fixed delay (was 8 s): start_pose_fit.py itself waits for /map, the scan and AMCL's TF
       say "start pose from the scan (START_FIT=1)"
       # only around the start (the start zone): the mirror pose of a symmetric arena is never taken
-      python3 "$KIT/tools/start_pose_fit.py" "--near=${START_X:-0},${START_Y:-0},${START_RADIUS:-0.7}" || \
+      python3 "$KIT/tools/start_pose_fit.py" --wait=40 "--near=${START_X:-0},${START_Y:-0},${START_RADIUS:-0.7}" || \
         warn "start pose not set: ./run.sh start-pose --pick=N (or --near=X,Y), or RViz 2D Pose Estimate"
       wait $LAUNCH_PID
       exit $?

@@ -313,13 +313,11 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 
   RCLCPP_INFO(logger, "Wait for IMU re-calibration");
   opencr_->imu_recalibration();
-  rclcpp::sleep_for(std::chrono::seconds(3));
-
-  // The OpenCR does not answer while it re-calibrates the IMU, which can take longer than the 3 s above
-  // (pa01, 2026-12-10): keep asking for up to 10 s more before giving up.
-  bool read_ok = opencr_->read_all();
-  for (int i = 0; !read_ok && i < 20; ++i) {
-    rclcpp::sleep_for(std::chrono::milliseconds(500));
+  // The OpenCR does not answer while it re-calibrates the IMU (~2.6 s, pa01 2026-12-11): poll until it answers
+  // again instead of a fixed wait, for up to 13 s before giving up.
+  bool read_ok = false;
+  for (int i = 0; !read_ok && i < 130; ++i) {
+    rclcpp::sleep_for(std::chrono::milliseconds(100));
     read_ok = opencr_->read_all();
   }
   if (!read_ok) {
