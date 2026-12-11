@@ -14,16 +14,15 @@ hardware_state_machine:
       timeout: 1.0
     controllers:
       manager: /controller_manager
-      required: [joint_state_broadcaster, diff_drive_controller, arm_controller, gripper_controller]
       drive: diff_drive_controller   # deactivated in FAULT (halts the wheels), re-activated by /hw/reset
       drive_topics: [/odom]           # published by the drive controller (silent while it is off)
-      period: 1.0
     localization:                    # checked for /hw/start and in RUN only (Cartographer runs on the PC)
       enabled: true
       parent: map
       child: odom
       max_age: 0.5                   # Cartographer sends map -> odom at 50 Hz over Wi-Fi
-      max_future: 0.2                # PC clock ahead of the Pi (a 0.19 s skew broke the TF on 2026-12-02)
+      max_future: 1.2                # AMCL stamps map -> odom transform_tolerance (1.0 s, kit localization.yaml)
+                                     # ahead, + 0.2 s PC/Pi clock skew (a 0.19 s skew broke the TF on 2026-12-02)
     camera:                          # wrist D435, checked in RUN while the mission is in SEARCH/PICK/PLACE
       enabled: false                 # enable once the mission uses the camera on the robot
       topic: /camera/color/camera_info
@@ -118,6 +117,12 @@ planning_master:
       plane_max_tilt_deg: 12.0
       plane_max_height_error: 0.06                 # m, plane distance vs TF camera height
     search:
+      bin_zone_half_depth: 0.15 # m: sightings inside a bin's box (bin_poses, moved by its tag) +bin_zone_margin are
+      bin_zone_half_width: 0.13 #    not recorded, whatever class (bin walls and rims, real maze 2026-12-11)
+      bin_zone_margin: 0.05
+      persist_min: 1.0          # s: an object is recorded only when seen at the same place (persist_radius) this long
+      persist_radius: 0.08      #    (image stamps); a stray frame is not an obstacle. 0 = record at once
+      persist_forget: 3.0       # s: a candidate not seen again for this long is dropped
       unknown_wall_margin: 0.0  # m: an "unknown" sighting with a map wall or LiDAR obstacle (box) this close is not
                                 # recorded (the foot of the wall or box; real maze 2026-12-10). 0 = record everything
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
