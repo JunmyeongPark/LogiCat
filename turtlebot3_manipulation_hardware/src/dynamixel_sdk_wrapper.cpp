@@ -18,6 +18,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace robotis
 {
@@ -72,6 +73,20 @@ uint16_t DynamixelSDKWrapper::ping()
   return model_number;
 }
 
+// OpenCR (turtlebot3_manipulation firmware) answers in ~35 ms on pa01 (2026-12-10), just past the SDK's own reply
+// wait for a short packet (2 x 16 ms latency timer + 2 ms): the late reply then landed in the next transaction, and
+// a read reply landing in writeTxRx's 11-byte stack buffer was a "stack smashing" crash. So every transaction drops
+// what is left on the port first, waits up to kReplyTimeoutMs for its own reply, receives into a full-size buffer,
+// and is tried up to kAttempts times.
+namespace
+{
+constexpr double kReplyTimeoutMs = 100.0;
+constexpr int kAttempts = 3;
+constexpr size_t kRxMax = 1024;   // >= RXPACKET_MAX_LEN of the SDK
+constexpr size_t kPktId = 4;
+constexpr size_t kPktError = 8;
+}  // namespace
+
 bool DynamixelSDKWrapper::read(
   const uint16_t & address,
   const uint16_t & length,
@@ -81,19 +96,24 @@ bool DynamixelSDKWrapper::read(
 
   int32_t dxl_comm_result = COMM_RX_FAIL;
   uint8_t dxl_error = 0;
-
-  dxl_comm_result = packet_handler_->readTxRx(
-    port_handler_, id_, address, length, data, &dxl_error);
-
-  if (dxl_comm_result != COMM_SUCCESS) {
-    error_print(packet_handler_->getTxRxResult(dxl_comm_result));
-    return false;
-  } else if (dxl_error != 0) {
-    error_print(packet_handler_->getRxPacketError(dxl_error));
-    return false;
+  for (int attempt = 0; attempt < kAttempts; ++attempt) {
+    port_handler_->clearPort();
+    dxl_error = 0;
+    dxl_comm_result = packet_handler_->readTx(port_handler_, id_, address, length);
+    if (dxl_comm_result == COMM_SUCCESS) {
+      port_handler_->setPacketTimeout(kReplyTimeoutMs);
+      dxl_comm_result = packet_handler_->readRx(port_handler_, id_, length, data, &dxl_error);
+    }
+    if (dxl_comm_result == COMM_SUCCESS && dxl_error == 0) {
+      return true;
+    }
   }
 
-  return true;
+  std::cerr << "\033[1;31m[ERROR] [DynamixelSDKWrapper] read addr " << address << " len " << length << ": "
+            << (dxl_comm_result != COMM_SUCCESS ? packet_handler_->getTxRxResult(dxl_comm_result) :
+                packet_handler_->getRxPacketError(dxl_error))
+            << " (result " << dxl_comm_result << ", " << kAttempts << " tries)\033[0m" << std::endl;
+  return false;
 }
 
 uint8_t DynamixelSDKWrapper::read_byte(const uint16_t & address)
@@ -107,31 +127,43 @@ uint8_t DynamixelSDKWrapper::read_byte(const uint16_t & address)
 bool DynamixelSDKWrapper::write(
   const uint16_t & address,
   const uint16_t & length,
-  uint8_t * data)
+  uint8_t * data,
+  int attempts)
 {
   std::lock_guard<std::mutex> lock(sdk_handler_m_);
 
   int32_t dxl_comm_result = COMM_RX_FAIL;
   uint8_t dxl_error = 0;
-
-  dxl_comm_result = packet_handler_->writeTxRx(
-    port_handler_, id_, address, length, data, &dxl_error);
-
-  if (dxl_comm_result != COMM_SUCCESS) {
-    error_print(packet_handler_->getTxRxResult(dxl_comm_result));
-    return false;
-  } else if (dxl_error != 0) {
-    error_print(packet_handler_->getRxPacketError(dxl_error));
-    return false;
+  std::vector<uint8_t> rx(kRxMax, 0);
+  for (int attempt = 0; attempt < attempts; ++attempt) {
+    port_handler_->clearPort();
+    dxl_error = 0;
+    dxl_comm_result = packet_handler_->writeTxOnly(port_handler_, id_, address, length, data);
+    if (dxl_comm_result == COMM_SUCCESS) {
+      port_handler_->setPacketTimeout(kReplyTimeoutMs);
+      do {
+        dxl_comm_result = packet_handler_->rxPacket(port_handler_, rx.data());
+      } while (dxl_comm_result == COMM_SUCCESS && rx[kPktId] != id_);
+      if (dxl_comm_result == COMM_SUCCESS) {
+        dxl_error = rx[kPktError];
+      }
+    }
+    if (dxl_comm_result == COMM_SUCCESS && dxl_error == 0) {
+      return true;
+    }
   }
 
-  return true;
+  std::cerr << "\033[1;31m[ERROR] [DynamixelSDKWrapper] write addr " << address << " len " << length << ": "
+            << (dxl_comm_result != COMM_SUCCESS ? packet_handler_->getTxRxResult(dxl_comm_result) :
+                packet_handler_->getRxPacketError(dxl_error))
+            << " (result " << dxl_comm_result << ", " << attempts << " tries)\033[0m" << std::endl;
+  return false;
 }
 
-bool DynamixelSDKWrapper::write_byte(const uint16_t & address, uint8_t data)
+bool DynamixelSDKWrapper::write_byte(const uint16_t & address, uint8_t data, int attempts)
 {
   uint8_t * data_ptr = &data;
-  return this->write(address, 1, &data_ptr[0]);
+  return this->write(address, 1, &data_ptr[0], attempts);
 }
 }  // namespace turtlebot3_manipulation_hardware
 }  // namespace robotis

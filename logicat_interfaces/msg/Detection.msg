@@ -9,4 +9,5 @@ float32 yaw                   # long axis in the floor plane [rad], 0 if not def
 float32 height                # top above the floor [m]
 float32 confidence
 bool partial                  # touches the image border or the jaw mask
+int32[4] bbox                 # x1 y1 x2 y2 [px] in the color image (which side a partial one is cut on); 0 for tags
 int32 tag_id                  # AprilTag id when object_class == "bin_tag"; the tag decides the bin material

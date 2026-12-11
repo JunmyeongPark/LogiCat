@@ -4,6 +4,9 @@ wrist-camera view, camera optical frame.
 Per goal: wait for `frames` fresh synced color + aligned-depth pairs (received after the goal arrived), median the
 depth per pixel, fit the floor plane (RANSAC), fit cylinders/boxes to what sticks out (floor.py, shape_fit.py),
 classify by shape and size (classify.py). With detect_bins, AprilTag 36h11 -> object_class "bin_tag".
+classifier:=vlm: the class comes from the model server's VLM (/model/classify, learning/smolvla/model_server.py, the
+pick policy's own weights) times the shape likelihood (vlm_classify.py); the posture stays from the shape. If the
+server does not answer, the shape rules decide and the log says so.
 
 Faults: H03 no frames (or no camera_info) within `frame_timeout`; F12 no floor plane (floor_valid false).
 The result is always returned with succeed(); the mission reads `fault` and `floor_valid`.
@@ -29,7 +32,11 @@ from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
+from logicat_interfaces.srv import ClassifyCrops
+from sensor_msgs.msg import CompressedImage as CompressedImageMsg
+
 from . import classify as C
+from . import vlm_classify as V
 from .floor import DEFAULTS, find_objects
 from .tags import find_tags, make_detector
 
@@ -110,6 +117,13 @@ class DetectServer(Node):
         self.tag_ids = list(p("tag_ids", [30, 31, 32]).value)  # empty = any id
         self.fit_args = {k: p(k, v).value for k, v in DEFAULTS.items()}
         self.save_dir = p("save_dir", "").value  # "" = off; else each goal's color/median depth/K go here (tests)
+        self.classifier = p("classifier", "shape").value  # shape | vlm (model server /model/classify)
+        if self.classifier not in ("shape", "vlm"):
+            raise ValueError(f"classifier must be 'shape' or 'vlm', not {self.classifier!r}")
+        self.classify_timeout = p("classify_timeout", 10.0).value  # s for one /model/classify call (first ~0.7 s)
+        self.classify_client = (self.create_client(ClassifyCrops, p("classify_service", "/model/classify").value,
+                                                   callback_group=ReentrantCallbackGroup())
+                                if self.classifier == "vlm" else None)
         self.mask_warned = False
 
         path = self.jaw_mask_path or str(Path(get_package_share_directory("logicat_perception")) / "config" / "wrist_jaw_mask.png")
@@ -306,10 +320,17 @@ class DetectServer(Node):
 
         fb.phase = "classify"
         gh.publish_feedback(fb)
-        for o in objs:
-            if o["height"] > self.max_object_height:
-                continue
+        objs = [o for o in objs if o["height"] <= self.max_object_height]
+        vlm = self.vlm_probs(color, objs) if self.classifier == "vlm" and objs else None
+        for i, o in enumerate(objs):
             cls, posture, conf = C.classify(o["fit"] if o["shape"] != "unknown shape" else None)
+            if vlm is not None and o["shape"] != "unknown shape":
+                c = int(vlm[i].argmax())
+                cls, conf = V.CLASSES[c], float(vlm[i][c])
+                why = V.size_reject(cls, o["fit"])
+                if why:   # not a target: a scrap at the jaw edge, a wall box, or a fragment
+                    self.get_logger().info(f"  obj {i}: {cls} {conf:.2f} but {why} -> unknown")
+                    cls = C.UNKNOWN
             det = Detection()
             det.object_class = cls
             det.posture = posture
@@ -318,6 +339,7 @@ class DetectServer(Node):
             det.height = float(o["height"])
             det.confidence = float(conf)
             det.partial = bool(o["touches_edge"])
+            det.bbox = [int(v) for v in o["bbox"]]
             det.tag_id = -1
             res.detections.append(det)
         if goal.detect_bins:
@@ -338,6 +360,31 @@ class DetectServer(Node):
             + (f", saved {save}" if save else ""))
         gh.succeed()
         return res
+
+    def vlm_probs(self, color, objs):
+        """VLM x shape class probabilities (len(objs) x 3) from the model server, or None (then shape rules)."""
+        if not self.classify_client.wait_for_service(timeout_sec=1.0):
+            self.get_logger().warning("detect: /model/classify not available, shape rules decide")
+            return None
+        req = ClassifyCrops.Request(classes=V.CLASSES)
+        for c in V.crops_for(color, objs):
+            m = CompressedImageMsg()
+            m.format = "jpeg"
+            m.data = cv2.imencode(".jpg", c, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+            req.crops.append(m)
+        fut = self.classify_client.call_async(req)
+        t_end = time.monotonic() + self.classify_timeout
+        while not fut.done() and time.monotonic() < t_end:
+            time.sleep(0.01)
+        r = fut.result() if fut.done() else None
+        if r is None or r.error:
+            self.get_logger().warning(f"detect: /model/classify {'timed out' if r is None else r.error}, "
+                                      f"shape rules decide")
+            return None
+        p = V.combine(np.asarray(r.probs, float).reshape(len(objs), len(V.CLASSES)), objs)
+        self.get_logger().info(f"  vlm x shape: " + "; ".join(
+            " ".join(f"{c} {v:.2f}" for c, v in zip(V.CLASSES, row)) for row in p) + f" ({r.latency_ms:.0f} ms)")
+        return p
 
     def _save(self, color, depth, K, header):
         """color.jpg (masked), depth.png (16-bit median, mm), K.txt in save_dir/<stamp>/ for offline regression."""

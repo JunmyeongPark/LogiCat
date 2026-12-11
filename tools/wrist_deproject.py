@@ -22,7 +22,7 @@ import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
-NS = "/camera/wrist_d435"
+NS = os.environ.get("WRIST_NS", "/camera/wrist_d435")   # /camera/wrist_d435_lo: 10 Hz relay (wrist_cam_throttle.py)
 
 
 def decode_color(msg):
@@ -52,7 +52,7 @@ def norm_to_px(un, vn, w, h):
     return min(w - 1, int(round(un / 1000 * w))), min(h - 1, int(round(vn / 1000 * h)))
 
 
-JAW_MASK = Path(__file__).resolve().parent / "wrist_jaw_mask.png"
+JAW_MASK = Path(__file__).resolve().parent / os.environ.get("WRIST_JAW_MASK", "wrist_jaw_mask.png")   # wrist_jaw_mask_open.png: gripper open
 MASK_GRAY = 128
 
 

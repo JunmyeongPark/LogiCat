@@ -32,7 +32,12 @@ amcl:
     recovery_alpha_slow: 0.0
     random_seed: -1
     resample_interval: 1
-    robot_model_type: nav2_amcl::DifferentialMotionModel
+    # Omni, not Differential (2026-12-10): DifferentialMotionModel takes a step under ~1 cm as "along the heading", so
+    # slow reversing (0.05 m/s, 4 Hz updates: 1.0-1.5 cm per update) moved the particles forward and AMCL counted only
+    # 40-60 % of the backward motion (pa10 bags 1210_154134 / 1210_160721; the team report saw the same reverse pull).
+    # Omni moves the particles by the odom (dx, dy) as given: same input 96 %, forward unchanged (87 -> 90 %).
+    # alpha5 (above) is Omni's sideways noise.
+    robot_model_type: nav2_amcl::OmniMotionModel
     save_pose_rate: 0.5
     sigma_hit: 0.2
     tf_broadcast: true
