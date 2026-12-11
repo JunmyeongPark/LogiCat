@@ -10,7 +10,7 @@ odom, yawcomp_localization_kit) and collision_monitor already up. No Nav2 stack,
 The /detect server (logicat_perception detect_server) and control (logicat_control control_master: TrackGoal for the
 base, ArmGoal for the arm) are started when installed; a missing package is skipped with a warning.
 
-vla:=true also starts, with the SmolVLA venv python (vla_python), learning/smolvla/model_server.py (the policy loaded
+vla:=true (default) also starts, with the SmolVLA venv python (vla_python), learning/smolvla/model_server.py (the policy loaded
 once: /model/classify, /model/predict_chunk) and learning/smolvla/pick_server.py (/execute_pick), and sets
 detect_server classifier:=vlm and control arm.pick_method:=vla.
 """
@@ -99,8 +99,9 @@ def generate_launch_description():
         DeclareLaunchArgument('start_control', default_value='true',
                               description='Start logicat_control control_master (TrackGoal, ArmGoal)'),
         DeclareLaunchArgument('control_params', default_value='', description='Parameter file(s) for control_master'),
-        DeclareLaunchArgument('vla', default_value='false',
-                              description='VLM classes in /detect and VLA picks (model_server + pick_server)'),
+        DeclareLaunchArgument('vla', default_value='true',
+                              description='VLM classes in /detect and VLA picks (model_server + pick_server); '
+                                          'false: ik picks (control.yaml arm.pick_method)'),
         DeclareLaunchArgument('vla_python', default_value=str(Path.home() / '.venvs/smolvla/bin/python')),
         DeclareLaunchArgument('vla_dir', default_value='', description='learning/smolvla of this checkout by default'),
         DeclareLaunchArgument('vla_model', default_value=str(
