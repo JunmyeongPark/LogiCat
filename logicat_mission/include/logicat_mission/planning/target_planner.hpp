@@ -179,6 +179,7 @@ private:
   double reach_x_{0.16};
   bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
                                        // bases and box edges recorded as unknown closed every path)
+  std::set<int32_t> bin_read_;   // bins whose tag is read (indices of bin_poses); empty: all. The rest is inferred
   bool infer_last_bin_{true};   // false: the third bin also has to show its tag (mission order 2026-12-10)
   double bin_distance_{0.25};
   double merge_distance_{0.05};

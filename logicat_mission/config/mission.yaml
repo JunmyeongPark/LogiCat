@@ -158,6 +158,7 @@ planning_master:
       bin_poses: [2.217, 0.50, 0.0,  2.217, 1.00, 0.0,  2.217, 1.50, 0.0]
       bin_tag_ids: [30, 31, 32]                    # AprilTag 36h11 at each bin centre -> material (D20, 12-07)
       bin_tag_classes: ["can", "plastic", "paper"]
+      bin_read: [1, 2]       # bins (bin_poses index) whose tag is read; the third is inferred from these two. [] = all
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
       bin_check_distance: 0.30  # m: bin-front waypoint, this far from the bin centre facing it: the tag is read here

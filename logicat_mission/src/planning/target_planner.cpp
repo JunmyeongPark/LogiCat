@@ -27,6 +27,9 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
   reach_x_ = node_.declare_parameter("target_planner.reach_x", reach_x_);
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
   infer_last_bin_ = node_.declare_parameter("target_planner.infer_last_bin", infer_last_bin_);
+  for (const auto i : node_.declare_parameter("target_planner.bin_read", std::vector<int64_t>{})) {
+    bin_read_.insert(static_cast<int32_t>(i));
+  }
   unknown_objects_block_ = node_.declare_parameter("target_planner.unknown_objects_block", unknown_objects_block_);
   merge_distance_ = node_.declare_parameter("target_planner.merge_distance", merge_distance_);
   obstacle_radius_ = node_.declare_parameter("target_planner.obstacle_radius", obstacle_radius_);
@@ -739,7 +742,9 @@ Task TargetPlanner::bin_check_task() const
     double best = std::numeric_limits<double>::max();
     for (size_t i = 0; i < bins_.size(); ++i) {
       const int32_t id = static_cast<int32_t>(i);
-      if (!bin_valid_[i] || !bins_[i].bin_class.empty() || (round == 0 && checked_bins_.count(id))) {
+      if (!bin_valid_[i] || !bins_[i].bin_class.empty() || (round == 0 && checked_bins_.count(id)) ||
+        (!bin_read_.empty() && !bin_read_.count(id)))
+      {
         continue;
       }
       const double yaw = yaw_of(bins_[i].pose.pose.orientation);
