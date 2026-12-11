@@ -7,7 +7,7 @@ poses, duration from the joint that moves most). The module never talks to ROS: 
   POSE   move to drive / observe / carry / bin_look (joint1 overridden when not NaN), one point,
          duration = max(min_duration, largest joint change / speed)
   PICK   open -> approach (pre pose) -> descend (straight line) -> close -> check (F21: back up, fail) -> lift
-         -> verify (F21 if lost). Out of reach: F20. pick_method 'vla' is a placeholder (F90 "vla not implemented")
+         -> verify (F21 if lost). Out of reach: F20. pick_method 'vla' sends the whole pick to /execute_pick (learning/smolvla/pick_server.py) and checks the grip
          pick_method 'dwell' (state-machine tests without grasping, 2026-12-10): the arm does not reach; the gripper goes
          to `dwell_hold` (reads "holding" with nothing in the jaws), waits `dwell_time`, succeeds. PLACE then opens and
          closes the gripper in place (reads empty). The F21 / F22 checks stay, so a gripper opened by hand still counts.
@@ -39,7 +39,7 @@ F90_MODULE_ERROR = 'F90'
 
 @dataclass
 class ArmParams:
-    pick_method: str = 'ik'                                    # 'ik', 'vla' (placeholder) or 'dwell' (no reach)
+    pick_method: str = 'ik'                                    # 'ik', 'vla' (/execute_pick) or 'dwell' (no reach)
     dwell_hold: float = 0.010      # m, dwell: gripper position that reads "holding" (closed + margin .. open threshold)
     dwell_time: float = 1.0        # s, dwell: "the arm did it"
     drive_pose: list = field(default_factory=lambda: [0.0, -0.446, -1.072, 1.985])
@@ -83,6 +83,7 @@ class TrajRequest:
     points: list                   # positions per point
     times: list                    # time_from_start per point [s]
     velocities: list = None        # for the last point only (POSE: zeros, as arm_motion.cpp), None = not set
+    pick: dict = None              # controller 'execute_pick': the ExecutePick goal fields (pick_method vla)
 
 
 @dataclass
@@ -90,6 +91,7 @@ class TrajResult:
     id: int
     ok: bool
     detail: str = ''
+    code: str = ''                  # execute_pick: the executor's fault code (F20 / F21 / F90 ...)
 
 
 class ArmFault(Exception):
@@ -111,6 +113,7 @@ class ArmController:
         self.goal = None
         self.seq = None
         self.waiting = None        # request id we wait for
+        self.waiting_pick = False  # that request is an execute_pick: its result goes into the sequence
         self.until = None          # time we wait until
         self.phase = ''
         self.result = None         # (state 'SUCCEEDED' / 'FAILED' / 'CANCELED', fault code, detail) once finished
@@ -151,7 +154,10 @@ class ArmController:
             if res is None:
                 return out, cancels
             self.waiting = None
-            if not res.ok:
+            if self.waiting_pick:                    # the sequence reads the executor's result itself
+                self.waiting_pick = False
+                send = res
+            elif not res.ok:
                 self.result = ('FAILED', F90_MODULE_ERROR, res.detail or 'trajectory failed')
                 self.seq.close()
                 return out, cancels
@@ -161,12 +167,17 @@ class ArmController:
             self.until = None
         while True:
             try:
-                step = self.seq.send(send)
+                step, send = self.seq.send(send), None
             except StopIteration:
                 self.result = ('SUCCEEDED', '', '')
                 break
             except ArmFault as e:
                 self.result = ('FAILED', e.code, e.detail)
+                break
+            if step[0] == 'execute_pick':           # ('execute_pick', goal fields): the VLA pick server
+                self.next_id += 1
+                out.append(TrajRequest(self.next_id, 'execute_pick', [], [], [], None, pick=step[1]))
+                self.waiting, self.waiting_pick = self.next_id, True
                 break
             if step[0] == 'traj':
                 _, ctrl, names, points, times, vel = step
@@ -251,7 +262,19 @@ class ArmController:
             self.last_grasp_z = self.grasp_z(g)
             return
         if self.p.pick_method == 'vla':
-            raise ArmFault(F90_MODULE_ERROR, 'vla not implemented')
+            # the VLA pick server (learning/smolvla/pick_server.py, /execute_pick) does open, reach, close and lift
+            if g.target is None:
+                raise ArmFault(F20_CANNOT_GRASP, g.target_detail or 'no target')
+            self.phase = 'vla'
+            res = yield ('execute_pick', dict(target=tuple(g.target), object_class=g.object_class, posture=g.posture,
+                                              yaw=g.yaw, grasp_z=self.grasp_z(g)))
+            if not res.ok:
+                raise ArmFault(res.code or F90_MODULE_ERROR, res.detail or 'execute_pick failed')
+            self.phase = 'verify'
+            if not self._holding():
+                raise ArmFault(F21_GRASP_MISSED, f'vla: gripper reads empty ({self.gripper.position(self.robot):.4f} m)')
+            self.last_grasp_z = self.grasp_z(g)
+            return
         if self.p.pick_method != 'ik':
             raise ArmFault(F90_MODULE_ERROR, f'unknown pick_method "{self.p.pick_method}"')
         if g.target is None:

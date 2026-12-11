@@ -66,9 +66,11 @@ void OpenCR::play_sound(uint8_t sound) const
 
 void OpenCR::imu_recalibration()
 {
+  // Sent once: the OpenCR stays silent for ~2.6 s while it re-calibrates (pa01, 2026-12-11), so the missing
+  // status is expected, and every retry started another re-calibration.
   dxl_sdk_wrapper_->write_byte(
     opencr_control_table.imu_re_calibration.address,
-    opencr_control_table.imu_re_calibration.length);
+    opencr_control_table.imu_re_calibration.length, 1);
 }
 
 opencr::IMU OpenCR::get_imu()

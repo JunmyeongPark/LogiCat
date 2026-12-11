@@ -7,6 +7,7 @@ and serves http://<pi>:8080/ for a browser on the PC. A crosshair marks the imag
 """
 import argparse
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
@@ -15,11 +16,15 @@ import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-latest = {"jpg": None}
+latest = {"jpg": None, "t": 0.0}
 cond = threading.Condition()
 
 
-def on_image(msg, quality, crosshair=True):
+def on_image(msg, quality, crosshair=True, max_fps=0.0):
+    now = time.monotonic()
+    if max_fps > 0 and now - latest["t"] < 1.0 / max_fps - 0.005:   # keep the camera's exposure, send fewer frames
+        return
+    latest["t"] = now
     img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, -1)
     if msg.encoding == "rgb8":
         img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
@@ -71,10 +76,11 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--no-crosshair", action="store_true", help="clean frames (dataset recording)")
+    ap.add_argument("--max-fps", type=float, default=0.0, help="serve at most this many frames/s (0 = every frame)")
     a = ap.parse_args()
     rclpy.init()
     node = rclpy.create_node("wrist_cam_mjpeg")
-    node.create_subscription(Image, a.topic, lambda m: on_image(m, a.quality, not a.no_crosshair), qos_profile_sensor_data)
+    node.create_subscription(Image, a.topic, lambda m: on_image(m, a.quality, not a.no_crosshair, a.max_fps), qos_profile_sensor_data)
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever, daemon=True).start()
     print(f"serving {a.topic} on http://0.0.0.0:{a.port}/", flush=True)
     rclpy.spin(node)
