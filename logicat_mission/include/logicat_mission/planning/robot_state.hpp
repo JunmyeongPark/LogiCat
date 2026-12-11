@@ -60,7 +60,7 @@ private:
   std::string gripper_joint_{"gripper_left_joint"};
   double still_linear_{0.005};
   double still_angular_{0.01};
-  double gripper_closed_{-0.003};   // real command lower limit (mission.yaml grip.closed)
+  double gripper_closed_{-0.010};   // real command lower limit (mission.yaml grip.closed, -0.010 since 12-11)
   double empty_margin_{0.002};
   double open_threshold_{0.020};   // below the open command 0.0215 (mission.yaml grip.open_threshold)
 

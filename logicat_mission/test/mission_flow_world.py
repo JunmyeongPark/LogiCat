@@ -63,9 +63,9 @@ from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
-# Gripper (gripper_left_joint, m) as on the robot: command range -0.003 .. 0.0225 (ros2_control xacro), closed = lower
+# Gripper (gripper_left_joint, m) as on the robot: command range -0.010 .. 0.0225 (ros2_control xacro), closed = lower
 # limit, open = the IK executor's grip_open that real.launch.py gives (0.0215, above mission grip.open_threshold 0.020).
-GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.010
 REPO = HERE.parents[1]
 STATES = {0: 'WAIT', 1: 'SEARCH', 2: 'PATH_PLANNING', 3: 'PATH_TRACKING', 4: 'PICK', 5: 'PLACE', 6: 'FAULT', 7: 'DONE'}
 BIN_OF = {'can': 'can', 'bottle': 'plastic', 'carton': 'paper'}

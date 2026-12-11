@@ -19,7 +19,7 @@ detect_server:
     image_subscription: on_demand  # Wi-Fi: subscribe colour/depth only while /detect goals run
     image_linger: 5.0
     # Closed-jaw mask for 640 x 480 colour images. "" = the package's wrist_jaw_mask.png, "none" = no mask.
-    # It assumes the gripper is closed (about -0.003): close it before the floor/object checks.
+    # It assumes the gripper is closed (about -0.010): close it before the floor/object checks.
     jaw_mask: ""
     default_frames: 5            # frames per request (median depth)
     frame_timeout: 0.0           # s without a colour + depth pair -> H03; 0 = wait until frames come (no timeouts, 2026-12-09)

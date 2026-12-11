@@ -4,10 +4,10 @@
 # real.launch.py already passes grip_open / grip_closed / empty_margin as below; this file overrides it.
 ik_executor:
   ros__parameters:
-    # Gripper (gripper_left_joint [m], command range -0.003 .. 0.0225). Keep in step with mission.yaml grip.*:
+    # Gripper (gripper_left_joint [m], command range -0.010 .. 0.0225). Keep in step with mission.yaml grip.*:
     # grip_open must stay above grip.open_threshold (0.020), or an opened gripper reads as holding something.
     grip_open: 0.0215
-    grip_closed: -0.003
+    grip_closed: -0.010
     empty_margin: 0.002          # closed + margin or less = nothing between the jaws
     # MEASURE on your robot: tool tip height over the bin opening when placing [m]. 0.25 is a placeholder.
     # Reach at x 0.25 m ends near 0.27 m; above that the executor pulls the release point up to 8 cm towards the
