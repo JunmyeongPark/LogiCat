@@ -23,7 +23,8 @@ hardware_state_machine:
       parent: map
       child: odom
       max_age: 0.5                   # Cartographer sends map -> odom at 50 Hz over Wi-Fi
-      max_future: 0.2                # PC clock ahead of the Pi (a 0.19 s skew broke the TF on 2026-12-02)
+      max_future: 1.2                # AMCL stamps map -> odom transform_tolerance (1.0 s, kit localization.yaml)
+                                     # ahead, + 0.2 s PC/Pi clock skew (a 0.19 s skew broke the TF on 2026-12-02)
     camera:                          # wrist D435, checked in RUN while the mission is in SEARCH/PICK/PLACE
       enabled: false                 # enable once the mission uses the camera on the robot
       topic: /camera/color/camera_info
