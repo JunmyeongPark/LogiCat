@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>logicat_camera_relay</name>
+  <version>0.1.0</version>
+  <description>Wrist D435 relay on the robot Pi: matched colour/depth pairs at a lower rate for the PC, and the driver's own colour JPEG served as MJPEG (no second encode)</description>
+  <maintainer email="noreply@example.com">LogiCat</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

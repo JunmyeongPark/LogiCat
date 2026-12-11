@@ -18,6 +18,7 @@
   <exec_depend>ros2_control</exec_depend>
   <exec_depend>ros2_controllers</exec_depend>
   <exec_depend>rviz2</exec_depend>
+  <exec_depend>logicat_camera_relay</exec_depend>
   <exec_depend>turtlebot3_manipulation_description</exec_depend>
   <exec_depend>xacro</exec_depend>
   <exec_depend>coin_d4_driver</exec_depend>
