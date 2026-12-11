@@ -27,9 +27,11 @@ class FakeArm:
         self.requests = []
         self.canceled = []
 
+    pick_result = (True, '', '')   # execute_pick: (success, fault code, detail)
+
     def send(self, now, req):
         self.requests.append(req)
-        self.running.append((now + req.times[-1], req))
+        self.running.append((now + (req.times[-1] if req.times else 1.0), req))
 
     def cancel(self, rid):
         self.canceled.append(rid)
@@ -44,6 +46,12 @@ class FakeArm:
             n = self.requests.index(r) + 1
             if n in self.fail:
                 results.append(TrajResult(r.id, False, 'error -4 PATH_TOLERANCE_VIOLATED'))
+                continue
+            if r.controller == 'execute_pick':      # the VLA pick server: grips (or not) and reports
+                ok, code, detail = self.pick_result
+                if ok and self.obj:
+                    self.joints[arm_ik.GRIPPER_JOINT] = 0.016
+                results.append(TrajResult(r.id, ok, detail, code))
                 continue
             for name, q in zip(r.joint_names, r.points[-1]):
                 if name == arm_ik.GRIPPER_JOINT and q < 0.016 and self.obj:
@@ -135,7 +143,7 @@ def test_pick_success():
     end = run.until_end(1)
     assert end.state == C.SUCCEEDED and end.holding
     assert [r.controller for r in run.fake.requests] == ['gripper', 'arm', 'arm', 'gripper', 'arm']
-    assert run.fake.requests[0].points == [[0.0215]] and run.fake.requests[3].points == [[-0.003]]
+    assert run.fake.requests[0].points == [[0.0215]] and run.fake.requests[3].points == [[-0.010]]
     assert run.phases(1) == ['open', 'approach', 'descend', 'close', 'lift', 'verify']   # 'check' takes no time
     plan = arm_ik.plan_pick(0.19, 0.0, 0.134 * 0.7)
     assert run.fake.requests[1].points[0] == pytest.approx(list(plan['pre']))
@@ -167,7 +175,7 @@ def test_pick_unreachable_f20():
 
 
 def test_place_not_holding_f22():
-    run = ArmRun(FakeArm(gripper=-0.003))
+    run = ArmRun(FakeArm(gripper=-0.010))
     run.tick([ArmGoalData(1, PLACE, target=(0.25, 0.0, 0.0), bin_class='bin_can')])
     end = run.until_end(1)
     assert end.state == C.FAILED and end.fault_code == 'F22'
@@ -204,7 +212,7 @@ def test_place_bin_and_floor_after_pick():
     assert run.fake.requests[n].points[0] == pytest.approx(list(plan['above']))
 
 
-@pytest.mark.parametrize('open_,pos', [(True, 0.0215), (False, -0.003)])
+@pytest.mark.parametrize('open_,pos', [(True, 0.0215), (False, -0.010)])
 def test_grip_open_close(open_, pos):
     run = ArmRun(FakeArm(gripper=0.01, obj=False))
     run.tick([ArmGoalData(1, GRIP, grip_open=open_)])
@@ -251,14 +259,38 @@ def test_trajectory_failure_f90():
     assert end.state == C.FAILED and end.fault_code == 'F90' and 'PATH_TOLERANCE' in end.fault_detail
 
 
-def test_vla_method_f90():
+def test_vla_pick_goes_to_execute_pick():
+    """pick_method vla: the whole pick is one execute_pick request (object in the arm frame, class, posture, grasp
+    height); success and the gripper reading holding -> SUCCEEDED."""
     p = Params()
     p.arm.pick_method = 'vla'
     run = ArmRun(params=p)
     run.tick([pick_goal()])
     end = run.until_end(1)
-    assert end.state == C.FAILED and end.fault_code == 'F90' and end.fault_detail == 'vla not implemented'
-    assert run.fake.requests == []
+    assert end.state == C.SUCCEEDED and end.holding
+    assert [r.controller for r in run.fake.requests] == ['execute_pick']
+    k = run.fake.requests[0].pick
+    assert k['target'] == (0.19, 0.0, 0.0) and k['object_class'] == 'can' and k['grasp_z'] > 0
+
+
+def test_vla_pick_fault_code_passes_through():
+    p = Params()
+    p.arm.pick_method = 'vla'
+    fake = FakeArm()
+    fake.pick_result = (False, 'F21', 'gripper closed on nothing (-0.0100 m) after settled')
+    run = ArmRun(fake=fake, params=p)
+    run.tick([pick_goal()])
+    end = run.until_end(1)
+    assert end.state == C.FAILED and end.fault_code == 'F21' and 'closed on nothing' in end.fault_detail
+
+
+def test_vla_pick_success_but_gripper_empty_is_f21():
+    p = Params()
+    p.arm.pick_method = 'vla'
+    run = ArmRun(fake=FakeArm(obj=False, gripper=-0.010), params=p)
+    run.tick([pick_goal()])
+    end = run.until_end(1)
+    assert end.state == C.FAILED and end.fault_code == 'F21'
 
 
 def test_dwell_pick_and_place_without_reaching():
@@ -266,7 +298,7 @@ def test_dwell_pick_and_place_without_reaching():
     the jaws, place opens and closes it again (reads empty)."""
     p = Params()
     p.arm.pick_method = 'dwell'
-    run = ArmRun(FakeArm(gripper=-0.003, obj=False), params=p)
+    run = ArmRun(FakeArm(gripper=-0.010, obj=False), params=p)
     run.tick([pick_goal()])
     end = run.until_end(1)
     assert end.state == C.SUCCEEDED, end.fault_detail
@@ -276,13 +308,13 @@ def test_dwell_pick_and_place_without_reaching():
     end = run.until_end(2)
     assert end.state == C.SUCCEEDED, end.fault_detail
     assert all(r.joint_names == [arm_ik.GRIPPER_JOINT] for r in run.fake.requests)
-    assert run.fake.joints[arm_ik.GRIPPER_JOINT] == -0.003
+    assert run.fake.joints[arm_ik.GRIPPER_JOINT] == -0.010
 
 
 def test_dwell_place_f22_when_the_gripper_was_opened():
     p = Params()
     p.arm.pick_method = 'dwell'
-    run = ArmRun(FakeArm(gripper=-0.003, obj=False), params=p)
+    run = ArmRun(FakeArm(gripper=-0.010, obj=False), params=p)
     run.tick([ArmGoalData(2, PLACE, target=(0.25, 0.0, 0.0), bin_class='bin_can')])
     end = run.until_end(2)
     assert end.state == C.FAILED and end.fault_code == 'F22'

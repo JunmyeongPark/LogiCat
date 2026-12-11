@@ -31,6 +31,7 @@
 #include "rclcpp/rclcpp.hpp"
 
 #include "turtlebot3_manipulation_hardware/turtlebot3_manipulation_system.hpp"
+#include "rclcpp/contexts/default_context.hpp"
 
 namespace robotis
 {
@@ -107,6 +108,10 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
 
   arm_ready_positions_ = arm_pose_parameter(info_, "arm_ready_positions");
   arm_rest_positions_ = arm_pose_parameter(info_, "arm_rest_positions");
+  const auto lift_pitch = arm_pose_parameter(info_, "arm_ready_lift_pitch");
+  if (!lift_pitch.empty()) {
+    arm_ready_lift_pitch_ = lift_pitch[0];
+  }
   for (const auto * pose : {&arm_ready_positions_, &arm_rest_positions_}) {
     if (pose->empty()) {
       continue;
@@ -211,7 +216,27 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
     info_.sensors[1].state_interfaces.size(),
     0.0);
 
+  // Ctrl+C on the launch: fold the arm to the rest pose (on_deactivate) before the process ends.
+  const auto fold = info_.hardware_parameters.find("fold_on_shutdown");
+  fold_on_shutdown_ = fold == info_.hardware_parameters.end() || fold->second != "false";
+  if (fold_on_shutdown_) {
+    pre_shutdown_handle_ = rclcpp::contexts::get_global_default_context()->add_pre_shutdown_callback(
+      [this]() {
+        if (active_) {
+          RCLCPP_INFO(logger, "Shutting down: folding the arm before torque off");
+          on_deactivate(rclcpp_lifecycle::State());
+        }
+      });
+  }
+
   return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+TurtleBot3ManipulationSystemHardware::~TurtleBot3ManipulationSystemHardware()
+{
+  if (pre_shutdown_handle_) {
+    rclcpp::contexts::get_global_default_context()->remove_pre_shutdown_callback(*pre_shutdown_handle_);
+  }
 }
 
 std::vector<hardware_interface::StateInterface>
@@ -290,7 +315,14 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   opencr_->imu_recalibration();
   rclcpp::sleep_for(std::chrono::seconds(3));
 
-  if (!opencr_->read_all()) {
+  // The OpenCR does not answer while it re-calibrates the IMU, which can take longer than the 3 s above
+  // (pa01, 2026-12-10): keep asking for up to 10 s more before giving up.
+  bool read_ok = opencr_->read_all();
+  for (int i = 0; !read_ok && i < 20; ++i) {
+    rclcpp::sleep_for(std::chrono::milliseconds(500));
+    read_ok = opencr_->read_all();
+  }
+  if (!read_ok) {
     return hardware_interface::CallbackReturn::ERROR;
   }
   // Hold the measured pose, clamped into the command limits. A gripper resting one encoder tick
@@ -340,16 +372,35 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   }
 
   // Runtime change: ros2 param set /turtlebot3manipulationsystem gripper_goal_current <raw>
+  //                 (also joints_profile_acceleration / joints_profile_velocity, raw DYNAMIXEL profile units)
   auto node = get_node();
   if (node && !goal_current_cb_) {
     if (!node->has_parameter("gripper_goal_current")) {
       node->declare_parameter<int>("gripper_goal_current", gripper_goal_current_);
+    }
+    if (!node->has_parameter("joints_profile_acceleration")) {
+      node->declare_parameter<int>("joints_profile_acceleration", joints_acceleration_[0]);
+    }
+    if (!node->has_parameter("joints_profile_velocity")) {
+      node->declare_parameter<int>("joints_profile_velocity", joints_velocity_[0]);
     }
     goal_current_cb_ = node->add_on_set_parameters_callback(
       [this](const std::vector<rclcpp::Parameter> & params) {
         rcl_interfaces::msg::SetParametersResult result;
         result.successful = true;
         for (const auto & p : params) {
+          if (p.get_name() == "joints_profile_acceleration" || p.get_name() == "joints_profile_velocity") {
+            const auto v = p.as_int();
+            if (v < 0 || v > 32767) {
+              result.successful = false;
+              result.reason = p.get_name() + " must be 0..32767";
+            } else if (p.get_name() == "joints_profile_acceleration") {
+              pending_joints_acceleration_ = static_cast<int>(v);
+            } else {
+              pending_joints_velocity_ = static_cast<int>(v);
+            }
+            continue;
+          }
           if (p.get_name() != "gripper_goal_current") {
             continue;
           }
@@ -368,8 +419,23 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 
   // Controllers start from dxl_joint_commands_, so they hold the ready pose after this move.
   if (!arm_ready_positions_.empty()) {
-    RCLCPP_INFO(logger, "Moving arm to the ready pose");
-    if (!move_arm(arm_ready_positions_)) {
+    // With arm_ready_lift_pitch: raise joint4 to that tool pitch, move joints 1-3 with joint4 following
+    // (pitch - joint2 - joint3 is linear in the move, so the pitch stays constant), then lower joint4.
+    bool moved = true;
+    if (!std::isnan(arm_ready_lift_pitch_)) {
+      const auto & r = arm_ready_positions_;
+      const double p = arm_ready_lift_pitch_;
+      const std::vector<double> lift{
+        positions[0], positions[1], positions[2], clamp(5, p - positions[1] - positions[2])};
+      const std::vector<double> over{r[0], r[1], r[2], clamp(5, p - r[1] - r[2])};
+      RCLCPP_INFO(
+        logger, "Moving arm to the ready pose with the tool at %.1f deg (joint4 %.3f -> %.3f)",
+        p * 180.0 / M_PI, lift[3], over[3]);
+      moved = move_arm(lift) && move_arm(over);
+    } else {
+      RCLCPP_INFO(logger, "Moving arm to the ready pose");
+    }
+    if (!moved || !move_arm(arm_ready_positions_)) {
       RCLCPP_ERROR(logger, "Lost OpenCR while moving to the ready pose");
       opencr_->wheels_torque(opencr::OFF);
       opencr_->joints_torque(opencr::OFF);
@@ -388,10 +454,10 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_deactivate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  if (!active_) {
+  std::lock_guard<std::mutex> lock(io_mutex_);
+  if (!active_) {   // already stopped (the pre-shutdown fold, then the lifecycle call)
     return hardware_interface::CallbackReturn::SUCCESS;
   }
-  std::lock_guard<std::mutex> lock(io_mutex_);
   RCLCPP_INFO(logger, "Ready for stop");
   opencr_->set_wheel_velocities({0.0, 0.0});
   if (!arm_rest_positions_.empty()) {
@@ -595,6 +661,24 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
     sent_gripper_command_ = dxl_gripper_commands_[0];
     gripper_sent_ = true;
     last_gripper_write_ = now;
+  }
+
+  const int pending_acc = pending_joints_acceleration_.exchange(-1);
+  if (pending_acc >= 0) {
+    joints_acceleration_.fill(pending_acc);
+    if (!opencr_->set_joint_profile_acceleration(joints_acceleration_)) {
+      RCLCPP_ERROR(logger, "Failed to write joint profile acceleration %d", pending_acc);
+    }
+  }
+  const int pending_vel = pending_joints_velocity_.exchange(-1);
+  if (pending_vel >= 0) {
+    joints_velocity_.fill(pending_vel);
+    if (!opencr_->set_joint_profile_velocity(joints_velocity_)) {
+      RCLCPP_ERROR(logger, "Failed to write joint profile velocity %d", pending_vel);
+    }
+  }
+  if (pending_acc >= 0 || pending_vel >= 0) {
+    RCLCPP_INFO(logger, "Joint profile: acceleration %d, velocity %d", joints_acceleration_[0], joints_velocity_[0]);
   }
 
   const int pending = pending_goal_current_.exchange(-1);

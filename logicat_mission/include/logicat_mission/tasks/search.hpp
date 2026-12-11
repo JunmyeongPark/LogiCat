@@ -84,6 +84,7 @@ private:
   };
   std::vector<Step> plan_;
   std::vector<double> bin_angles_;      // rad
+  bool tag_look_observe_{false};        // TagOnly look in observe_pose instead of bin_look_pose
   size_t step_{0};
   size_t valid_steps_{0};
   size_t objects_seen_{0};

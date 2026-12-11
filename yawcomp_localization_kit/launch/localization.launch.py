@@ -17,10 +17,8 @@ import tempfile
 from pathlib import Path
 
 import yaml
-from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -81,11 +79,11 @@ def start(context):
     if arg('yawcomp') != 'off':
         odom += ['--yawcomp', arg('yawcomp'), '--yc-deskew', arg('yc_deskew')]
     actions.append(ExecuteProcess(cmd=odom, output='screen'))
-    actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(
-        str(Path(share('nav2_bringup')) / 'launch/localization_launch.py')), launch_arguments={
-            'map': LaunchConfiguration('map'), 'params_file': out.name, 'use_composition': 'False',
-            'use_sim_time': 'false'}.items()))
-    # Lyrical's localization_launch.py has no lifecycle manager of its own (bringup_launch.py owns it)
+    # map_server + AMCL started directly, as nav2_bringup's localization_launch.py does without composition:
+    # nav2_bringup pulls the whole Nav2 stack, Gazebo and RViz onto the Pi (561 apt packages, 2026-12-10)
+    actions.append(Node(package='nav2_map_server', executable='map_server', name='map_server', output='screen',
+                        parameters=[out.name, {'yaml_filename': arg('map')}]))
+    actions.append(Node(package='nav2_amcl', executable='amcl', name='amcl', output='screen', parameters=[out.name]))
     actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                         name='lifecycle_manager_localization', output='screen',
                         parameters=[{'autostart': True, 'node_names': ['map_server', 'amcl']}]))

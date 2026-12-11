@@ -1,0 +1,9 @@
+# PC model server (learning/smolvla/model_server.py): class probabilities of object crops from the VLA's own VLM
+# (weights shared with the pick policy, one copy on the GPU). The caller crops; the server resizes.
+sensor_msgs/CompressedImage[] crops   # one JPEG per object, colour as captured (BGR when decoded by OpenCV)
+string[] classes                      # empty = server default (can, bottle, carton)
+---
+float32[] probs                       # len(crops) x len(classes), row-major; softmax over the classes (VLM only)
+string[] classes                      # the order of the columns
+float32 latency_ms
+string error                          # "" = ok

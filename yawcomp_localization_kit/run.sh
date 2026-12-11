@@ -6,6 +6,9 @@
 #   check         check ROS, packages, topics and the settings, change nothing
 #   localize      turn off the wheel odom TF if needed, then start the localization (Ctrl+C stops it)
 #   odom-tf-off   turn off the wheel controller's odom -> base_footprint TF on the running robot
+#   start-pose    (localization running) fit the scan to the map and give that pose to AMCL; options go to
+#                 tools/start_pose_fit.py: --pick=N, --near=X,Y[,R], --dry-run. START_FIT=1 (default) runs it after
+#                 localize, within START_RADIUS of START_X/Y
 set -u
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONF="$KIT/config/robot.env"
@@ -47,7 +50,7 @@ case "$CMD" in
     ok=1
     say "settings: $CONF"
     python3 -c "import numpy, yaml" 2>/dev/null && say "python: numpy yaml ok" || { warn "python: install python3-numpy python3-yaml"; ok=0; }
-    for p in nav2_bringup nav2_amcl nav2_map_server nav2_collision_monitor nav2_lifecycle_manager; do
+    for p in nav2_amcl nav2_map_server nav2_collision_monitor nav2_lifecycle_manager; do
       ros2 pkg prefix "$p" >/dev/null 2>&1 || { warn "ROS package missing: $p (sudo apt install ros-\$ROS_DISTRO-${p//_/-})"; ok=0; }
     done
     if [ -z "$MAP_ABS" ]; then warn "MAP is not set in the settings file"; ok=0
@@ -78,6 +81,24 @@ case "$CMD" in
       "$KIT/scripts/odom_tf_off.sh" "$CTRL" || die "could not turn off the wheel odom TF"
     fi
     say "keep the robot still for 3 s (gyro zero)"
+    LAUNCH_ARGS=("map:=$MAP_ABS" \
+      "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
+      "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
+      "footprint:=${FOOTPRINT:--0.205 0.125 -0.16 0.16}" \
+      "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}")
+    if [ "${START_FIT:-1}" = "1" ]; then
+      # START_X/Y/YAW only seed AMCL; then the scan fit finds where the robot really stands (start-pose)
+      ros2 launch "$KIT/launch/localization.launch.py" "${LAUNCH_ARGS[@]}" &
+      LAUNCH_PID=$!
+      trap 'kill -INT $LAUNCH_PID 2>/dev/null; wait $LAUNCH_PID; exit 0' INT TERM
+      sleep "${START_FIT_DELAY:-8}"
+      say "start pose from the scan (START_FIT=1)"
+      # only around the start (the start zone): the mirror pose of a symmetric arena is never taken
+      python3 "$KIT/tools/start_pose_fit.py" "--near=${START_X:-0},${START_Y:-0},${START_RADIUS:-0.7}" || \
+        warn "start pose not set: ./run.sh start-pose --pick=N (or --near=X,Y), or RViz 2D Pose Estimate"
+      wait $LAUNCH_PID
+      exit $?
+    fi
     exec ros2 launch "$KIT/launch/localization.launch.py" "map:=$MAP_ABS" \
       "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
       "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
@@ -85,7 +106,12 @@ case "$CMD" in
       "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}"
     ;;
 
+  start-pose)
+    shift
+    exec python3 "$KIT/tools/start_pose_fit.py" "$@"
+    ;;
+
   help|-h|--help|*)
-    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 esac

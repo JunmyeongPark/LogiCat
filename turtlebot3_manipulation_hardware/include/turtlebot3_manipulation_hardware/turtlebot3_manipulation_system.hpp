@@ -19,8 +19,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,7 @@
 #include "hardware_interface/system_interface.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "rclcpp/clock.hpp"
+#include "rclcpp/context.hpp"
 #include "rclcpp/duration.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/time.hpp"
@@ -47,6 +50,9 @@ class TurtleBot3ManipulationSystemHardware
 {
 public:
   RCLCPP_SHARED_PTR_DEFINITIONS(TurtleBot3ManipulationSystemHardware);
+
+  TURTLEBOT3_MANIPULATION_HARDWARE_PUBLIC
+  ~TurtleBot3ManipulationSystemHardware() override;
 
   TURTLEBOT3_MANIPULATION_HARDWARE_PUBLIC
   hardware_interface::CallbackReturn on_init(
@@ -84,7 +90,12 @@ private:
   std::string usb_port_;
   uint32_t baud_rate_;
   uint8_t heartbeat_;
-  bool active_{false};
+  std::atomic<bool> active_{false};
+  // ros2_control does not call on_deactivate when the launch is stopped with Ctrl+C, and the OpenCR then drops
+  // the arm. fold_on_shutdown (default true) folds it from rclcpp's pre-shutdown hook instead, while the process
+  // is still alive.
+  bool fold_on_shutdown_{true};
+  std::optional<rclcpp::PreShutdownCallbackHandle> pre_shutdown_handle_;
 
   std::array<int32_t, 4> joints_acceleration_;
   std::array<int32_t, 4> joints_velocity_;
@@ -94,6 +105,10 @@ private:
   int16_t gripper_goal_current_{opencr::grippers::GOAL_CURRENT};
   // Set from the ROS parameter callback, applied in write() so serial access stays on one thread; -1 = none.
   std::atomic<int> pending_goal_current_{-1};
+  // Joint profile (acceleration, velocity) from joints_profile_acceleration / _velocity, -1 = none: the VLA pick
+  // runs with its own (robot_run --acc 20 --vel 150), moves between with the slow one (10, 40).
+  std::atomic<int> pending_joints_acceleration_{-1};
+  std::atomic<int> pending_joints_velocity_{-1};
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr goal_current_cb_;
 
   std::unique_ptr<OpenCR> opencr_;
@@ -103,6 +118,9 @@ private:
   // Optional arm poses [rad]: moved to after activation, and folded to before torque off.
   std::vector<double> arm_ready_positions_;
   std::vector<double> arm_rest_positions_;
+  // Optional tool pitch [rad, down +] = joint2 + joint3 + joint4 held while joints 1-3 go to the ready pose at
+  // startup (joint4 is raised first and lowered last). NaN = one straight move as before.
+  double arm_ready_lift_pitch_{std::numeric_limits<double>::quiet_NaN()};
 
   // Both wheel motors turn opposite to their commands (the Drive Mode reverse bit sits on the left
   // motor instead of the right). Wheel commands and encoder feedback are negated to compensate.

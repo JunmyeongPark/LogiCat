@@ -973,6 +973,18 @@ TEST_F(MissionFlow, S14_tags_never_read_is_F30)
   EXPECT_EQ(q.bin_check_retries, 1);
 }
 
+TEST_F(MissionFlow, no_route_goes_to_the_bins_first)
+{
+  q.viewpoints = 0;          // config/mission.yaml has no viewpoints until the maze is set
+  to_search();
+  q.pickable = true;
+  expect(search(), "S15", MS::PATH_PLANNING);  // straight to a bin front, not home (E2)
+  drive_and_scan();
+  q.bins_ok = true;
+  expect(search(), "S1", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+}
+
 TEST_F(MissionFlow, deliver_recorded_objects_after_tags)
 {
   to_search();

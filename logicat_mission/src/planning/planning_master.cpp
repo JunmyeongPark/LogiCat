@@ -623,8 +623,10 @@ void PlanningMaster::enter(const Transition & t)
             if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
               return;
             }
-            const auto kind = sm_->context().task.kind;
-            planner_->start(id, g, kind == TaskKind::Object || kind == TaskKind::Bin);
+            const auto & task = sm_->context().task;
+            const bool bin_front = task.kind == TaskKind::SearchViewpoint && task.target_id >= kBinCheck;
+            // straight in at the end: objects, bins and the bin-front waypoints (they stand inside the bin's padding)
+            planner_->start(id, g, task.kind == TaskKind::Object || task.kind == TaskKind::Bin || bin_front);
             arm_deadline(Module::Plan, timeouts_.plan);
           };
         auto unstick_then_plan = [this, id, plan]() {
@@ -639,7 +641,23 @@ void PlanningMaster::enter(const Transition & t)
             }
           };
         replan_ = plan;
-        arm_to_travel_pose(id, [this, id, unstick_then_plan]() {make_room_to_turn(id, unstick_then_plan);});
+        arm_to_travel_pose(id, [this, id, unstick_then_plan]() {
+            if (const double d = rotate_back_out(); d > 0.0) {   // inside the rotate padding: back out of it first
+              report_action("rotate_back_out", false, "inside the rotate padding: back up %.2f m, then turn", d);
+              arm_deadline(Module::Plan, timeouts_.clear_move);
+              tracker_->drive_straight(-d, [this, id, unstick_then_plan](bool ok, const std::string & why) {
+                  if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+                    return;
+                  }
+                  if (!ok) {
+                    RCLCPP_WARN(get_logger(), "back up out of the rotate padding: %s", why.c_str());
+                  }
+                  make_room_to_turn(id, unstick_then_plan);
+                });
+              return;
+            }
+            make_room_to_turn(id, unstick_then_plan);
+          });
         break;
       }
 
@@ -649,8 +667,9 @@ void PlanningMaster::enter(const Transition & t)
         arm_deadline(Module::Track, timeouts_.retreat);
       } else {
         const bool bin_view = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id >= kBinCheck;
-        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin ||
-          (precise_bin_view_ && bin_view);
+        // bin-front waypoints too: they stand inside the bin's padding (the tracker's re-check leaves the APPROACH
+        // end out), 2026-12-11
+        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin || bin_view;
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
           update_grid();   // the camera layer leaves the target out from now on
@@ -689,8 +708,33 @@ void PlanningMaster::enter(const Transition & t)
       if (c.dropping) {  // X1, X4: (back up,) turn around, put the held object down behind
         put_down_behind(id);
       } else {
-        place_->start(id, targets_->held_object(), c.task.target_id);
-        arm_deadline(Module::Place, timeouts_.place);
+        // At the bin-front waypoint: straight in to the placing pose, place, and straight back out before the next
+        // plan (rotate_back_out), so turns happen only outside the rotate padding.
+        const auto rp = robot_->pose();
+        const double in = rp ? targets_->bin_drive_in(*rp, c.task.target_id) : 0.0;
+        const auto do_place = [this, id, bin = c.task.target_id]() {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+              return;
+            }
+            place_->start(id, targets_->held_object(), bin);
+            arm_deadline(Module::Place, timeouts_.place);
+          };
+        if (std::abs(in) > 0.01) {
+          report_action("bin_drive_in", false, "straight %s %.2f m from the bin-front waypoint to place",
+            in > 0.0 ? "in" : "back", std::abs(in));
+          arm_deadline(Module::Place, timeouts_.place);
+          tracker_->drive_straight(in, [this, id, do_place](bool ok, const std::string & why) {
+              if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
+                return;
+              }
+              if (!ok) {
+                RCLCPP_WARN(get_logger(), "straight in to the bin: %s, place from here", why.c_str());
+              }
+              do_place();
+            });
+        } else {
+          do_place();
+        }
       }
       break;
 
@@ -817,6 +861,35 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
           });
       }
   }
+}
+
+// Turning on the spot only outside the rotate padding (2026-12-11): when the robot centre lies within rotate_padding of
+// a wall, box or bin (at a bin-front waypoint, after placing, after a pick), the turn at the start of the next path
+// sweeps it. How far to back straight up until the centre is out of the rotate padding (the footprint stays off the
+// map on the way; poses still overlapping at the start are passed, as when backing out of the bin). 0 when it can turn
+// here or no backing up of at most max_backward gets out.
+double PlanningMaster::rotate_back_out() const
+{
+  const auto r = robot_->pose();
+  if (!r || !grid_.has_map() || grid_.rotate_free(r->x, r->y)) {
+    return 0.0;
+  }
+  const auto & tp = turn_params_;
+  bool escaping = !free_at(*r);
+  for (double d = tp.step; d <= tp.max_backward + 1e-9; d += tp.step) {
+    const Pose2D q{r->x - d * std::cos(r->yaw), r->y - d * std::sin(r->yaw), r->yaw};
+    if (!free_at(q)) {
+      if (escaping) {
+        continue;
+      }
+      return 0.0;
+    }
+    escaping = false;
+    if (grid_.rotate_free(q.x, q.y)) {
+      return d;
+    }
+  }
+  return 0.0;
 }
 
 bool PlanningMaster::room_to_turn_on_map(uint64_t id)

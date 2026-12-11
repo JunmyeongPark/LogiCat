@@ -101,9 +101,9 @@ planning_master:
                                                    # (carry when holding) pose sends the arm there first (issue #29, failed pick)
       # Moving the arm (speed, IK, trajectories) is control's job: logicat_control/config/control.yaml.
       # The poses stay here for coverage (observation pose geometry) and must match control.yaml.
-    grip:                    # gripper_left_joint [m], real command range -0.003 .. 0.0225 (ros2_control xacro)
+    grip:                    # gripper_left_joint [m], real command range -0.010 .. 0.0225 (ros2_control xacro)
       joint: gripper_left_joint
-      closed: -0.003         # lower limit = fully closed, pad gap 18.6 mm (was -0.010 before 12-02)
+      closed: -0.010         # lower limit = fully closed; back to -0.010 on 12-11 (the VLA grip tests closed to it)
       empty_margin: 0.002    # <= closed + margin: nothing between the jaws (grip.lost, F21)
       open_threshold: 0.020  # above: open, not holding. Open command 0.0215 (gap ~62 mm); a 52 mm can reads ~0.016
                              # (gap 18.6 + 45.6 mm per 0.0255). Measure on the real objects (12-07, not measured)
@@ -123,6 +123,7 @@ planning_master:
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
       narrow_angles_deg: [-15.0, 0.0, 15.0]        # K1: looking again from close by
       bin_look_angles_deg: [-30.0, 0.0, 30.0]      # extra steps in arm.bin_look_pose while bins are searched
+      tag_look_observe: true # bin tags read in arm.observe_pose (bin_check_distance 0.30 is too close for bin_look_pose)
       settle: 0.5            # s after each arm step before Detect
       frames: 0              # depth frames per Detect, 0 = server default
     pick:
@@ -152,14 +153,17 @@ planning_master:
       # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
       # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
       # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
-      # TODO(maze): bin_poses: [x, y, yaw_deg, ...] # yaw = direction to face when placing; set on the maze map
+      # Approximate bin centres [x, y, yaw_deg, ...], yaw = direction to face when placing. The team maze as in the sim
+      # (mission_flow_world.py p3: bins on the east wall, opening west); a maze file (real.launch.py maze:=) overrides.
+      bin_poses: [2.217, 0.50, 0.0,  2.217, 1.00, 0.0,  2.217, 1.50, 0.0]
       bin_tag_ids: [30, 31, 32]                    # AprilTag 36h11 at each bin centre -> material (D20, 12-07)
       bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
       bin_match_radius: 0.5  # a tag belongs to the configured bin within this distance
-      bin_check_distance: 0.50  # m: read a bin's tag from its front, this far from its centre, facing it. In
-                                # bin_look_pose the tag is 7 deg below the image centre here (0.40 m: 14.8 deg, and a
-                                # bin_poses error of 6 cm pushed it out of the 21 deg half view, F30; 2026-12-04)
+      bin_check_distance: 0.30  # m: bin-front waypoint, this far from the bin centre facing it: the tag is read here
+                                # and placing comes back here (RViz sim 2026-12-11). This close the tag leaves
+                                # bin_look_pose's view, so it is read in observe_pose (search.tag_look_observe).
+                                # [0.50: tag 7 deg below the image centre in bin_look_pose; 2026-12-04]
       bin_check_retry_extra: 0.10  # m farther on the F30 retry look (S17, L10)
       one_per_class: true    # one object of each class: a second sighting moves the first one
       block_radius: 0.25     # m: a recorded object this close to the last path blocks it (X1)
@@ -177,9 +181,14 @@ planning_master:
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
       topic: /coverage       # walls 100, seen floor 0, not seen -1
-      # Floor seen in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-04 on the
-      # robot (0.453 m, 57.6 deg down, colour 69x42 deg), the closed jaw hides the near right part.
-      view_polygon: [0.091, 0.295, 0.091, -0.065, 0.278, -0.080, 0.278, -0.365, 0.610, -0.485, 0.610, 0.485]
+      # Floor seen for detection in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-11
+      # on pa01 (robot mine) with tools/measure_view_polygon.py, gripper closed to -0.010: depth present, outside the
+      # jaw mask (dilated 9 px, as detection), at least floor.py min_range 0.27 m deep. Camera 0.452 m, 59.4 deg down.
+      # The jaw and its stereo-depth shadow take the near part; area 0.230 m^2 (the 12-04 polygon, colour view only:
+      # 0.357 m^2, counted floor as seen that detection never saw).
+      view_polygon: [0.205, 0.275, 0.255, 0.145, 0.195, 0.115, 0.125, 0.115, 0.125, 0.095, 0.265, 0.025, 0.245, -0.055,
+                     0.275, -0.065, 0.275, -0.095, 0.235, -0.125, 0.265, -0.165, 0.265, -0.265, 0.585, -0.355,
+                     0.615, 0.365]
       view_margin: 0.03      # m inside the polygon (an object radius)
       free_below: 50         # Cartographer /map: free cells are below this
       occupied_from: 65
@@ -228,7 +237,8 @@ planning_master:
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
       precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
-      approach_distance: 0.30              # control drives the last 0.30 m in APPROACH (0.02 m / 0.05 rad)
+      approach_distance: 0.15              # control drives the last 0.15 m in APPROACH (0.02 m / 0.05 rad); 0.30
+                                           # was a long slow end, now also at every bin-front waypoint (2026-12-11)
       retreat_distance: 0.20
       unstick_angle: 0.6                   # rad, toward the freer side, the other side if the spin fails
       response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off

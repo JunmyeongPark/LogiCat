@@ -16,7 +16,7 @@
 
 ```
 yawcomp_localization_kit/
-├── run.sh                          위치 추정 실행 (check / localize / odom-tf-off)
+├── run.sh                          위치 추정 실행 (check / localize / odom-tf-off / start-pose)
 ├── config/
 │   ├── robot.env                   로봇마다 바꾸는 설정
 │   └── localization.yaml           AMCL / 지도 서버 / collision_monitor 파라미터
@@ -27,7 +27,8 @@ yawcomp_localization_kit/
 │   ├── imu_odom.py                 ★ 자이로 회전 odom + yaw_compensation
 │   ├── yaw_compensation_node.py    스캔에서 벽 방향 구하기 (imu_odom이 불러 씀)
 │   ├── scan_self_filter.py         로봇 몸에 맞은 LiDAR 점 제거
-│   └── scan_throttle.py            AMCL 4 Hz용 스캔
+│   ├── scan_throttle.py            AMCL 4 Hz용 스캔
+│   └── start_pose_fit.py           스캔을 지도에 맞춰 시작 위치 찾기 (start-pose)
 └── COLCON_IGNORE                   colcon 빌드에서 이 폴더를 건너뜀
 ```
 
@@ -112,7 +113,7 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
 
 필요한 패키지:
 ```bash
-sudo apt install ros-$ROS_DISTRO-nav2-bringup ros-$ROS_DISTRO-nav2-amcl ros-$ROS_DISTRO-nav2-map-server ros-$ROS_DISTRO-nav2-collision-monitor ros-$ROS_DISTRO-nav2-lifecycle-manager python3-numpy python3-yaml
+sudo apt install ros-$ROS_DISTRO-nav2-amcl ros-$ROS_DISTRO-nav2-map-server ros-$ROS_DISTRO-nav2-collision-monitor ros-$ROS_DISTRO-nav2-lifecycle-manager python3-numpy python3-yaml
 ```
 
 내 로봇 설정 파일 만들기:
@@ -126,6 +127,8 @@ cd ~/LogiCat/yawcomp_localization_kit && cp config/robot.env config/my_robot.env
 |---|---|---|
 | `MAP` | (비어 있음) | **꼭 넣기.** 경기장 지도 YAML 경로 |
 | `START_X/Y/YAW` | 0 0 0 | 시작할 때 로봇이 지도 위 어디에 있는지 (AMCL 초기 위치). SLAM을 출발 자리에서 시작했다면 0 0 0 |
+| `START_FIT` | 1 | `localize` 뒤에 `START_X/Y`에서 `START_RADIUS` 안을 스캔으로 찾아 실제 시작 위치를 AMCL에 줌 (`start-pose`). 출발 구역 안이면 조금 비켜 서거나 방향이 달라도 됨. 잘 맞는 곳이 없으면 아무것도 보내지 않고 예전처럼 `START_X/Y/YAW`로 시작. 0이면 끔 |
+| `START_RADIUS` | 0.7 | 출발 구역 반경 [m]. 도면 출발 구역(0.10~0.75 × 0.10~0.90 m)이 출발점 (0.55, 0.55)에서 0.7 m 안 |
 | `WS_SETUP` | (비어 있음) | 로봇 워크스페이스 `setup.bash`를 자동으로 source하려면 |
 | `SCAN_TOPIC` / `IMU_TOPIC` | `/scan` / `/imu` | 토픽 이름이 다르면 |
 | `FOOTPRINT` | Waffle + 팔 상자 | 로봇 모양이 다르면 |
@@ -143,7 +146,15 @@ cd ~/LogiCat/yawcomp_localization_kit && cp config/robot.env config/my_robot.env
 ```bash
 ./run.sh -c config/my_robot.env localize
 ```
-4. AMCL 위치가 어긋나 있으면 [노트북] RViz의 **2D Pose Estimate**로 맞춥니다 (같은 `ROS_DOMAIN_ID`, Fixed Frame `map`).
+4. AMCL 위치가 어긋나 있으면 스캔을 지도에 맞춰 시작 위치를 잡습니다 (다른 터미널, 로봇은 움직이지 않음).
+```bash
+./run.sh -c config/my_robot.env start-pose
+```
+   - AMCL 위치 근처에서 먼저 맞춰 보고, 잘 안 맞으면(85 % 미만) 지도 전체를 찾습니다.
+   - 경기장이 거의 대칭이면 두 후보가 비슷하게 맞습니다. 그때는 아무것도 보내지 않고 후보 목록만 보여 줍니다(종료 코드 2). RViz에서 실제 위치를 보고 `start-pose --pick=N`, 또는 대략 위치를 알면 `start-pose --near=X,Y`로 다시 실행합니다.
+   - `--dry-run`은 결과만 보여 주고 AMCL에 보내지 않습니다.
+   - `robot.env`의 `START_FIT=1`(기본)이면 `localize`가 켜진 뒤 `START_X/Y` 주변(`START_RADIUS`)에서 이 과정을 자동으로 합니다.
+   - 그래도 안 되면 [노트북] RViz의 **2D Pose Estimate**로 맞춥니다 (같은 `ROS_DOMAIN_ID`, Fixed Frame `map`).
 
 Ctrl+C로 끕니다. 끈 뒤에도 바퀴 odom TF는 꺼진 채로 있으므로, 원래대로 쓰려면 로봇 bringup을 다시 켭니다.
 
@@ -156,6 +167,24 @@ Ctrl+C로 끕니다. 끈 뒤에도 바퀴 odom TF는 꺼진 채로 있으므로,
 | `/amcl_pose` | AMCL 위치 |
 | `/scan_filtered` | 몸 점을 지운 스캔 |
 | `/cmd_vel_smoothed` → `/cmd_vel` | 제어기는 `/cmd_vel_smoothed`로 보내면 collision_monitor를 거쳐 로봇에 감 |
+
+### 3-4-1. 시작 위치 자동 맞춤(start-pose)을 받을 때 주의 (2026-12-11)
+
+`localize`가 켜진 뒤 출발 구역 안에서 스캔으로 시작 위치와 방향을 찾아 AMCL에 주는 기능(`START_FIT`, `start-pose`, `tools/start_pose_fit.py`)이 들어왔습니다. 받기 전에 아래를 확인합니다.
+
+1. **`config/robot.env` 원본을 직접 고쳐 쓰고 있었다면 `git pull`이 거부됩니다.** 이번 변경으로 `robot.env`에 두 줄(`START_FIT`, `START_RADIUS`)이 추가됐기 때문입니다. 고친 값을 `config/my_robot.env`로 옮기고, 원본을 되돌린 뒤(`git checkout -- config/robot.env`) 받습니다. 처음부터 `my_robot.env`를 복사해 쓰고 있었다면 상관없습니다.
+2. **`my_robot.env`는 고치지 않아도 됩니다.** `START_FIT`과 `START_RADIUS` 줄이 없으면 `run.sh`가 기본값(`START_FIT=1`, 반경 0.7 m)을 씁니다. 예전처럼 끄려면 `START_FIT=0`을 넣습니다.
+3. **`START_X/Y/YAW`가 지금 쓰는 지도의 출발점이어야 합니다.** 이 점 주변(`START_RADIUS`)에서만 찾기 때문입니다.
+   - 팀 미로 지도 `maps/arena_p3.yaml` (원점 = 테이프 외곽 왼쪽 아래): `0.55 0.55 0` (출발 구역 0.10~0.75 × 0.10~0.90 m, 동쪽을 봄)
+   - 출발 자리에서 Cartographer로 만든 지도 (원점 = 출발점): `0 0 0`
+   - 출발점이 틀리면 엉뚱한 곳에서 찾다가 실패합니다. 그때는 아무것도 보내지 않고, 예전처럼 `START_X/Y/YAW`로 시작합니다.
+4. **출발 구역 안이면 위치와 방향은 아무렇게나 둬도 됩니다.** 다만 라이다가 벽을 충분히 봐야 합니다(스캔 점의 85 % 이상이 지도 벽에 맞아야 보냄). 사람이나 물건이 로봇을 둘러싸면 실패할 수 있습니다.
+5. **위치가 잡힌 뒤에 미션을 시작합니다.** `localize` 후 약 8초 뒤(`START_FIT_DELAY`) `published /initialpose ...`가 찍힙니다. 실패하면 `start pose not set ...` 안내가 나옵니다. 그때는 `./run.sh start-pose --near=X,Y`나 RViz 2D Pose Estimate로 맞춥니다.
+6. **라이다 위치는 TF(URDF)에서 읽습니다.** 로봇마다 다른 숫자를 넣을 필요가 없습니다. 단, bringup(robot_state_publisher)이 켜져 있어야 합니다.
+
+확인한 것:
+- 가짜 지도·스캔: 출발점에서 30 cm, 30°까지 비켜 서도 1 cm 안으로 찾음
+- 실물 1대(`robot:=mine`, 2026-12-11): 출발 구역 안 −95° 방향을 찾았고 RViz와 일치. 구역 안 1등 100 %, 2등 57 %
 
 ### 3-5. AMCL 움직임 모델: Omni (2026-12-10)
 
@@ -205,7 +234,7 @@ AMCL을 더 자주 돌리면 갱신당 이동이 작아져서 오히려 나빠�
 | `set MAP in ...` | 설정 파일에 지도 없음 | `MAP=` 채우기 |
 | `topic /odom: no data` | 로봇이 안 켜짐, 또는 다른 `ROS_DOMAIN_ID` | 로봇 bringup 확인 |
 | `the wheel controller still publishes odom -> base_footprint` | `ODOM_TF_OFF=no`인데 TF가 켜져 있음 | `ODOM_TF_OFF=auto` |
-| RViz에서 로봇이 지도와 어긋남 | 시작 위치가 설정과 다름 | 2D Pose Estimate |
+| RViz에서 로봇이 지도와 어긋남 | 시작 위치가 설정과 다름 | `./run.sh start-pose` (또는 `START_FIT=1`), 안 되면 2D Pose Estimate |
 | 로봇이 지그재그 / 늦게 반응 | 위치 추정이나 제어를 노트북에서 돌림 (Wi-Fi 지연 최대 1초) | 전부 Pi에서 실행 |
 | ros2_control `Overrun` 경고가 많음 | Pi CPU 부족 | 카메라 등 무거운 노드 끄기 |
 | 느리게 후진하면 AMCL이 덜 움직이고 경로를 벗어남 | `DifferentialMotionModel`의 1 cm 규칙 (3-5) | `robot_model_type: nav2_amcl::OmniMotionModel` (기본값) |

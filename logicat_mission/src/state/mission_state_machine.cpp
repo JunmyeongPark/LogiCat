@@ -124,10 +124,12 @@ std::optional<Transition> MissionStateMachine::next_viewpoint_or_done(
   return explore_or_home(row, reason + ", no viewpoint left");
 }
 
-// Route -> Deliver once every bin has its material, or without a route at all.
+// Route -> Deliver once every bin has its material. Without a route (no viewpoints, as config/mission.yaml until the
+// maze is set) the route phase goes straight to the bin fronts (S15) and reads the tags first: before 2026-12-11 it
+// skipped to Deliver, found nothing to pick and went home (E2, 0 placed in the p3_random sim).
 void MissionStateMachine::update_phase()
 {
-  if (ctx_.phase == Phase::Route && (q_.bins_confirmed() || q_.viewpoint_count() == 0)) {
+  if (ctx_.phase == Phase::Route && q_.bins_confirmed()) {
     ctx_.phase = Phase::Deliver;
   }
 }

@@ -217,7 +217,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--hold', type=float, default=0.010, help='gripper position after a manual pick [m]')
     ap.add_argument('--open', type=float, default=0.0215, help='gripper open command [m]')
-    ap.add_argument('--closed', type=float, default=-0.003, help='gripper closed command [m]')
+    ap.add_argument('--closed', type=float, default=-0.010, help='gripper closed command [m]')
     ap.add_argument('--grip-time', type=float, default=1.0, help='gripper move time [s]')
     ap.add_argument('--auto', type=float, default=0.0, help='answer success by itself after this many s (0 = off)')
     ap.add_argument('--no-gripper', action='store_true', help='do not move the gripper (keys only)')

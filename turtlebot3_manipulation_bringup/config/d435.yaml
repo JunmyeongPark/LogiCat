@@ -4,5 +4,6 @@
 # Colour JPEG quality for /camera/color/image_raw/compressed (image_transport default 95). At 95 a 640x480 frame is
 # ~98 KB: with the compressedDepth stream that needs ~22 Mbit/s and the Wi-Fi to the PC passed ~11, so /detect got no
 # depth frames (2026-12-10). At 60: ~26 KB, depth 14.7 Hz and /detect 0.5-1.1 s, no visible loss for the mission.
-# Higher quality for one session (e.g. data collection): ros2 param set /camera camera.color.image_raw.compressed.jpeg_quality 90
-camera.color.image_raw.compressed.jpeg_quality: 60
+# Team decision 2026-12-11: quality 90 (the VLA dataset's MJPEG quality) with the camera at 30 fps; the Wi-Fi then
+# carries only the 15 Hz relay (robot.launch.py camera_relay_hz, tools/wrist_cam_throttle.py), not every frame.
+camera.color.image_raw.compressed.jpeg_quality: 90

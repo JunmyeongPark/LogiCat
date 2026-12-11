@@ -179,7 +179,7 @@ void PathTracker::turn_around(Done done)
           }
         });
     };
-  (*attempt)(M_PI, true);
+  (*attempt)(freer_side() * M_PI, true);   // the freer side first (2026-12-11: was always left), else the other
 }
 
 void PathTracker::cancel()
