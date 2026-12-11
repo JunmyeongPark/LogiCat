@@ -290,7 +290,14 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
   opencr_->imu_recalibration();
   rclcpp::sleep_for(std::chrono::seconds(3));
 
-  if (!opencr_->read_all()) {
+  // The OpenCR does not answer while it re-calibrates the IMU, which can take longer than the 3 s above
+  // (pa01, 2026-12-10): keep asking for up to 10 s more before giving up.
+  bool read_ok = opencr_->read_all();
+  for (int i = 0; !read_ok && i < 20; ++i) {
+    rclcpp::sleep_for(std::chrono::milliseconds(500));
+    read_ok = opencr_->read_all();
+  }
+  if (!read_ok) {
     return hardware_interface::CallbackReturn::ERROR;
   }
   // Hold the measured pose, clamped into the command limits. A gripper resting one encoder tick

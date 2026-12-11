@@ -48,9 +48,11 @@ public:
   bool write(
     const uint16_t & address,
     const uint16_t & length,
-    uint8_t * data);
+    uint8_t * data,
+    int attempts = 3);
 
-  bool write_byte(const uint16_t & address, uint8_t data);
+  // attempts = 1 for a command the OpenCR does not answer (IMU re-calibration): a retry would start it again.
+  bool write_byte(const uint16_t & address, uint8_t data, int attempts = 3);
 
 private:
   dynamixel::PortHandler * port_handler_{nullptr};
