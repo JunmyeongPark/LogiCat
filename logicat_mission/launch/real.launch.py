@@ -76,7 +76,10 @@ def start(context):
             ns = arg('camera_ns')
             base = [{'color_topic': f'{ns}/color/image_raw/compressed',
                      'depth_topic': f'{ns}/aligned_depth_to_color/image_raw/compressedDepth',
-                     'info_topic': f'{ns}/color/camera_info'}]
+                     'info_topic': f'{ns}/color/camera_info',
+                     # colour/depth only while /detect goals run: the relay sends them over Wi-Fi only to subscribers,
+                     # and a constant stream delayed /scan, /odom and service answers (H05, 2026-12-11)
+                     'image_subscription': 'on_demand'}]
         overrides = []
         if vla and package == 'logicat_perception':
             overrides = [{'classifier': 'vlm'}]
