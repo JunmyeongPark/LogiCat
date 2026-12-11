@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@
 #include "hardware_interface/system_interface.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "rclcpp/clock.hpp"
+#include "rclcpp/context.hpp"
 #include "rclcpp/duration.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/time.hpp"
@@ -48,6 +50,9 @@ class TurtleBot3ManipulationSystemHardware
 {
 public:
   RCLCPP_SHARED_PTR_DEFINITIONS(TurtleBot3ManipulationSystemHardware);
+
+  TURTLEBOT3_MANIPULATION_HARDWARE_PUBLIC
+  ~TurtleBot3ManipulationSystemHardware() override;
 
   TURTLEBOT3_MANIPULATION_HARDWARE_PUBLIC
   hardware_interface::CallbackReturn on_init(
@@ -85,7 +90,12 @@ private:
   std::string usb_port_;
   uint32_t baud_rate_;
   uint8_t heartbeat_;
-  bool active_{false};
+  std::atomic<bool> active_{false};
+  // ros2_control does not call on_deactivate when the launch is stopped with Ctrl+C, and the OpenCR then drops
+  // the arm. fold_on_shutdown (default true) folds it from rclcpp's pre-shutdown hook instead, while the process
+  // is still alive.
+  bool fold_on_shutdown_{true};
+  std::optional<rclcpp::PreShutdownCallbackHandle> pre_shutdown_handle_;
 
   std::array<int32_t, 4> joints_acceleration_;
   std::array<int32_t, 4> joints_velocity_;
