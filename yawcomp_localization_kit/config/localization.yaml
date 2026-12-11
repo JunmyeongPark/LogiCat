@@ -3,7 +3,7 @@
 # config/robot.env:
 #   amcl:  scan_topic / update_min_d / update_min_a  (AMCL_HZ: on a clock instead of on motion)
 #          set_initial_pose / initial_pose            (START_X, START_Y, START_YAW)
-#   collision_monitor FootprintApproach.points        (FOOTPRINT)
+#   collision_monitor zone points                     (FOOTPRINT + footprint_grow)
 amcl:
   ros__parameters:
     alpha1: 0.2
@@ -65,7 +65,46 @@ collision_monitor:
     source_timeout: 1.0
     base_shift_correction: true
     stop_pub_timeout: 2.0
-    polygons: [FootprintApproach]
+    # Zone points come from robot.env FOOTPRINT (launch set_zone_points): a zone or sub-zone without `points` is the
+    # footprint grown by `footprint_grow: [front, rear, side]` m. scan_self_filter drops every point within 0.02 m of
+    # the footprint, so a stop zone has to reach past that.
+    polygons: [FootprintStop, FootprintApproach]
+    # Stop when something is within 3.5 cm on the side the robot moves to (2026-12-10 real maze: with the approach
+    # zone only, the robot pushed a wall and boxes; inside 2 cm the points are filtered out and nothing held it).
+    # Nav2 stops every motion in a stop zone, so the zone depends on the command: moving away from a close wall or
+    # box stays possible. First sub-zone whose velocity range holds the command is used.
+    FootprintStop:
+      type: velocity_polygon
+      action_type: stop
+      min_points: 4
+      visualize: true                    # /FootprintStop (geometry_msgs/PolygonStamped), the sub-zone in use
+      enabled: true
+      holonomic: false
+      velocity_polygons: [turn, forward, backward, any]
+      turn:                              # (nearly) on the spot: the corners sweep round, all sides
+        footprint_grow: [0.035, 0.035, 0.035]
+        linear_min: -0.02
+        linear_max: 0.02
+        theta_min: -10.0
+        theta_max: 10.0
+      forward:                           # front only: driving forward away from a side or rear contact is allowed
+        footprint_grow: [0.035, 0.0, 0.0]
+        linear_min: 0.0
+        linear_max: 10.0
+        theta_min: -10.0
+        theta_max: 10.0
+      backward:                          # rear only (the LiDAR sees little behind the body, the mission checks too)
+        footprint_grow: [0.0, 0.035, 0.0]
+        linear_min: -10.0
+        linear_max: 0.0
+        theta_min: -10.0
+        theta_max: 10.0
+      any:                               # fallback, covers every command
+        footprint_grow: [0.035, 0.035, 0.035]
+        linear_min: -10.0
+        linear_max: 10.0
+        theta_min: -10.0
+        theta_max: 10.0
     FootprintApproach:
       type: polygon
       action_type: approach              # slows down so that a contact would be >= 1.2 s away
@@ -73,8 +112,7 @@ collision_monitor:
       simulation_time_step: 0.1
       min_points: 6
       visualize: false
-      enabled: true
-      points: '[[-0.205, -0.16], [0.125, -0.16], [0.125, 0.16], [-0.205, 0.16]]'   # set from FOOTPRINT
+      enabled: true                      # points: the footprint itself (no footprint_grow)
     observation_sources: [scan]
     scan:
       type: scan

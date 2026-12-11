@@ -93,7 +93,7 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
                          ▼
                    scan_throttle (4 Hz) ──/scan_amcl──► AMCL ──TF map→odom
                                                    지도 서버 ──/map
-               collision_monitor: /cmd_vel_smoothed ──► /cmd_vel (부딪히기 1.2초 전부터 감속)
+               collision_monitor: /cmd_vel_smoothed ──► /cmd_vel (부딪히기 1.2초 전부터 감속, 가는 쪽 3.5 cm 안이면 정지)
 ```
 
 | 노드 | 하는 일 |
@@ -102,7 +102,7 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
 | `imu_odom.py` | 바퀴로 이동 거리, 자이로로 회전을 계산해 odom → base_footprint를 냄. 처음 2초 동안 서 있는 자이로 값으로 영점을 잡음 |
 | yaw_compensation (`imu_odom.py` 안) | 스캔으로 본 벽 방향(ψ_ref)과 **같은 시각의** 자이로 방향(ψ_imu, 앞뒤 샘플 보간)의 차이 Δψ를 10 %씩 반영. 5° 넘게 튀는 값과, 0.15 rad/s보다 빨리 도는 동안의 스캔은 버림 |
 | `scan_throttle.py` + AMCL | AMCL이 움직임과 상관없이 4 Hz로 갱신 |
-| collision_monitor | 제어기 명령(`/cmd_vel_smoothed`)을 받아 충돌이 1.2초 안이면 줄여서 `/cmd_vel`로 냄 |
+| collision_monitor | 제어기 명령(`/cmd_vel_smoothed`)을 받아 충돌이 1.2초 안이면 줄여서 `/cmd_vel`로 냄. 움직이려는 쪽 몸 3.5 cm 안에 점이 4개 이상이면 0을 냄 (앞으로 가면 앞, 뒤로 가면 뒤, 제자리 회전이면 사방. 반대쪽으로 빠져나가는 것은 막지 않음). 영역은 `FOOTPRINT`에 `footprint_grow`를 더해 launch가 만든다. 몸 거르기가 몸+2 cm 안 점을 지우므로 정지 영역은 그보다 넓어야 한다 |
 
 - **바퀴 odom TF는 꺼야 합니다.** base_footprint의 부모(odom)는 하나여야 하는데, imu_odom이 그 TF를 냅니다. `run.sh`가 실행 중인 바퀴 컨트롤러에서 자동으로 끕니다(`scripts/odom_tf_off.sh`: 컨트롤러를 잠깐 내렸다 올림, 바퀴가 약 1초 멈춤). `/odom` 토픽은 계속 나옵니다.
 - **벽 방향을 기준으로 쓰므로** 경기장 벽이 서로 직각(0°/90°)이어야 합니다. 실험한 방은 0.8° 안에서 직각이었습니다.

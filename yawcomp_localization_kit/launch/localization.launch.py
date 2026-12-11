@@ -5,7 +5,8 @@ Runs next to the robot's own bringup (which must NOT publish odom -> base_footpr
   imu_odom.py           odom -> base_footprint TF + /odom_imu: distance from the wheels, rotation from the gyro (A-1),
                         optional yaw_compensation (psi = psi_imu + delta, delta from the LiDAR wall direction)
   map_server + AMCL     map -> odom
-  collision_monitor     /cmd_vel_smoothed -> /cmd_vel, slows down before a contact
+  collision_monitor     /cmd_vel_smoothed -> /cmd_vel, slows down before a contact and stops when something is
+                        within a few cm on the side it moves to (zones from the footprint, see set_zone_points)
   scan_throttle.py      only with amcl_hz:=N (AMCL on a clock: /scan_filtered -> /scan_amcl at N Hz)
 
   ros2 launch launch/localization.launch.py map:=/path/to/map.yaml yawcomp:=lidar amcl_hz:=4
@@ -26,6 +27,43 @@ TOOLS = KIT / 'tools'
 # Python helpers run at a lower priority than ros2_control_node, which then keeps its loop: on a Pi 4 the
 # controller loop overran up to 116 ms and /cmd_vel arrived 1.6-1.9 s late while they competed (2026-12-04)
 NICE = ['nice', '-n', '10']
+# scan_self_filter.py drops every point inside the footprint grown by this much: a collision_monitor zone that does
+# not reach past it never holds a point (2026-12-10: a stop zone set to the footprint itself never stopped)
+SELF_FILTER_MARGIN = 0.02
+
+
+def footprint_points(fp, grow=(0.0, 0.0, 0.0)):
+    """Polygon string of the footprint box (x_min x_max y_min y_max) grown by [front, rear, side] m."""
+    front, rear, side = (float(g) for g in grow)
+    x0, x1, y0, y1 = fp[0] - rear, fp[1] + front, fp[2] - side, fp[3] + side
+    return f'[[{x0}, {y0}], [{x1}, {y0}], [{x1}, {y1}], [{x0}, {y1}]]'
+
+
+def set_zone_points(cm, fp):
+    """collision_monitor zones are drawn from the robot's footprint (robot.env FOOTPRINT), not written in the yaml.
+
+    A zone, or a sub-zone of a velocity_polygon, without `points` gets the footprint grown by its
+    `footprint_grow: [front, rear, side]` (default none); an explicit `points` is kept. Returns warnings."""
+    warn = []
+
+    def one(name, z, action):
+        grow = z.pop('footprint_grow', [0.0, 0.0, 0.0])
+        if len(grow) != 3:
+            raise RuntimeError(f'collision_monitor {name}.footprint_grow must be [front, rear, side], got {grow}')
+        if 'points' not in z:
+            z['points'] = footprint_points(fp, grow)
+        if action == 'stop' and grow and max(grow) <= SELF_FILTER_MARGIN:
+            warn.append(f'collision_monitor {name}: stop zone grows the footprint by at most {max(grow)} m, '
+                        f'inside the {SELF_FILTER_MARGIN} m that scan_self_filter drops: it can never stop')
+
+    for poly in cm.get('polygons', []):
+        z = cm[poly]
+        if z.get('type') == 'velocity_polygon':
+            for sub in z.get('velocity_polygons', []):
+                one(f'{poly}.{sub}', z[sub], z.get('action_type'))
+        else:
+            one(poly, z, z.get('action_type'))
+    return warn
 
 
 def start(context):
@@ -37,14 +75,11 @@ def start(context):
     fp = [float(v) for v in arg('footprint').split()]          # x_min x_max y_min y_max
     if len(fp) != 4:
         raise RuntimeError(f'footprint must be 4 numbers (x_min x_max y_min y_max), got "{arg("footprint")}"')
-    pts = f'[[{fp[0]}, {fp[2]}], [{fp[1]}, {fp[2]}], [{fp[1]}, {fp[3]}], [{fp[0]}, {fp[3]}]]'
-    cm = p['collision_monitor']['ros__parameters']
-    for poly in cm.get('polygons', []):
-        cm[poly]['points'] = pts
+    zone_warnings = set_zone_points(p['collision_monitor']['ros__parameters'], fp)
     sx, sy, syaw = (float(arg(k)) for k in ('start_x', 'start_y', 'start_yaw'))
     amcl['set_initial_pose'] = True
     amcl['initial_pose'] = {'x': sx, 'y': sy, 'z': 0.0, 'yaw': syaw * 3.141592653589793 / 180.0}
-    actions = []
+    actions = [LogInfo(msg=f'WARNING kit localization: {w}') for w in zone_warnings]
     hz = arg('amcl_hz')
     if hz:
         amcl['update_min_d'] = 0.0
@@ -57,7 +92,8 @@ def start(context):
     out.close()
 
     actions.append(ExecuteProcess(cmd=NICE + ['python3', str(TOOLS / 'scan_self_filter.py'), '--src', arg('scan_topic'),
-                                              '--footprint', *[str(v) for v in fp]], output='screen'))
+                                              '--footprint', *[str(v) for v in fp], '--margin',
+                                              str(SELF_FILTER_MARGIN)], output='screen'))
     odom = NICE + ['python3', str(TOOLS / 'imu_odom.py'), '--imu-topic', arg('imu_topic'), '--gyro-axis',
                    arg('gyro_axis')]
     if arg('yawcomp') != 'off':
