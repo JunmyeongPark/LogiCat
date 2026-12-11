@@ -141,14 +141,23 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   targets_->set_frontier_source(coverage_.get());
   // The approach pose stands right at the object or bin: the body there must not cover an obstacle cell (map, LiDAR,
   // other floor objects), the drive padding does not apply (the old check was the footprint on the map too).
+  // Its own margin (target_planner.approach_margin, 2026-12-11): coverage.clear_margin is for turns and straight moves
+  // (real maze 0.08), with it a bottle in a corner had no approach heading at all (fake world p3_hidden 2/3).
+  declare_parameter("target_planner.approach_margin", 0.01);
   targets_->set_approach_check([this](const Pose2D & p) {
       if (!grid_.has_map()) {
         return coverage_->footprint_clear(p);
       }
       const auto & tp = turn_params_;
       return grid_.footprint_clear(p, tp.footprint_back, tp.footprint_front, tp.footprint_half_width,
-        get_parameter("coverage.clear_margin").as_double(), true);
+        get_parameter("target_planner.approach_margin").as_double(), true);
     }, planner_->config().approach_lead);
+  // The planner plans to approach_lead before the approach pose: that goal must be drive-free (A* refuses it
+  // otherwise). goal_for prefers such a heading when no heading has room to turn too.
+  targets_->set_reach_check([this](const Pose2D & p) {
+      const double lead = planner_->config().approach_lead;
+      return !grid_.has_map() || grid_.drive_free(p.x - lead * std::cos(p.yaw), p.y - lead * std::sin(p.yaw));
+    });
   // Room to turn at the approach pose (real maze 2026-12-10: an approach beside a box, then the next start turn
   // pushed the box): prefer a heading where the robot can turn half a turn on the map (walls, LiDAR) where it stands
   // or after backing out along its straight approach (path_planner.approach_lead); none: the first that fits.
@@ -530,6 +539,20 @@ void PlanningMaster::tick()
       straight_approach_instead(e.request_id))
     {
       continue;  // the straight approach goes through the footprint check instead
+    }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && e.path_found && !e.footprint_ok &&
+      !e.put_down && e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING &&
+      planner_->start_turn_blocked() && planner_->start_turn_hits_object() &&
+      sm_->context().task.kind == TaskKind::SearchViewpoint && sm_->context().task.target_id < kBinCheck)
+    {
+      // Either way the turn would push a recorded floor object (fake world 2026-12-11, p3_random seed 1: a frontier
+      // beside a bottle given up as unreachable): a frontier or viewpoint is not worth it, skip it (P4).
+      report_action("start_turn_skip", true, "the start turn sweeps a recorded object either way and no move gives "
+        "room to turn: skip this viewpoint");
+      if (auto t = sm_->handle(e)) {
+        apply(*t);
+      }
+      continue;
     }
     if (e.type == EventType::PlanResult && e.module == Module::Plan && e.path_found && !e.footprint_ok &&
       !e.put_down && e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING &&

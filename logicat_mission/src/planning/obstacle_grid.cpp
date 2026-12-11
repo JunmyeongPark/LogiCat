@@ -292,18 +292,60 @@ double ObstacleGrid::rear_room(const Pose2D & pose, double want, double back, do
   return clear_at(want) ? want : ok;
 }
 
+double ObstacleGrid::turn_angle(double yaw, double to_yaw, int side)
+{
+  double d = std::remainder(to_yaw - yaw, 2.0 * M_PI);   // [-pi, pi]
+  if (side > 0 && d < 0.0) {
+    d += 2.0 * M_PI;
+  } else if (side < 0 && d > 0.0) {
+    d -= 2.0 * M_PI;
+  }
+  return d;
+}
+
+bool ObstacleGrid::footprint_on_object(const Pose2D & pose, double back, double front, double half_width,
+  double margin) const
+{
+  if (!has_map() || camera_.empty()) {
+    return false;
+  }
+  const double step = p_.resolution * 0.5;
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  for (double fx = -back - margin; fx <= front + margin + 1e-9; fx += step) {
+    for (double fy = -half_width - margin; fy <= half_width + margin + 1e-9; fy += step) {
+      int cx, cy;
+      if (to_cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) && camera_[idx(cx, cy)]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ObstacleGrid::turn_sweeps_object(const Pose2D & pose, double to_yaw, int side, double back, double front,
+  double half_width, double margin, double step) const
+{
+  if (!has_map() || camera_.empty()) {
+    return false;
+  }
+  const double d = turn_angle(pose.yaw, to_yaw, side);
+  const int n = std::max(1, static_cast<int>(std::ceil(std::abs(d) / std::max(step, 1e-3))));
+  for (int k = 1; k <= n; ++k) {
+    if (footprint_on_object(Pose2D{pose.x, pose.y, pose.yaw + d * k / n}, back, front, half_width, margin)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ObstacleGrid::turn_clear(const Pose2D & pose, double to_yaw, int side, double back, double front,
   double half_width, double margin, bool with_objects, double step) const
 {
   if (!has_map()) {
     return true;
   }
-  double d = std::remainder(to_yaw - pose.yaw, 2.0 * M_PI);   // [-pi, pi]
-  if (side > 0 && d < 0.0) {
-    d += 2.0 * M_PI;
-  } else if (side < 0 && d > 0.0) {
-    d -= 2.0 * M_PI;
-  }
+  const double d = turn_angle(pose.yaw, to_yaw, side);
   const int n = std::max(1, static_cast<int>(std::ceil(std::abs(d) / std::max(step, 1e-3))));
   for (int k = 1; k <= n; ++k) {
     if (!footprint_clear(Pose2D{pose.x, pose.y, pose.yaw + d * k / n}, back, front, half_width, margin,

@@ -145,10 +145,15 @@ planning_master:
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
       approach_turn_deg: 45.0  # turn each variant up to this far (5 deg steps) to where the footprint fits the map
                                # from reach_x to reach_x + approach_lead (a corner leaves a narrow fan; 0 = off)
+      # Margin around the footprint for that fit (walls, boxes, LiDAR, other floor objects). Not coverage.clear_margin:
+      # that one is for turns and straight moves (real maze 0.08), with it a bottle in a corner had no heading at all
+      # (fake world 2026-12-11, p3_hidden 2/3). Real robot: a few cm for the localization error.
+      approach_margin: 0.01
       # Of those, prefer a heading where the robot can turn half a turn at the approach pose (map walls, LiDAR, with
       # coverage.clear_margin), there or after backing out along its straight approach, and whose planner goal
-      # (approach_lead before it) is drive-free; none: the first that fits (real maze 2026-12-10: an approach beside a
-      # box, then the next start turn pushed the box).
+      # (approach_lead before it) is drive-free (real maze 2026-12-10: an approach beside a box, then the next start
+      # turn pushed the box); else one whose planner goal is drive-free (fake world 2026-12-11, p3_random seed 1: a
+      # bottle between a wall and two boxes, a few degrees reachable); else the first that fits.
       approach_turn_room: true
       obstacle_radius: 0.05
       active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
@@ -241,8 +246,12 @@ planning_master:
       # robot; the path check starts footprint_skip_start along and the drive padding is smaller than the corners).
       # Shorter way blocked: turn the other way round first. Both ways: room to turn on the map first (straight move or
       # back out the way it came in, at most twice), else plan anyway (in front of a bin a half turn sweeps its face).
+      # objects: recorded floor objects count too (no margin, their disc): plan anyway turns the way that sweeps only
+      # walls, and when both ways sweep an object a frontier or viewpoint goal is skipped instead (fake world
+      # 2026-12-11, p3_random seed 1: a plan-anyway turn pushed a bottle).
       start_turn:
         check: true
+        objects: true
         lookahead: 0.12                    # m along the path the robot turns toward (control L_d)
         min_deg: 10.0                      # smaller turns are not checked
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)

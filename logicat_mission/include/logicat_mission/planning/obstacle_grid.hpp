@@ -77,6 +77,11 @@ public:
   // robot has now is not checked. No map: true.
   bool turn_clear(const Pose2D & pose, double to_yaw, int side, double back, double front, double half_width,
     double margin, bool with_objects = false, double step = 5.0 * 3.14159265358979323846 / 180.0) const;
+  // Camera layer only (recorded floor objects, walls and LiDAR cells not looked at): the footprint plus `margin` at
+  // `pose` covers an object cell / the turn of turn_clear sweeps one (its start heading not counted).
+  bool footprint_on_object(const Pose2D & pose, double back, double front, double half_width, double margin) const;
+  bool turn_sweeps_object(const Pose2D & pose, double to_yaw, int side, double back, double front, double half_width,
+    double margin, double step = 5.0 * 3.14159265358979323846 / 180.0) const;
   // First pose (index >= from) whose cell is not drive-free; nothing if the whole rest is free.
   std::optional<size_t> first_blocked(const std::vector<Pose2D> & poses, size_t from = 0) const;
 
@@ -98,6 +103,8 @@ public:
 
 private:
   bool in(int cx, int cy) const {return cx >= 0 && cy >= 0 && cx < w_ && cy < h_;}
+  // Signed turn from `yaw` to `to_yaw` the `side` way (+1 left, -1 right), in (-2 pi, 2 pi).
+  static double turn_angle(double yaw, double to_yaw, int side);
   size_t idx(int cx, int cy) const {return static_cast<size_t>(cy) * static_cast<size_t>(w_) + cx;}
   void trace(int x0, int y0, int x1, int y1, bool hit_at_end);
 

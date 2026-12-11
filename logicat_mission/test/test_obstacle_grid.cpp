@@ -307,6 +307,32 @@ TEST(ObstacleGrid, TurnClearSeesTheSweptCornerAndTheOtherWayRound)
   EXPECT_FALSE(g.turn_clear(r, 60.0 * M_PI / 180.0, -1, 0.21, 0.10, 0.158, 0.0));
 }
 
+// Recorded floor objects alone (fake world 2026-12-11, p3_random seed 1: a plan-anyway start turn pushed a bottle).
+// The object disc (0.05 m) around (0.96, 0.75), 0.25 m from the axle at -99 deg: the rear-right corner passes it turning
+// left by 150 deg; turning 210 deg right only the sides come round to it (0.16 m). Walls do not count here.
+TEST(ObstacleGrid, TurnSweepsObjectSeesOnlyTheCameraLayer)
+{
+  ObstacleGrid g;
+  auto m = box_map();
+  add_wall(m, 1.25, 0.90, 1.28, 1.10);   // a wall 0.25 m ahead: swept either way, not an object
+  g.set_map(m);
+  g.set_objects({{0.96, 0.75}});
+  g.update();
+  const Pose2D r{1.0, 1.0, 0.0};
+  const double to = 150.0 * M_PI / 180.0;
+  EXPECT_FALSE(g.footprint_on_object(r, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_TRUE(g.turn_sweeps_object(r, to, 1, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_FALSE(g.turn_sweeps_object(r, to, -1, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_FALSE(g.turn_clear(r, to, -1, 0.21, 0.10, 0.158, 0.0));          // the wall: turn_clear's
+  // Standing on it: the footprint covers it already
+  EXPECT_TRUE(g.footprint_on_object(Pose2D{0.96, 0.90, 0.0}, 0.21, 0.10, 0.158, 0.0));
+  // No objects, no map: nothing swept
+  g.set_objects({});
+  g.update();
+  EXPECT_FALSE(g.turn_sweeps_object(r, to, 1, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_FALSE(ObstacleGrid().turn_sweeps_object(r, to, 1, 0.21, 0.10, 0.158, 0.0));
+}
+
 TEST(ObstacleGrid, TurnClearSeesLidarCellsNotObjectsUnlessAsked)
 {
   ObstacleGrid g;

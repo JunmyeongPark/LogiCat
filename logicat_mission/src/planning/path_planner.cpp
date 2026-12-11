@@ -17,6 +17,8 @@ PathPlanner::PathPlanner(rclcpp::Node & node, EventSink sink, RobotState & robot
     node_.declare_parameter("path_planner.footprint_skip_start", config_.footprint_skip_start);
   config_.astar.start_escape = node_.declare_parameter("path_planner.start_escape", config_.astar.start_escape);
   config_.check_start_turn = node_.declare_parameter("path_planner.start_turn.check", config_.check_start_turn);
+  config_.start_turn_objects =
+    node_.declare_parameter("path_planner.start_turn.objects", config_.start_turn_objects);
   config_.start_turn_lookahead =
     node_.declare_parameter("path_planner.start_turn.lookahead", config_.start_turn_lookahead);
   config_.start_turn_min = node_.declare_parameter("path_planner.start_turn.min_deg",
@@ -33,6 +35,7 @@ void PathPlanner::start(uint64_t request_id, const Pose2D & goal, bool straight_
   collision_along_.reset();
   pre_spin_ = 0.0;
   start_turn_blocked_ = false;
+  start_turn_hits_object_ = false;
   const auto robot = robot_.pose();
   start_pose_ = robot;
   if (!robot) {
@@ -75,6 +78,7 @@ void PathPlanner::check_path(uint64_t request_id, const std::vector<Pose2D> & po
   collision_along_.reset();
   pre_spin_ = 0.0;
   start_turn_blocked_ = false;
+  start_turn_hits_object_ = false;
   start_pose_ = robot_.pose();
   set_path(poses);
   // A given straight approach (turn_clearance straight_approach) ends at the target: its last approach_lead with the
@@ -122,6 +126,7 @@ void PathPlanner::check(uint64_t request_id)
 {
   pre_spin_ = 0.0;
   start_turn_blocked_ = false;
+  start_turn_hits_object_ = false;
   size_t first = 0;
   while (first + 1 < poses_.size() &&
     std::hypot(poses_[first].x - poses_.front().x, poses_[first].y - poses_.front().y) <
@@ -166,6 +171,7 @@ bool PathPlanner::start_turn_ok()
 {
   pre_spin_ = 0.0;
   start_turn_blocked_ = false;
+  start_turn_hits_object_ = false;
   if (!config_.check_start_turn || !start_pose_ || poses_.empty() || !grid_.has_map()) {
     return true;
   }
@@ -194,20 +200,35 @@ bool PathPlanner::start_turn_ok()
       return true;
     }
   }
+  // Recorded floor objects (camera layer, the target of an object goal included until it is tracked): not where the
+  // footprint already covers one where it stands (it stands right at it, e.g. to pick it).
+  const bool objects = config_.start_turn_objects &&
+    !grid_.footprint_on_object(r, fp_back_, fp_front_, fp_half_, 0.0);
+  const auto sweeps_object = [&](int side) {
+      return objects && grid_.turn_sweeps_object(r, to, side, fp_back_, fp_front_, fp_half_, 0.0);
+    };
   const int shorter = d >= 0.0 ? 1 : -1;
-  if (grid_.turn_clear(r, to, shorter, fp_back_, fp_front_, fp_half_, margin)) {
+  const double other_way = d >= 0.0 ? d - 2.0 * M_PI : d + 2.0 * M_PI;
+  const bool object_short = sweeps_object(shorter);
+  if (!object_short && grid_.turn_clear(r, to, shorter, fp_back_, fp_front_, fp_half_, margin)) {
     return true;
   }
-  if (grid_.turn_clear(r, to, -shorter, fp_back_, fp_front_, fp_half_, margin)) {
-    pre_spin_ = d >= 0.0 ? d - 2.0 * M_PI : d + 2.0 * M_PI;
-    RCLCPP_WARN(node_.get_logger(), "start turn: %.0f deg %s sweeps a wall or a box (margin %.2f m), turn %.0f deg "
-      "the other way first", std::abs(d) * 180.0 / M_PI, shorter > 0 ? "left" : "right", margin,
-      std::abs(pre_spin_) * 180.0 / M_PI);
+  const bool object_other = sweeps_object(-shorter);
+  if (!object_other && grid_.turn_clear(r, to, -shorter, fp_back_, fp_front_, fp_half_, margin)) {
+    pre_spin_ = other_way;
+    RCLCPP_WARN(node_.get_logger(), "start turn: %.0f deg %s sweeps %s (margin %.2f m), turn %.0f deg the other way "
+      "first", std::abs(d) * 180.0 / M_PI, shorter > 0 ? "left" : "right",
+      object_short ? "a recorded object" : "a wall or a box", margin, std::abs(pre_spin_) * 180.0 / M_PI);
     return true;
   }
   start_turn_blocked_ = true;
-  RCLCPP_WARN(node_.get_logger(), "start turn: %.0f deg sweeps a wall or a box either way (margin %.2f m)",
-    std::abs(d) * 180.0 / M_PI, margin);
+  if (object_short && !object_other) {
+    pre_spin_ = other_way;   // if it plans anyway: off the object, along the wall
+  }
+  start_turn_hits_object_ = object_short && object_other;
+  RCLCPP_WARN(node_.get_logger(), "start turn: %.0f deg sweeps %s either way (margin %.2f m)%s",
+    std::abs(d) * 180.0 / M_PI, start_turn_hits_object_ ? "a recorded object" : "a wall, a box or an object", margin,
+    pre_spin_ != 0.0 ? ", the other way only walls" : "");
   return false;
 }
 

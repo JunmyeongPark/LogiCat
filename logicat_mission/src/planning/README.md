@@ -51,6 +51,7 @@
 
 - 물체 목록(`FloorObject`: 종류, 세움·누움, 위치, 상태), 재활용함 목록(`RecycleBin`: 설정 또는 검출), 탐색 지점 목록(`target_planner.viewpoints`, x·y·yaw° 세 개씩)을 관리합니다.
 - **접근 자세**는 물체가 바퀴축 앞 `reach_x`(0.16 m)에 오도록 서는 자세입니다. 팔이 joint1 축에서 0.22–0.29 m에 닿고, joint1 축이 `base_link` x = −0.092 m라서 바퀴축 앞 0.13–0.20 m가 됩니다. `attempt`가 늘면 접근 방향을 0°, +30°, −30°, +60°, −60° 순으로 바꿉니다.
+- 방향마다 `approach_turn_deg`(45°)까지 5°씩 돌려, 몸체 + `approach_margin`이 벽·상자·라이다·다른 물체에 닿지 않는 방향을 찾습니다. 그 가운데 ① 그 자리에서 반 바퀴 돌 수 있고 계획기 목표가 주행 격자에서 빈 방향(`approach_turn_room`), ② 계획기 목표만 빈 방향(`set_reach_check`, 2026-12-11), ③ 처음 맞는 방향 순으로 고릅니다.
 - 바닥 물체는 LiDAR(높이 0.132 m)에 안 보이므로 격자의 camera 층에 직접 칠합니다(`obstacle_objects()`, 반지름 `obstacle_radius` 0.05 m). 들고 있거나 넣은 물체, 지금 접근 중인 물체는 빠집니다.
 - 목표 선택: CONFIRMED이고 종류가 정해졌고 UNREACHABLE이 아닌 물체 가운데 직선거리가 가장 가까운 것입니다(설계는 경로 길이. 미로가 작아 우선 직선거리).
 - 종류가 정해지고 일부만 보인 것이 아니면 한 번 봐도 CONFIRMED입니다. 집기 직전에 다시 관측하므로 잘못 본 것은 C3에서 걸러집니다.
@@ -61,7 +62,7 @@
 
 - 주행 격자(장애물 + 주행용 패딩) 위 8방향 A*로 계획합니다. 물체·함은 `approach_lead`(0.12 m) 앞까지 계획하고 직선을 붙입니다.
 - 받은 경로를 `footprint_skip_start`(0.10 m) 뒤부터 주행 격자로 다시 검사합니다. 패딩이 몸 윤곽 검사를 대신합니다.
-- 출발 제자리 회전을 지도 벽·라이다 칸으로 5°마다 검사합니다(`path_planner.start_turn`, 2026-12-11). 짧은 쪽이 닿으면 반대쪽으로 먼저 돌고(`pre_spin`), 양쪽 다 닿으면 `footprint_ok` false(충돌 0 m)로 내서 planning_master가 회전 공간을 먼저 만듭니다. 그래도 안 되면 경고만 남기고 갑니다([mission-flow.md](../../../docs/mission-flow.md) "출발 회전").
+- 출발 제자리 회전을 지도 벽·라이다 칸으로 5°마다 검사합니다(`path_planner.start_turn`, 2026-12-11). 짧은 쪽이 닿으면 반대쪽으로 먼저 돌고(`pre_spin`), 양쪽 다 닿으면 `footprint_ok` false(충돌 0 m)로 내서 planning_master가 회전 공간을 먼저 만듭니다. 그래도 안 되면 경고만 남기고 갑니다([mission-flow.md](../../../docs/mission-flow.md) "출발 회전"). 기록된 바닥 물체도 봅니다(`start_turn.objects`): 한쪽만 물체를 쓸면 그대로 갈 때도 반대쪽으로 돌고, 양쪽 다 쓸면 `start_turn_hits_object()`로 알려 planning_master가 탐색 경유점은 건너뜁니다.
 - 결과: `PlanResult` 이벤트(`path_found`, `footprint_ok`, `nav2_error`). 오류 번호는 Nav2와 같게 두어(205 START_OCCUPIED → 정책 D3) 상태 기계를 고치지 않았습니다.
 
 ## path_tracker

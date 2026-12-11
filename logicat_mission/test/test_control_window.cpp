@@ -524,6 +524,64 @@ TEST_F(Window, PlannerChecksTheStartTurn)
   EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
 }
 
+// The start turn and recorded floor objects (fake world 2026-12-11, p3_random seed 1: a plan-anyway turn pushed a
+// bottle). Same turn as above (about 180 deg, the shorter way left). An object 0.28 m away at -100 deg (its disc
+// 0.05 m plus a cell): the rear-right corner (0.263 m) passes it turning left, turning right only the side (0.16 m)
+// comes round to it. The wall cell of the test above on the other side.
+TEST_F(Window, PlannerStartTurnSeesRecordedObjects)
+{
+  make();
+  PathPlanner planner(*node, [this](const Event & e) {events.push_back(e);}, *robot, grid);
+  auto m = open_map();
+  grid.set_map(m);
+  grid.set_objects({{-0.049, -0.276}});
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);
+  planner.start(1, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].footprint_ok);
+  EXPECT_LT(planner.pre_spin(), -M_PI + 0.05);     // right round, off the object
+  EXPECT_GT(planner.pre_spin(), -M_PI - 0.25);
+  EXPECT_FALSE(planner.start_turn_hits_object());
+  // An object either side: blocked, and it would push one either way
+  grid.set_objects({{-0.049, -0.276}, {-0.049, 0.276}});
+  grid.update();
+  events.clear();
+  planner.start(2, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_FALSE(events[0].footprint_ok);
+  EXPECT_TRUE(planner.start_turn_blocked());
+  EXPECT_TRUE(planner.start_turn_hits_object());
+  EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
+  // The object on the right, a wall on the left: blocked, but planned anyway it turns along the wall, off the object
+  m.data[static_cast<int>(std::floor((0.246 + 1.5) / 0.03)) * 100 + static_cast<int>(std::floor((-0.043 + 1.0) / 0.03))] = 100;
+  grid.set_map(m);
+  grid.set_objects({{-0.049, -0.276}});
+  grid.update();
+  events.clear();
+  planner.start(3, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_FALSE(events[0].footprint_ok);
+  EXPECT_TRUE(planner.start_turn_blocked());
+  EXPECT_FALSE(planner.start_turn_hits_object());
+  EXPECT_LT(planner.pre_spin(), -M_PI + 0.05);
+}
+
+TEST_F(Window, PlannerStartTurnObjectsCanBeTurnedOff)
+{
+  make({rclcpp::Parameter("path_planner.start_turn.objects", false)});
+  PathPlanner planner(*node, [this](const Event & e) {events.push_back(e);}, *robot, grid);
+  grid.set_map(open_map());
+  grid.set_objects({{-0.049, -0.276}, {-0.049, 0.276}});
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);
+  planner.start(1, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].footprint_ok);
+  EXPECT_FALSE(planner.start_turn_hits_object());
+  EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
+}
+
 TEST_F(Window, PlannerStartTurnCheckCanBeTurnedOff)
 {
   make({rclcpp::Parameter("path_planner.start_turn.check", false)});

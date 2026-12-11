@@ -28,8 +28,12 @@ struct PathPlannerConfig
   // cells with the footprint plus coverage.clear_margin (real robot 2026-12-10: it swept a box beside the robot).
   // Blocked the shorter way but clear the other way: the tracker turns the other way first (pre_spin). Blocked both
   // ways: footprint_ok false with collision_along 0, so planning_master makes room on the map first (straight move,
-  // back out the way it came in); when none does, it plans anyway. Recorded floor objects are turn_clearance's.
+  // back out the way it came in); when none does, it plans anyway. With start_turn_objects the turn must not sweep a
+  // recorded floor object either (fake world 2026-12-11, p3_random seed 1: a plan-anyway turn pushed a bottle): when
+  // only one way sweeps one, the plan-anyway turn goes the other way; when both do, start_turn_hits_object() and
+  // planning_master skips a frontier or viewpoint goal instead of planning anyway.
   bool check_start_turn{true};
+  bool start_turn_objects{true};
   double start_turn_lookahead{0.12};  // m along the path: where the robot turns to (control's carrot, L_d 0.12)
   double start_turn_min{10.0 * 3.14159265358979323846 / 180.0};  // rad: smaller turns are not checked
   AStarParams astar;
@@ -58,13 +62,15 @@ public:
   double pre_spin() const {return pre_spin_;}
   // Last plan was refused because the start turn sweeps a wall or a box either way.
   bool start_turn_blocked() const {return start_turn_blocked_;}
+  // ... and either way the turn sweeps a recorded floor object too (start_turn_objects).
+  bool start_turn_hits_object() const {return start_turn_hits_object_;}
   // Length of the straight approach at the end of the last path (it stands right at the target), 0 if none.
   double straight_tail() const;
 
 private:
   void set_path(const std::vector<Pose2D> & poses);
   void check(uint64_t request_id);
-  bool start_turn_ok();   // sets pre_spin_ / start_turn_blocked_
+  bool start_turn_ok();   // sets pre_spin_ / start_turn_blocked_ / start_turn_hits_object_
   void report(uint64_t request_id, bool found, bool footprint_ok, uint16_t error, const std::string & detail);
 
   rclcpp::Node & node_;
@@ -84,6 +90,7 @@ private:
   std::optional<Pose2D> start_pose_;   // robot pose the last path starts from
   double pre_spin_{0.0};
   bool start_turn_blocked_{false};
+  bool start_turn_hits_object_{false};
 };
 
 }  // namespace logicat_mission
