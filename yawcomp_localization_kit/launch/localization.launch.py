@@ -1,6 +1,7 @@
 """Localization for the path-tracking tests, everything on the robot computer (no control data over Wi-Fi).
 
 Runs next to the robot's own bringup (which must NOT publish odom -> base_footprint, see README):
+  (scan_self_filter and scan_throttle use the C++ ports in logicat_pi_tools when that package is built, else the .py)
   scan_self_filter.py   /scan -> /scan_filtered   (drops LiDAR points that hit the robot itself)
   imu_odom.py           odom -> base_footprint TF + /odom_imu: distance from the wheels, rotation from the gyro (A-1),
                         optional yaw_compensation (psi = psi_imu + delta, delta from the LiDAR wall direction)
@@ -30,6 +31,15 @@ TOOLS = KIT / 'tools'
 NICE = ['nice', '-n', '10']
 
 
+def cpp_tool(name):
+    """The C++ port in logicat_pi_tools (less CPU) if that package is built in the sourced workspace, else None."""
+    try:
+        exe = Path(share('logicat_pi_tools')).parents[2] / 'lib/logicat_pi_tools' / name
+    except Exception:  # noqa: BLE001 - package not installed
+        return None
+    return str(exe) if exe.is_file() else None
+
+
 def start(context):
     def arg(name):
         return LaunchConfiguration(name).perform(context).strip()
@@ -52,14 +62,20 @@ def start(context):
         amcl['update_min_d'] = 0.0
         amcl['update_min_a'] = 0.0
         amcl['scan_topic'] = 'scan_amcl'
-        actions.append(ExecuteProcess(cmd=NICE + ['python3', str(TOOLS / 'scan_throttle.py'), '--hz', hz],
-                                      output='screen'))
+        exe = cpp_tool('scan_throttle')
+        cmd = [exe, '--ros-args', '-p', f'hz:={float(hz)}'] if exe else ['python3', str(TOOLS / 'scan_throttle.py'), '--hz', hz]
+        actions.append(ExecuteProcess(cmd=NICE + cmd, output='screen'))
     out = tempfile.NamedTemporaryFile('w', prefix='kit_localization_', suffix='.yaml', delete=False)
     yaml.safe_dump(p, out, sort_keys=False)
     out.close()
 
-    actions.append(ExecuteProcess(cmd=NICE + ['python3', str(TOOLS / 'scan_self_filter.py'), '--src', arg('scan_topic'),
-                                              '--footprint', *[str(v) for v in fp]], output='screen'))
+    exe = cpp_tool('scan_self_filter')
+    if exe:
+        cmd = [exe, '--ros-args', '-p', f"src:={arg('scan_topic')}", '-p', f'footprint:={[float(v) for v in fp]}']
+    else:
+        cmd = ['python3', str(TOOLS / 'scan_self_filter.py'), '--src', arg('scan_topic'), '--footprint', *[str(v) for v in fp]]
+    actions.append(LogInfo(msg=f"[localization] scan helpers: {'C++ logicat_pi_tools' if exe else 'Python (logicat_pi_tools not built)'}"))
+    actions.append(ExecuteProcess(cmd=NICE + cmd, output='screen'))
     odom = NICE + ['python3', str(TOOLS / 'imu_odom.py'), '--imu-topic', arg('imu_topic'), '--gyro-axis',
                    arg('gyro_axis')]
     if arg('yawcomp') != 'off':
