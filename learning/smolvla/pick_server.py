@@ -206,6 +206,18 @@ class PickServer(Node):
     def profile(self, acc_vel):
         return self.set_hw(joints_profile_acceleration=acc_vel[0], joints_profile_velocity=acc_vel[1])
 
+    def wait_arrived(self, q4, tol=40 * 2 * math.pi / 4096, timeout=4.0):
+        """robot_run.wait_ticks: until every arm joint is within tol (40 ticks) of q4. FollowJointTrajectory reports
+        success while the motors, slowed by the profile (10/40), are still on the way (2026-12-11: the push read
+        r 0.268 at "reached", 0.286 0.5 s later), so measuring or closing right after it is too early."""
+        t_end = time.monotonic() + timeout
+        while time.monotonic() < t_end:
+            q = self.arm_q()
+            if q is not None and np.abs(q - np.asarray(q4, float)).max() <= tol:
+                return True
+            time.sleep(0.02)
+        return False
+
     def move(self, q4, grip=None, t=None, gh=None):
         """Arm to q4 and, at the same time, the gripper to grip (None = stays); True when both arrived."""
         t = self.move_time if t is None else t
@@ -219,7 +231,7 @@ class PickServer(Node):
             th.start()
         for th in threads:
             th.join()
-        return all(results.values())
+        return all(results.values()) and self.wait_arrived(q4, timeout=8.0)
 
     def detect_once(self, gh):
         """/detect at the current pose; (detections, their base_link xyz, the joints they were seen with) or None."""
@@ -373,7 +385,7 @@ class PickServer(Node):
         self.get_logger().info(f"execute_pick: grip ({current or 'default'} raw): gripper {pos:.4f} m -> "
                                f"{'HOLDING' if holding else 'EMPTY'}")
         phase("lift")
-        self.follow(self.arm_action, ARM_JOINTS, start, self.move_time, gh)
+        self.move(start, t=self.move_time, gh=gh)   # robot_run return_to_start: waits for the arm
         res.gripper_position = float(self.q.get(GRIPPER_JOINT, pos))
         if not holding:
             return fail("F21", f"gripper closed on nothing ({pos:.4f} m) after {reason}")
@@ -397,7 +409,7 @@ class PickServer(Node):
         chunks, c0, step = [(0, chunk)], 0, 0
         goal4, pending = q.copy(), None
         stop = ApproachStop(q, max_steps=self.max_steps)
-        tcp_recent, lat = [], []
+        tcp_recent, lat, rtt = [], [], []   # server inference ms, request -> answer s
         t_next = t_run = time.monotonic()
         reason = None
         while reason is None:
@@ -413,13 +425,16 @@ class PickServer(Node):
             if pending is None and step - c0 >= max(1, self.replan - 4):
                 jpg, t_img = self.image()
                 if jpg is not None and time.monotonic() - t_img <= self.image_max_age:
-                    pending = (self.chunk_async(jpg, q - off, task), step, time.monotonic())
+                    fut, t_ask, done = self.chunk_async(jpg, q - off, task), time.monotonic(), {}
+                    fut.add_done_callback(lambda _f, d=done: d.setdefault("t", time.monotonic()))
+                    pending = (fut, step, t_ask, done)
             if pending is not None and pending[0].done() and step - c0 >= self.replan:
                 try:
                     chunk = self.chunk_of(pending[0].result()) + off
                     c0 = pending[1]
                     chunks.append((c0, chunk))
-                    lat.append(time.monotonic() - pending[2])
+                    lat.append(float(pending[0].result().latency_ms))
+                    rtt.append(pending[3].get("t", time.monotonic()) - pending[2])
                 except RuntimeError as e:
                     self.get_logger().warning(f"execute_pick: chunk: {e}")
                 pending = None
@@ -442,8 +457,8 @@ class PickServer(Node):
                     reason = "settled"
         self.get_logger().info(f"execute_pick: stopped: {reason} after {stop.steps} steps in "
                                f"{time.monotonic() - t_run:.1f} s ({stop.steps / max(time.monotonic() - t_run, 1e-3):.1f} Hz), "
-                               f"chunk latency median "
-                               f"{1000 * np.median(lat) if lat else 0:.0f} ms")
+                               f"chunk latency median {np.median(lat) if lat else 0:.0f} ms (server), "
+                               f"{1000 * np.median(rtt) if rtt else 0:.0f} ms (request -> answer)")
         return reason
 
     def push_to_range(self, target_r, gh, tol=0.015, max_push=0.08, step=0.02):
@@ -469,6 +484,7 @@ class PickServer(Node):
         for qq in path:
             if not self.follow(self.arm_action, ARM_JOINTS, qq, 0.4, gh):
                 break
+            self.wait_arrived(qq)
         self.get_logger().info(f"execute_pick: push: TCP {r:.3f} -> {arm_ik.fk(*self.arm_q()[1:4])[0]:.3f} m "
                                f"(object {target_r:.3f} m)")
 
