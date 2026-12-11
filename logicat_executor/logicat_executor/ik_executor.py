@@ -45,8 +45,8 @@ class IkExecutor(Node):
         p = self.declare_parameter
         self.arm_action = p('arm_action', '/arm_controller/follow_joint_trajectory').value
         self.gripper_action = p('gripper_action', '/gripper_controller/follow_joint_trajectory').value
-        self.grip_open = float(p('grip_open', 0.019).value)          # m, within -0.003..0.0225
-        self.grip_closed = float(p('grip_closed', -0.003).value)     # command when closing (driver minimum)
+        self.grip_open = float(p('grip_open', 0.019).value)          # m, within -0.010..0.0225
+        self.grip_closed = float(p('grip_closed', -0.010).value)     # command when closing (driver minimum)
         self.empty_margin = float(p('empty_margin', 0.002).value)    # <= grip_closed + margin: nothing held
         self.default_timeout = float(p('default_timeout', 40.0).value)
         self.move_time = float(p('move_time', 2.0).value)            # joint-space move to the first waypoint [s]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Whole-mission check of the real mission_node on a virtual maze (docs/mission-flow.md).
 
-Starts mission_node (config/mission.yaml + scenario overrides) and robot_state_publisher (real URDF, robot:=team),
+Starts mission_node (config/mission.yaml + scenario overrides) and robot_state_publisher (real URDF, robot:=mine as on pa01),
 and plays everything around them, so no ros2_control is needed (2026-12-09: no Nav2 either):
   - map -> odom -> base_footprint TF and /odom (the robot pose), /map (saved map: walls, boxes, bins)
   - /scan_filtered (ray cast on the map and the box that appears while driving; the rear +-19 deg is blind)
@@ -63,9 +63,9 @@ from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
-# Gripper (gripper_left_joint, m) as on the robot: command range -0.003 .. 0.0225 (ros2_control xacro), closed = lower
+# Gripper (gripper_left_joint, m) as on the robot: command range -0.010 .. 0.0225 (ros2_control xacro), closed = lower
 # limit, open = the IK executor's grip_open that real.launch.py gives (0.0215, above mission grip.open_threshold 0.020).
-GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.010
 REPO = HERE.parents[1]
 STATES = {0: 'WAIT', 1: 'SEARCH', 2: 'PATH_PLANNING', 3: 'PATH_TRACKING', 4: 'PICK', 5: 'PLACE', 6: 'FAULT', 7: 'DONE'}
 BIN_OF = {'can': 'can', 'bottle': 'plastic', 'carton': 'paper'}
@@ -73,7 +73,10 @@ RES = 0.03
 INSCRIBED = 0.158
 FOOT = (-0.21, 0.10, 0.158)        # nav2.yaml footprint: x back, x front, half width
 OBJ_R = 0.05
-SPEED, TURN = 0.20, 1.0            # m/s, rad/s (follow_path: 0.20 m/s, Approach 0.06 m/s)
+# logicat_control/config/control.yaml (the real robot's control_master): v_normal, w_spin, lateral rotate_w / w_max /
+# ld, v_approach
+SPEED, TURN = 0.20, 0.6            # m/s, rad/s (w_spin: turns on the spot)
+ROTATE_W, W_MAX, LOOKAHEAD, V_APPROACH = 0.8, 1.5, 0.12, 0.04
 HFOV, VFOV = math.radians(34.5), math.radians(21.0)
 TAG_Z, TAG_RANGE = 0.083, 0.6     # AprilTag: front face centre height; read only from the front, this close
 
@@ -817,7 +820,7 @@ class World(Node):
         return t
 
     def follow_path(self, gh):
-        """Differential drive, pure pursuit (0.15 m lookahead): 0.20 m/s, 0.06 m/s in the Approach controller; turns
+        """Differential drive, pure pursuit (0.12 m lookahead): 0.20 m/s, 0.04 m/s in the Approach controller; turns
         in place when the path points more than 45 deg away; ends on the last pose and turns to its heading. Stops
         and holds (collision monitor: /cmd_vel_nav moves, /cmd_vel zero) when the LiDAR-seen box is in the way."""
         me = self.follow_goal
@@ -829,7 +832,7 @@ class World(Node):
         self.maybe_spawn_dynamic(poses, approach)
         self.motion = f'follow_path {len(poses)} poses from ({poses[0][0]:.2f}, {poses[0][1]:.2f}) to ' \
             f'({poses[-1][0]:.2f}, {poses[-1][1]:.2f}, {math.degrees(poses[-1][2]):.0f} deg)'
-        vmax, look, dt = (0.06 if approach else 0.20), 0.15, 0.05
+        vmax, look, dt = (V_APPROACH if approach else SPEED), LOOKAHEAD, 0.05
         superseded = lambda: self.follow_goal != me or gh.is_cancel_requested  # noqa: E731
         near = 0
         while True:
@@ -845,7 +848,7 @@ class World(Node):
                 math.hypot(poses[k + 1][0] - poses[k][0], poses[k + 1][1] - poses[k][1]) for k in range(near, len(poses) - 1))
             apd = getattr(gh.request, 'approach_distance', 0.0)
             if apd > 0.0 and remaining <= apd and not approach:   # control switches to APPROACH by itself
-                approach, vmax = True, 0.06
+                approach, vmax = True, V_APPROACH
                 gh.mode = TrackStatus.MODE_APPROACH
             fb = FollowPath.Feedback()
             fb.tracking_feedback.remaining_path_length = float(remaining)
@@ -869,10 +872,10 @@ class World(Node):
             tgt = next(((px, py) for px, py, _ in poses[near:] if math.hypot(px - x, py - y) >= look), (gx, gy))
             alpha = math.atan2(math.sin(math.atan2(tgt[1] - y, tgt[0] - x) - yaw), math.cos(math.atan2(tgt[1] - y, tgt[0] - x) - yaw))
             if abs(alpha) > math.radians(45):
-                v, w = 0.0, math.copysign(TURN, alpha)   # rotation shim: turn on the spot
+                v, w = 0.0, math.copysign(ROTATE_W, alpha)   # rotation shim: turn on the spot (lateral rotate_w)
             else:
                 v = min(vmax, 0.02 + remaining)
-                w = max(-TURN, min(TURN, 2.0 * v * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
+                w = max(-W_MAX, min(W_MAX, 2.0 * v * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
             nyaw = yaw + w * dt
             nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
             if math.hypot(gx - nx_, gy - ny_) < v * dt and near >= len(poses) - 3:
@@ -916,7 +919,7 @@ class World(Node):
             back = yaw + math.pi   # the robot's rear leads
             a = math.atan2(tgt[1] - y, tgt[0] - x) - back
             alpha = math.atan2(math.sin(a), math.cos(a))
-            w = max(-TURN, min(TURN, 2.0 * abs(v) * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
+            w = max(-W_MAX, min(W_MAX, 2.0 * abs(v) * math.sin(alpha) / max(math.hypot(tgt[0] - x, tgt[1] - y), 1e-3)))
             nyaw = yaw + w * dt
             nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
             with self.lock:
@@ -1065,7 +1068,7 @@ class World(Node):
     # 0.1775 m above the floor. Planar chain after joint2 (x forward, z up; +angle tips it down): (0.024, 0.128),
     # after joint3 (0.124, 0), after joint4 to the grasp point between the fingers (0.135, -0.0016).
     SHOULDER_X, SHOULDER_Z = -0.080, 0.1775
-    ARM_LIMITS = {'joint2': (-1.79, 1.57), 'joint3': (-1.08, 1.571), 'joint4': (-0.567, 2.083)}   # robot:=team
+    ARM_LIMITS = {'joint2': (-2.136, 1.571), 'joint3': (-1.08, 1.571), 'joint4': (-1.30, 2.042)}   # robot:=mine, wrist D435
 
     @staticmethod
     def _rot(theta, v):
@@ -1281,7 +1284,7 @@ def run(name, timeout, ws_env, spec=None, hold=False):
     tmp = Path(tempfile.mkdtemp(prefix=f'mission_flow_{name}_'))
     mission_overrides(spec, tmp / 'overrides.yaml')
     urdf = subprocess.run(['xacro', str(REPO / 'turtlebot3_manipulation_description/urdf/turtlebot3_manipulation.urdf.xacro'),
-                           'robot:=team', 'use_fake_hardware:=true'], capture_output=True, text=True, env=ws_env, check=True).stdout
+                           'robot:=mine', 'use_fake_hardware:=true'], capture_output=True, text=True, env=ws_env, check=True).stdout
     (tmp / 'rsp.yaml').write_text(yaml.safe_dump({'robot_state_publisher': {'ros__parameters': {'robot_description': urdf}}}))
     procs = [subprocess.Popen(['ros2', 'run', 'robot_state_publisher', 'robot_state_publisher', '--ros-args',
                                '--params-file', str(tmp / 'rsp.yaml')], env=ws_env, stdout=subprocess.DEVNULL,

@@ -35,7 +35,7 @@ from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 JOINT = 'gripper_left_joint'
-OPEN, CLOSED = 0.0215, -0.003     # gripper_left_joint open value and lower limit [m] (turtlebot3_manipulation_description/README.md)
+OPEN, CLOSED = 0.0215, -0.010     # gripper_left_joint open value and lower limit [m] (turtlebot3_manipulation_description/README.md)
 UNIT_A = 0.00269                  # XM430 current unit [A per raw]
 MAX_RAW = 300                     # = MAX_GOAL_CURRENT in opencr_definitions.hpp (plugin clamps above)
 MOVE_S = 1.5                      # trajectory duration for open/close

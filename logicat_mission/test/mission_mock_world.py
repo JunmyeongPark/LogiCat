@@ -47,8 +47,8 @@ TURN = 1.5         # rad/s
 HFOV = math.radians(35)
 RANGE = 1.6
 
-# Gripper as on the robot (command range -0.003 .. 0.0225); open = grip_open from real.launch.py (12-07).
-GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.003
+# Gripper as on the robot (command range -0.010 .. 0.0225); open = grip_open from real.launch.py (12-07).
+GRIP_OPEN, GRIP_CLOSED = 0.0215, -0.010
 
 
 def yaw_q(yaw):
