@@ -92,6 +92,20 @@ private:
   std::vector<std::string> found_;
   ViewCallback view_cb_;
   std::function<bool(double, double)> wall_check_;
+
+  // Not recorded: sightings inside a bin's box (its walls and rim look like objects, real maze 2026-12-11).
+  bool in_bin_zone(double x, double y) const;
+  double bin_half_depth_{0.15};   // m, along the direction the robot faces to place (bin_poses yaw)
+  double bin_half_width_{0.13};   // m, across it
+  double bin_zone_margin_{0.05};  // m added on every side
+  // An object is recorded only once it has been seen at the same place (persist_radius) over persist_min seconds
+  // (image stamps): a single wrong frame does not become an obstacle. 0 = off.
+  struct Pending {double x, y, first, last;};
+  bool persisted(double x, double y, double stamp);
+  std::vector<Pending> pending_;
+  double persist_min_{1.0};
+  double persist_radius_{0.08};
+  double persist_forget_{3.0};    // s: a candidate not seen again for this long is dropped
 };
 
 }  // namespace logicat_mission

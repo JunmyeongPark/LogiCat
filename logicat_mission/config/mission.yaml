@@ -119,6 +119,12 @@ planning_master:
       plane_max_tilt_deg: 12.0
       plane_max_height_error: 0.06                 # m, plane distance vs TF camera height
     search:
+      bin_zone_half_depth: 0.15 # m: sightings inside a bin's box (bin_poses, moved by its tag) +bin_zone_margin are
+      bin_zone_half_width: 0.13 #    not recorded, whatever class (bin walls and rims, real maze 2026-12-11)
+      bin_zone_margin: 0.05
+      persist_min: 1.0          # s: an object is recorded only when seen at the same place (persist_radius) this long
+      persist_radius: 0.08      #    (image stamps); a stray frame is not an obstacle. 0 = record at once
+      persist_forget: 3.0       # s: a candidate not seen again for this long is dropped
       unknown_wall_margin: 0.0  # m: an "unknown" sighting with a map wall or LiDAR obstacle (box) this close is not
                                 # recorded (the foot of the wall or box; real maze 2026-12-10). 0 = record everything
       joint1_angles_deg: [-60.0, -30.0, 0.0, 30.0, 60.0]
