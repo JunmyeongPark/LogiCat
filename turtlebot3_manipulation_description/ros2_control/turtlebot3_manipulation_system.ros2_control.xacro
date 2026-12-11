@@ -112,7 +112,7 @@
         <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}"/>
         <joint name="${prefix}gripper_right_joint">
           <state_interface name="position">
-            <param name="initial_value">-0.003</param>
+            <param name="initial_value">-0.010</param>
           </state_interface>
           <state_interface name="velocity">
             <param name="initial_value">0.0</param>
@@ -226,7 +226,7 @@
         <param name="max">0.0225</param>
       </command_interface>
       <state_interface name="position">
-        <param name="initial_value">-0.003</param>
+        <param name="initial_value">-0.010</param>
       </state_interface>
       <state_interface name="velocity">
         <param name="initial_value">0.0</param>

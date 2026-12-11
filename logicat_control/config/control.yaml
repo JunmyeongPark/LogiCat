@@ -101,7 +101,7 @@ control_master:
     gripper:
       joint: gripper_left_joint
       grip_open: 0.0215           # m (real.launch.py; above the mission's open_threshold 0.020)
-      grip_closed: -0.003         # m
+      grip_closed: -0.010         # m (ros2_control lower limit, 12-11)
       empty_margin: 0.002         # holding = position > grip_closed + empty_margin
       gripper_time: 1.0           # s
       settle: 0.3                 # s after open / close
