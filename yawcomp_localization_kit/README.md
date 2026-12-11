@@ -24,15 +24,19 @@ yawcomp_localization_kit/
 ├── scripts/odom_tf_off.sh          바퀴 컨트롤러의 odom TF를 실행 중에 끄기
 ├── tools/
 │   ├── pp_controller.py            ★ 종·횡제어기 (Pure Pursuit + 속도 프로파일)
-│   ├── imu_odom.py                 ★ 자이로 회전 odom + yaw_compensation
-│   ├── yaw_compensation_node.py    스캔에서 벽 방향 구하기 (imu_odom이 불러 씀)
-│   ├── scan_self_filter.py         로봇 몸에 맞은 LiDAR 점 제거
-│   ├── scan_throttle.py            AMCL 4 Hz용 스캔
+│   ├── imu_odom.py                 자이로 회전 odom + yaw_compensation (Python 원본, IMPL=python)
+│   ├── yaw_compensation_node.py    스캔에서 벽 방향 구하기 (imu_odom.py가 불러 씀)
+│   ├── scan_self_filter.py         로봇 몸에 맞은 LiDAR 점 제거 (Python 원본)
+│   ├── scan_throttle.py            AMCL 4 Hz용 스캔 (Python 원본)
 │   └── start_pose_fit.py           스캔을 지도에 맞춰 시작 위치 찾기 (start-pose)
 └── COLCON_IGNORE                   colcon 빌드에서 이 폴더를 건너뜀
+
+../logicat_localization/            ★ 위 세 Python 노드의 C++ 버전 (기본으로 이것을 씀, IMPL=cpp)
+├── include/logicat_localization/core.hpp   계산 부분 (ROS 없음): 자이로 odom, yaw_compensation, 벽 방향, 4 Hz, 몸 상자
+└── src/imu_odom_node.cpp, scan_self_filter_node.cpp, scan_throttle_node.cpp
 ```
 
-빌드는 필요 없습니다. Python과 launch 파일을 그대로 실행합니다.
+키트 자체는 빌드가 필요 없습니다. 위치 추정 보조 노드 3개는 기본으로 C++ 패키지 `logicat_localization`을 쓰므로 그것만 한 번 빌드합니다 (3-2). 빌드하지 않고 쓰려면 `IMPL=python`.
 
 ---
 
@@ -89,7 +93,7 @@ while not pp.done:
 OpenCR ──/odom (바퀴, 50 Hz)──────────────┐
        ──/imu (자이로, 50 Hz)──────────────┤
                                            ▼
-LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_odom.py ──TF odom→base_footprint, /odom_imu
+LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_odom ──TF odom→base_footprint
                          │                 (벽 방향 = ψ_ref, 10 Hz)   ψ = ψ_imu + Δψ
                          ▼
                    scan_throttle (4 Hz) ──/scan_amcl──► AMCL ──TF map→odom
@@ -99,15 +103,20 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
 
 | 노드 | 하는 일 |
 |---|---|
-| `scan_self_filter.py` | LiDAR 점 중 로봇 몸(`FOOTPRINT` 상자) 안에 떨어지는 점을 지움 |
-| `imu_odom.py` | 바퀴로 이동 거리, 자이로로 회전을 계산해 odom → base_footprint를 냄. 처음 2초 동안 서 있는 자이로 값으로 영점을 잡음 |
-| yaw_compensation (`imu_odom.py` 안) | 스캔으로 본 벽 방향(ψ_ref)과 **같은 시각의** 자이로 방향(ψ_imu, 앞뒤 샘플 보간)의 차이 Δψ를 10 %씩 반영. 5° 넘게 튀는 값과, 0.15 rad/s보다 빨리 도는 동안의 스캔은 버림 |
-| `scan_throttle.py` + AMCL | AMCL이 움직임과 상관없이 4 Hz로 갱신 |
+| `scan_self_filter` | LiDAR 점 중 로봇 몸(`FOOTPRINT` 상자) 안에 떨어지는 점을 지움 |
+| `imu_odom` | 바퀴로 이동 거리, 자이로로 회전을 계산해 odom → base_footprint를 냄. 처음 2초 동안 서 있는 자이로 값으로 영점을 잡음 |
+| yaw_compensation (`imu_odom` 안) | 스캔으로 본 벽 방향(ψ_ref)과 **같은 시각의** 자이로 방향(ψ_imu, 앞뒤 샘플 보간)의 차이 Δψ를 10 %씩 반영. 5° 넘게 튀는 값과, 0.15 rad/s보다 빨리 도는 동안의 스캔은 버림 |
+| `scan_throttle` + AMCL | AMCL이 움직임과 상관없이 4 Hz로 갱신 |
 | collision_monitor | 제어기 명령(`/cmd_vel_smoothed`)을 받아 충돌이 1.2초 안이면 줄여서 `/cmd_vel`로 냄 |
 
 - **바퀴 odom TF는 꺼야 합니다.** base_footprint의 부모(odom)는 하나여야 하는데, imu_odom이 그 TF를 냅니다. `run.sh`가 실행 중인 바퀴 컨트롤러에서 자동으로 끕니다(`scripts/odom_tf_off.sh`: 컨트롤러를 잠깐 내렸다 올림, 바퀴가 약 1초 멈춤). `/odom` 토픽은 계속 나옵니다.
 - **벽 방향을 기준으로 쓰므로** 경기장 벽이 서로 직각(0°/90°)이어야 합니다. 실험한 방은 0.8° 안에서 직각이었습니다.
-- Python 노드는 `nice 10`으로 실행해서 Pi에서 ros2_control 루프를 방해하지 않게 했습니다.
+- 보조 노드 3개는 `nice 10`으로 실행해서 Pi에서 ros2_control 루프를 방해하지 않게 했습니다.
+- **C++ 버전 (`logicat_localization`, 2026-12-11):** 세 노드는 C++로 옮겼고 기본으로 C++ 버전을 씁니다.
+  - 같은 메시지를 같은 순서로 넣으면 Python과 결과가 똑같습니다(로봇 녹화 5,163개 위치, yaw_compensation 481번 갱신에서 차이 0).
+  - CPU는 노트북에서 로봇 녹화로 재서, 보조 노드 3개가 약 1/4(4.0 → 1.0 %), 위치 추정 전체가 약 1/2(6.1 → 3.0 %, 코어 하나 기준)로 줄었습니다. Pi에서는 아직 재지 않았습니다.
+  - C++ `imu_odom`은 `/odom_imu` 토픽을 기본으로 내지 않습니다(같은 위치가 TF로 나가고, LogiCat에서 이 토픽을 읽는 곳이 없음). 필요하면 파라미터 `publish_odom_topic:=true`.
+  - Python 버전은 `IMPL=python`으로 그대로 쓸 수 있습니다.
 
 ### 3-2. 준비 (처음 한 번, [Pi])
 
@@ -115,6 +124,12 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
 ```bash
 sudo apt install ros-$ROS_DISTRO-nav2-amcl ros-$ROS_DISTRO-nav2-map-server ros-$ROS_DISTRO-nav2-collision-monitor ros-$ROS_DISTRO-nav2-lifecycle-manager python3-numpy python3-yaml
 ```
+
+C++ 보조 노드 빌드 (로봇 워크스페이스에서, LogiCat이 들어 있는 곳):
+```bash
+colcon build --packages-select logicat_localization
+```
+그다음 워크스페이스의 `install/setup.bash`를 source합니다(또는 `robot.env`의 `WS_SETUP`에 그 경로). `./run.sh check`가 패키지를 찾는지 확인합니다.
 
 내 로봇 설정 파일 만들기:
 ```bash
@@ -134,6 +149,8 @@ cd ~/LogiCat/yawcomp_localization_kit && cp config/robot.env config/my_robot.env
 | `FOOTPRINT` | Waffle + 팔 상자 | 로봇 모양이 다르면 |
 | `YC_DESKEW` | 0 | 도는 동안 스캔 휨 보정. 실험한 LDS-03은 −1로 측정했음. 팀 coin_d4는 측정 전이라 0(끔) |
 | `ODOM_TF_OFF` | auto | 바퀴 odom TF를 자동으로 끌지. 로봇을 이미 TF 꺼진 상태로 켰다면 no |
+| `AMCL_HZ` | 4 | AMCL 고정 갱신 주기. `motion`이면 움직일 때만 갱신 (5 cm / 0.1 rad). 예전처럼 비워 두면 `motion`과 같음 |
+| `IMPL` | cpp | 보조 노드 3개: `cpp` = C++ 패키지 `logicat_localization` (빌드 필요), `python` = `tools/*.py` |
 
 ### 3-3. 실행 ([Pi])
 
