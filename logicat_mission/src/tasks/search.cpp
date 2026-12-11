@@ -186,6 +186,7 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
     }
     int wall_unknowns = 0;
     int bin_zone = 0;
+    int partial = 0;
     int waiting = 0;
     const double stamp = rclcpp::Time(r.header.stamp).seconds();
     for (const auto & d : r.detections) {
@@ -216,6 +217,10 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
         ++wall_unknowns;   // the foot of a wall or box
         continue;
       }
+      if (d.partial) {
+        ++partial;         // cut by the image border: its position is not where the object is (user 2026-12-11)
+        continue;
+      }
       if (in_bin_zone(p->x, p->y)) {
         ++bin_zone;        // a bin wall or rim, whatever class it got
         continue;
@@ -242,9 +247,9 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
     if (wall_unknowns > 0) {
       RCLCPP_INFO(node_.get_logger(), "%d unknown object(s) at a wall or box not recorded", wall_unknowns);
     }
-    if (bin_zone > 0 || waiting > 0) {
-      RCLCPP_INFO(node_.get_logger(), "not recorded: %d inside a bin zone, %d not seen for %.1f s yet", bin_zone,
-        waiting, persist_min_);
+    if (partial > 0 || bin_zone > 0 || waiting > 0) {
+      RCLCPP_INFO(node_.get_logger(), "not recorded: %d partial (image border), %d inside a bin zone, %d not seen "
+        "for %.1f s yet", partial, bin_zone, waiting, persist_min_);
     }
     return true;
   }
