@@ -71,6 +71,12 @@ public:
   // (2 cm steps); 0 when the rear is not clear where it stands. No map: `want`.
   double rear_room(const Pose2D & pose, double want, double back, double half_width, double rear_margin,
     double side_margin, bool with_objects) const;
+  // Turning on the spot (real robot 2026-12-10: the turn at the start of a path swept a box beside the robot): from
+  // pose.yaw to `to_yaw`, `side` +1 left (counter-clockwise), -1 right, the footprint plus `margin` at every `step`
+  // of the turn and at its end stays off map and LiDAR cells (camera cells too with `with_objects`). The heading the
+  // robot has now is not checked. No map: true.
+  bool turn_clear(const Pose2D & pose, double to_yaw, int side, double back, double front, double half_width,
+    double margin, bool with_objects = false, double step = 5.0 * 3.14159265358979323846 / 180.0) const;
   // First pose (index >= from) whose cell is not drive-free; nothing if the whole rest is free.
   std::optional<size_t> first_blocked(const std::vector<Pose2D> & poses, size_t from = 0) const;
 

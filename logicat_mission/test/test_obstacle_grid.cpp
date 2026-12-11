@@ -282,3 +282,44 @@ TEST(ObstacleGrid, RearRoomSeesLidarCellsAndObjects)
   EXPECT_DOUBLE_EQ(g.rear_room(facing_back, 0.50, 0.21, 0.158, 0.05, 0.0, false), 0.50);   // objects left out
 }
 
+
+// Turning on the spot (real robot 2026-12-10: the start turn of a path swept a box beside the robot).
+// Rear corners at hypot(0.21, 0.158) = 0.263 m, 143 deg off the heading. A block 0.25 m from the axle at -100 deg
+// (right, a little behind): turning left by 150 deg the rear-right corner passes over it (at about 45 deg); the
+// other way round (210 deg right) no corner gets there. Neither the start nor the end footprint covers it.
+TEST(ObstacleGrid, TurnClearSeesTheSweptCornerAndTheOtherWayRound)
+{
+  ObstacleGrid g;
+  auto m = box_map();
+  add_wall(m, 0.94, 0.74, 0.97, 0.77);
+  g.set_map(m);
+  g.update();
+  const Pose2D r{1.0, 1.0, 0.0};
+  const double to = 150.0 * M_PI / 180.0;
+  EXPECT_TRUE(g.footprint_clear(r, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_TRUE(g.footprint_clear(Pose2D{1.0, 1.0, to}, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_FALSE(g.turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));    // the shorter way, left
+  EXPECT_TRUE(g.turn_clear(r, to, -1, 0.21, 0.10, 0.158, 0.0));    // 210 deg right
+  // A short turn right, away from it: clear; the margin reaches it
+  EXPECT_TRUE(g.turn_clear(r, -0.5, -1, 0.21, 0.10, 0.158, 0.0));
+  // Within 74 deg the other way round sweeps every point the shorter way does (the other rear corner)
+  EXPECT_FALSE(g.turn_clear(r, 60.0 * M_PI / 180.0, 1, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_FALSE(g.turn_clear(r, 60.0 * M_PI / 180.0, -1, 0.21, 0.10, 0.158, 0.0));
+}
+
+TEST(ObstacleGrid, TurnClearSeesLidarCellsNotObjectsUnlessAsked)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  g.set_objects({{0.96, 0.75}});
+  g.update();
+  const Pose2D r{1.0, 1.0, 0.0};
+  const double to = 150.0 * M_PI / 180.0;
+  EXPECT_TRUE(g.turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));          // camera layer: turn_clearance's
+  EXPECT_FALSE(g.turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0, true));
+  beam(g, 0.50, 0.755, 0.455f);                                        // a LiDAR hit at (0.955, 0.755)
+  g.set_objects({});
+  g.update();
+  EXPECT_FALSE(g.turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));
+  EXPECT_TRUE(ObstacleGrid().turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));   // no map: nothing to check
+}

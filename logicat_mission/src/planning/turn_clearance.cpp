@@ -284,7 +284,7 @@ TurnClearance turn_room_on_map(
 
 std::optional<double> approach_heading(
   double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
-  double step, double sample)
+  double step, double sample, const PoseFree & room)
 {
   if (!free) {
     return wanted;
@@ -299,7 +299,7 @@ std::optional<double> approach_heading(
           return false;
         }
       }
-      return true;
+      return !room || room(Pose2D{ox - near * c, oy - near * s, yaw});
     };
   const int turns = step > 0.0 ? static_cast<int>(std::floor(max_turn / step + 1e-9)) : 0;
   for (int k = 0; k <= turns; ++k) {

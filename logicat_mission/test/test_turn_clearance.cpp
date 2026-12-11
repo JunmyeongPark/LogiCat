@@ -358,6 +358,29 @@ TEST(ApproachHeading, turns_away_from_another_recorded_object)
     0.0, 1e-9);
 }
 
+// Room to turn at the approach pose (real maze 2026-12-10: an approach beside a box, the next start turn pushed it).
+// A box runs along the robot's right at the straight approach (heading 0): the footprint fits, a turn there sweeps the
+// box. With the room check the heading turns until the approach pose can turn half a turn; without it stays 0.
+TEST(ApproachHeading, prefers_a_pose_with_room_to_turn)
+{
+  const PoseFree box_right = off_rects({{0.60, 0.70, 0.95, 0.82}});   // 12 cm deep, 2 cm off the footprint
+  const PoseFree room = [box_right](const Pose2D & p) {return can_turn_around(p, box_right);};
+  const double turn = 45.0 * M_PI / 180.0;
+  ASSERT_TRUE(box_right(Pose2D{0.84, 1.0, 0.0}));
+  ASSERT_FALSE(room(Pose2D{0.84, 1.0, 0.0}));
+  EXPECT_NEAR(*approach_heading(1.0, 1.0, 0.0, 0.16, 0.28, box_right, turn), 0.0, 1e-9);
+  const auto h = approach_heading(1.0, 1.0, 0.0, 0.16, 0.28, box_right, turn, 5.0 * M_PI / 180.0, 0.02, room);
+  ASSERT_TRUE(h.has_value());
+  // The nearest heading whose pose can turn: from the left of the object, the pose moves away from the box (-5 deg
+  // lifts it 1.4 cm, enough without a margin for the clockwise half-turn: the front corners reach 0.187 m)
+  EXPECT_NEAR(deg(*h), -5.0, 1e-6);
+  EXPECT_TRUE(room(Pose2D{1.0 - 0.16 * std::cos(*h), 1.0 - 0.16 * std::sin(*h), *h}));
+  // No heading within the turn has room: nothing (goal_for then takes the first that fits, as before)
+  const PoseFree never = [](const Pose2D &) {return false;};
+  EXPECT_FALSE(approach_heading(1.0, 1.0, 0.0, 0.16, 0.28, box_right, turn, 5.0 * M_PI / 180.0, 0.02, never)
+    .has_value());
+}
+
 // Room to turn at a goal (2026-12-07): the goal moves along its heading, forward first.
 TEST(GoalRoomToTurn, nothing_within_keeps_the_goal)
 {

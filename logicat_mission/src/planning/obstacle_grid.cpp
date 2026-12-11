@@ -292,6 +292,29 @@ double ObstacleGrid::rear_room(const Pose2D & pose, double want, double back, do
   return clear_at(want) ? want : ok;
 }
 
+bool ObstacleGrid::turn_clear(const Pose2D & pose, double to_yaw, int side, double back, double front,
+  double half_width, double margin, bool with_objects, double step) const
+{
+  if (!has_map()) {
+    return true;
+  }
+  double d = std::remainder(to_yaw - pose.yaw, 2.0 * M_PI);   // [-pi, pi]
+  if (side > 0 && d < 0.0) {
+    d += 2.0 * M_PI;
+  } else if (side < 0 && d > 0.0) {
+    d -= 2.0 * M_PI;
+  }
+  const int n = std::max(1, static_cast<int>(std::ceil(std::abs(d) / std::max(step, 1e-3))));
+  for (int k = 1; k <= n; ++k) {
+    if (!footprint_clear(Pose2D{pose.x, pose.y, pose.yaw + d * k / n}, back, front, half_width, margin,
+      with_objects))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::optional<size_t> ObstacleGrid::first_blocked(const std::vector<Pose2D> & poses, size_t from) const
 {
   for (size_t i = from; i < poses.size(); ++i) {

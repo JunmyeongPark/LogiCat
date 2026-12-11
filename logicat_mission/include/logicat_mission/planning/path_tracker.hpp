@@ -1,7 +1,8 @@
 // path_tracker: the planning side's window to control for base motion (plan 5-3, 7). It sends TrackGoal (NORMAL with
 // an APPROACH part, REVERSE, STRAIGHT, SPIN, STOP) through PlanningIO and turns the TrackStatus answers into events.
 // control only executes; path_tracker keeps the planning decisions:
-//   - re-check of the rest of the path on the drive grid while driving in NORMAL mode (K14 -> PathBlocked)
+//   - re-check of the rest of the path while driving (K14 -> PathBlocked): NORMAL mode on the drive grid, APPROACH
+//     mode with the body rectangle, up to the straight approach at the end
 //   - stuck: control commands motion (TrackStatus.commanding) but /cmd_vel after collision_monitor stays zero
 //   - unstick toward the freer side (K6, P6), turn around before a put-down (X1), room to turn (turn_clearance)
 // Result: Event TrackResult (Arrived / Nav2Failed / BackupFailed / PathBlocked), TrackStuck, or Error.
@@ -36,6 +37,7 @@ struct PathTrackerConfig
   int recheck_confirm{2};           // blocked answers in a row
   double recheck_lookahead{-1.0};   // m of path ahead to check, -1 = all of it
   double recheck_skip{0.10};        // m: from this far ahead of the pose nearest the robot
+  bool recheck_approach{true};      // re-check in APPROACH mode too (body rectangle, 2026-12-11)
   double response_timeout{0.0};     // s without a TrackStatus for the goal -> Error; 0 = off (no timeouts for now)
   // Backing up (retreat, straight back, back out along the way in) is checked on the grid behind the body first and
   // shortened to the room there (real robot 2026-12-10: the LiDAR barely sees behind, three backward moves hit a
@@ -56,7 +58,11 @@ public:
   PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot, const ObstacleGrid & grid, PlanningIO & io);
 
   // Follow `path`. With `approach`, the last approach_distance is driven in APPROACH mode and ends precisely.
-  void start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach);
+  // `pre_spin` (rad, 0 = none): turn on the spot by this much first (path_planner: the shorter start turn sweeps a
+  // wall or a box). `unchecked_tail` (m): the end of the path left out of the re-check (the straight approach that
+  // stands right at the target); < 0: approach_distance with `approach` (the earlier behaviour), else 0.
+  void start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach,
+    double pre_spin = 0.0, double unchecked_tail = -1.0);
   // RETREAT: straight back retreat_distance.
   void start_retreat(uint64_t request_id);
   // Rotate toward the freer side, the other side if that fails; then `done` (K6, P6).
@@ -69,6 +75,9 @@ public:
   void follow_reverse(const nav_msgs::msg::Path & path, Done done);
   void cancel();
   uint8_t mode() const {return mode_;}   // MissionState::MODE_*
+  // Body rectangle about base_link (coverage.footprint_*): the re-check in APPROACH mode checks the body, not the
+  // drive padding (it drives close to things there on purpose).
+  void set_footprint(double back, double front, double half_width) {fp_back_ = back; fp_front_ = front; fp_half_ = half_width;}
   const PathTrackerConfig & config() const {return config_;}
 
   // From planning_master's tick.
@@ -106,7 +115,11 @@ private:
   bool running_{false};          // a Follow / Retreat whose result is still to report
   uint8_t mode_{MissionState::MODE_NONE};
   std::vector<Pose2D> path_;
-  bool approach_{false};      // the path ends with an APPROACH part (not re-checked: it runs into the target)
+  bool approach_{false};      // the path ends with an APPROACH part
+  double unchecked_tail_{0.0};  // m at the end of the path the re-check leaves out (it runs into the target)
+  double fp_back_{0.21};
+  double fp_front_{0.10};
+  double fp_half_{0.158};
   rclcpp::Time sent_at_;
   bool status_seen_{false};
 

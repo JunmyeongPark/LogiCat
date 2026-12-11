@@ -61,6 +61,7 @@
 
 - 주행 격자(장애물 + 주행용 패딩) 위 8방향 A*로 계획합니다. 물체·함은 `approach_lead`(0.12 m) 앞까지 계획하고 직선을 붙입니다.
 - 받은 경로를 `footprint_skip_start`(0.10 m) 뒤부터 주행 격자로 다시 검사합니다. 패딩이 몸 윤곽 검사를 대신합니다.
+- 출발 제자리 회전을 지도 벽·라이다 칸으로 5°마다 검사합니다(`path_planner.start_turn`, 2026-12-11). 짧은 쪽이 닿으면 반대쪽으로 먼저 돌고(`pre_spin`), 양쪽 다 닿으면 `footprint_ok` false(충돌 0 m)로 내서 planning_master가 회전 공간을 먼저 만듭니다. 그래도 안 되면 경고만 남기고 갑니다([mission-flow.md](../../../docs/mission-flow.md) "출발 회전").
 - 결과: `PlanResult` 이벤트(`path_found`, `footprint_ok`, `nav2_error`). 오류 번호는 Nav2와 같게 두어(205 START_OCCUPIED → 정책 D3) 상태 기계를 고치지 않았습니다.
 
 ## path_tracker
@@ -74,7 +75,8 @@
 | RETREAT | 바닥에 내려놓은 뒤 후진 0.20 m | `TrackGoal` STRAIGHT −0.20 | – |
 
 - **막힘 감지:** control이 움직이라고 명령 중인데(`TrackStatus.commanding`) collision_monitor 뒤 `/cmd_vel`이 2 s 넘게 0이면 `TrackStuck` 이벤트를 냅니다.
-- **주행 중 재검사(K14):** NORMAL 모드에서 0.5 s마다 남은 경로를 주행 격자로 검사하고, 2번 연속 막히면 STOP을 보내고 `PathBlocked`를 냅니다.
+- **주행 중 재검사(K14):** 0.5 s마다 남은 경로를 검사하고, 2번 연속 막히면 STOP을 보내고 `PathBlocked`를 냅니다. NORMAL 모드는 주행 격자로, APPROACH 모드는 몸 사각형(여유 0)으로 봅니다. 끝의 직선 접근(`approach_lead`)은 빼고 봅니다.
+- **출발 반대쪽 회전:** 계획기가 `pre_spin`을 주면 먼저 SPIN으로 그만큼 돌고 경로를 보냅니다. 회전이 실패하면 `PathBlocked`(K14)입니다.
 - `unstick()`: 스캔에서 좌우(20–160°) 최근접 거리가 큰 쪽으로 `TrackGoal` SPIN(0.6 rad)을 보냅니다. 실패하면 반대쪽으로 한 번 더 하고, 그래도 안 되면 그대로 경로를 요청합니다.
 
 ## 모듈 공통 형태

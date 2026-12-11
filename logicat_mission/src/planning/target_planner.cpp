@@ -447,11 +447,19 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
         // In a corner only a narrow fan of headings fits the footprint: turn to the nearest one on the map (walls,
         // boxes) rather than plan into the wall (p3_hidden). None near: as before, the planner says no (P2).
         // The other recorded floor objects count too (2026-12-07): the map holds walls and boxes only.
+        // Room to turn there first (2026-12-10): the robot leaves with a turn on the spot.
         if (approach_free_ && approach_turn_ > 0.0) {
           const auto free = free_of_objects(approach_free_, floor_objects(), t.target_id, approach_fp_);
-          if (const auto h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free,
-              approach_turn_))
-          {
+          const double step = 5.0 * M_PI / 180.0;
+          std::optional<double> h;
+          if (turn_room_) {
+            h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step, 0.02,
+              turn_room_);
+          }
+          if (!h) {
+            h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step);
+          }
+          if (h) {
             yaw = wrap(*h);
           }
         }

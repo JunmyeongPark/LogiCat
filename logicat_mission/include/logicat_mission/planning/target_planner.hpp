@@ -81,6 +81,9 @@ public:
   }
   // Footprint (and object radius) of the approach check: the heading keeps off the other recorded floor objects too.
   void set_approach_footprint(const TurnClearanceParams & p) {approach_fp_ = p;}
+  // Room to turn at the approach pose (target_planner.approach_turn_room): goal_for prefers a heading whose approach
+  // pose passes `room`, else takes the first that fits as before.
+  void set_turn_room_check(PoseFree room) {turn_room_ = std::move(room);}
   // Last path the tracker followed (blocking_object looks along it).
   void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
@@ -168,6 +171,7 @@ private:
   PoseFree approach_free_;               // set_approach_check
   double approach_lead_{0.12};
   TurnClearanceParams approach_fp_;      // set_approach_footprint
+  PoseFree turn_room_;                   // set_turn_room_check
   double approach_turn_{M_PI / 4.0};     // rad: farthest an approach heading is turned to fit (0 = off)
   int32_t next_id_{1};
   int32_t held_{-1};

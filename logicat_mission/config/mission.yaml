@@ -145,6 +145,11 @@ planning_master:
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
       approach_turn_deg: 45.0  # turn each variant up to this far (5 deg steps) to where the footprint fits the map
                                # from reach_x to reach_x + approach_lead (a corner leaves a narrow fan; 0 = off)
+      # Of those, prefer a heading where the robot can turn half a turn at the approach pose (map walls, LiDAR, with
+      # coverage.clear_margin), there or after backing out along its straight approach, and whose planner goal
+      # (approach_lead before it) is drive-free; none: the first that fits (real maze 2026-12-10: an approach beside a
+      # box, then the next start turn pushed the box).
+      approach_turn_room: true
       obstacle_radius: 0.05
       active_obstacle_radius: 0.03  # the object being approached is an obstacle too, about its own size
       # TODO(maze): viewpoints: [x1, y1, yaw1_deg, x2, ...]  map frame, decided on the maze map. An empty list [] has
@@ -226,6 +231,15 @@ planning_master:
       approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
       footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
+      # The turn on the spot at the start of a path (control turns toward its carrot the shorter way), checked on map
+      # and LiDAR cells with the footprint plus coverage.clear_margin (real robot 2026-12-10: it swept a box beside the
+      # robot; the path check starts footprint_skip_start along and the drive padding is smaller than the corners).
+      # Shorter way blocked: turn the other way round first. Both ways: room to turn on the map first (straight move or
+      # back out the way it came in, at most twice), else plan anyway (in front of a bin a half turn sweeps its face).
+      start_turn:
+        check: true
+        lookahead: 0.12                    # m along the path the robot turns toward (control L_d)
+        min_deg: 10.0                      # smaller turns are not checked
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
       # Backing up (retreat, straight back to make room, back out along the way in) is checked on the grid behind the
       # body (map, LiDAR cells, recorded objects) and shortened to the room there; none: the move is refused. The LiDAR
@@ -243,8 +257,10 @@ planning_master:
       response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off
       stuck:
         time: 2.0                          # control commands motion, /cmd_vel after collision_monitor stays zero
-      recheck:                             # path re-check on the drive grid while driving in NORMAL mode (K14)
+      recheck:                             # path re-check while driving (K14): NORMAL mode on the drive grid, APPROACH
+                                           # with the body rectangle (12-10: not at all), up to the straight approach
         period: 0.5                        # s, 0 = off
         confirm: 2                         # blocked answers in a row before stopping
         lookahead: -1.0                    # m of path ahead, -1 = to the goal
         skip: 0.10                         # m ahead of the pose nearest the robot
+        approach: true                     # also in APPROACH mode (false: NORMAL only, as before 12-11)

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "logicat_mission/planning/obstacle_grid.hpp"
+#include "logicat_mission/planning/path_planner.hpp"
 #include "logicat_mission/planning/path_tracker.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/tasks/arm_motion.hpp"
@@ -380,4 +381,161 @@ TEST_F(Window, RecheckLeavesOutTheApproachPart)
     tracker->tick();
   }
   EXPECT_TRUE(events.empty());       // the last 0.30 m (APPROACH) is not re-checked
+}
+
+namespace
+{
+nav_msgs::msg::OccupancyGrid open_map()
+{
+  nav_msgs::msg::OccupancyGrid m;
+  m.info.resolution = 0.03f;
+  m.info.width = 100;
+  m.info.height = 100;
+  m.info.origin.position.x = -1.0;
+  m.info.origin.position.y = -1.5;
+  m.data.assign(100 * 100, 0);
+  return m;
+}
+}  // namespace
+
+// Real robot 2026-12-10: a 0.29 m path to an object ran all in APPROACH mode, nothing was re-checked. Now the re-check
+// runs in APPROACH too, up to the straight approach at the end (unchecked_tail).
+TEST_F(Window, RecheckRunsInApproachUpToTheStraightApproach)
+{
+  make();
+  grid.set_map(open_map());
+  grid.set_objects({{1.15, 0.0}});   // right after the path end: its padding covers the straight approach only
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);
+  tracker->start(1, line(0.0, 1.0, 0.0), 1.0, true, 0.0, 0.15);
+  tracker->on_status(status(TrackStatus::RUNNING, TrackStatus::MODE_APPROACH));
+  for (int i = 0; i < 4; ++i) {
+    io->advance(0.6);
+    tracker->tick();
+  }
+  EXPECT_TRUE(events.empty());       // the last 0.15 m is not re-checked
+  grid.set_objects({{1.15, 0.0}, {0.6, 0.23}});   // its cells from y 0.18: inside the drive padding (0.19),
+  grid.update();                                  // off the body (0.158): APPROACH checks the body
+  ASSERT_FALSE(grid.drive_free(0.6, 0.0));
+  for (int i = 0; i < 3; ++i) {
+    io->advance(0.6);
+    tracker->tick();
+  }
+  EXPECT_TRUE(events.empty());
+  grid.set_objects({{1.15, 0.0}, {0.6, 0.05}});   // a box on the way in, before the tail
+  grid.update();
+  for (int i = 0; i < 2; ++i) {
+    io->advance(0.6);
+    tracker->tick();
+  }
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].track, TrackOutcome::PathBlocked);
+}
+
+// The shorter start turn sweeps a wall or a box (path_planner): turn the other way round first, then follow.
+TEST_F(Window, PreSpinTurnsTheOtherWayFirst)
+{
+  make();
+  tracker->start(4, line(0.0, 1.0, 0.0), 1.0, true, -3.5);
+  ASSERT_EQ(io->track.size(), 1u);
+  EXPECT_EQ(io->track.back().mode, TrackGoal::SPIN);
+  EXPECT_FLOAT_EQ(io->track.back().angle, -3.5f);
+  tracker->on_status(status(TrackStatus::SUCCEEDED, TrackStatus::MODE_SPIN));
+  ASSERT_EQ(io->track.size(), 2u);
+  EXPECT_EQ(io->track.back().mode, TrackGoal::NORMAL);
+  EXPECT_TRUE(io->track.back().precise_end);
+  EXPECT_TRUE(events.empty());
+  tracker->on_status(status(TrackStatus::SUCCEEDED));
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].track, TrackOutcome::Arrived);
+  // The spin fails: plan again from where it stands (K14)
+  events.clear();
+  tracker->start(5, line(0.0, 1.0, 0.0), 1.0, false, 2.0);
+  tracker->on_status(status(TrackStatus::FAILED, TrackStatus::MODE_SPIN));
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].track, TrackOutcome::PathBlocked);
+  EXPECT_EQ(io->track.back().mode, TrackGoal::SPIN);   // nothing followed
+}
+
+// f4d2593: backing up is shortened to the room behind on the grid (real robot 2026-12-10).
+TEST_F(Window, RetreatIsShortenedByAWallBehind)
+{
+  make();
+  auto m = open_map();
+  for (int y = 0; y < 100; ++y) {
+    for (int x = 22; x < 24; ++x) {   // a wall at x -0.34 .. -0.28
+      m.data[y * 100 + x] = 100;
+    }
+  }
+  grid.set_map(m);
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);            // back of the body at -0.21: 0.07 m to the wall
+  tracker->start_retreat(3);
+  EXPECT_EQ(io->track.back().mode, TrackGoal::STRAIGHT);
+  EXPECT_GT(io->track.back().distance, -0.05f);   // keeps the 5 cm margin (3 cm cells)
+  bool refused = false;
+  tracker->drive_straight(-0.20, [&refused](bool ok, const std::string &) {refused = !ok;});
+  EXPECT_TRUE(refused || io->track.back().distance > -0.05f);
+}
+
+// path_planner start turn (real robot 2026-12-10: the turn at the start of a path swept a box beside the robot).
+// The robot at the origin facing +x plans to (-0.6, 0): it turns 180 deg first, the shorter way is left (remainder pi).
+// A block 0.25 m away at -100 deg is swept by the rear-right corner turning left, not turning right; one at +100 deg
+// the other way round.
+TEST_F(Window, PlannerChecksTheStartTurn)
+{
+  make();
+  PathPlanner planner(*node, [this](const Event & e) {events.push_back(e);}, *robot, grid);
+  auto m = open_map();
+  const auto block = [&m](double x, double y) {
+      const int cx = static_cast<int>(std::floor((x + 1.0) / 0.03));
+      const int cy = static_cast<int>(std::floor((y + 1.5) / 0.03));
+      m.data[cy * 100 + cx] = 100;
+    };
+  block(-0.043, -0.246);
+  grid.set_map(m);
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);
+  planner.start(1, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].path_found);
+  EXPECT_TRUE(events[0].footprint_ok);
+  EXPECT_LT(planner.pre_spin(), -M_PI + 0.05);     // right round instead (the A* start aims at about 174 deg)
+  EXPECT_GT(planner.pre_spin(), -M_PI - 0.25);
+  EXPECT_FALSE(planner.start_turn_blocked());
+  // Blocked both ways: refused at its start
+  block(-0.043, 0.246);
+  grid.set_map(m);
+  grid.update();
+  events.clear();
+  planner.start(2, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].path_found);
+  EXPECT_FALSE(events[0].footprint_ok);
+  EXPECT_TRUE(planner.start_turn_blocked());
+  ASSERT_TRUE(planner.collision_along().has_value());
+  EXPECT_DOUBLE_EQ(*planner.collision_along(), 0.0);
+  EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
+  // Ahead needs no turn: nothing to check
+  events.clear();
+  planner.start(3, Pose2D{0.6, 0.0, 0.0}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].footprint_ok);
+  EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
+}
+
+TEST_F(Window, PlannerStartTurnCheckCanBeTurnedOff)
+{
+  make({rclcpp::Parameter("path_planner.start_turn.check", false)});
+  PathPlanner planner(*node, [this](const Event & e) {events.push_back(e);}, *robot, grid);
+  auto m = open_map();
+  m.data[static_cast<int>(std::floor((-0.246 + 1.5) / 0.03)) * 100 + static_cast<int>(std::floor((-0.043 + 1.0) / 0.03))] = 100;
+  m.data[static_cast<int>(std::floor((0.246 + 1.5) / 0.03)) * 100 + static_cast<int>(std::floor((-0.043 + 1.0) / 0.03))] = 100;
+  grid.set_map(m);
+  grid.update();
+  set_pose(0.0, 0.0, 0.0);
+  planner.start(1, Pose2D{-0.6, 0.0, M_PI}, false);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(events[0].footprint_ok);
+  EXPECT_DOUBLE_EQ(planner.pre_spin(), 0.0);
 }

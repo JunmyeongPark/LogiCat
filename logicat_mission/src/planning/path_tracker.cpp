@@ -20,6 +20,7 @@ PathTrackerConfig read_config(rclcpp::Node & node)
     static_cast<int64_t>(c.recheck_confirm)));
   c.recheck_lookahead = node.declare_parameter("path_tracker.recheck.lookahead", c.recheck_lookahead);
   c.recheck_skip = node.declare_parameter("path_tracker.recheck.skip", c.recheck_skip);
+  c.recheck_approach = node.declare_parameter("path_tracker.recheck.approach", c.recheck_approach);
   c.response_timeout = node.declare_parameter("path_tracker.response_timeout", c.response_timeout);
   c.reverse_margin = node.declare_parameter("path_tracker.reverse.margin", c.reverse_margin);
   c.reverse_side_margin = node.declare_parameter("path_tracker.reverse.side_margin", c.reverse_side_margin);
@@ -94,21 +95,46 @@ void PathTracker::stop_current()
   }
 }
 
-void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double /*path_length*/, bool approach)
+void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double /*path_length*/, bool approach,
+  double pre_spin, double unchecked_tail)
 {
   request_id_ = request_id;
   running_ = true;
   path_ = to_poses(path);
   approach_ = approach;
+  unchecked_tail_ = unchecked_tail >= 0.0 ? unchecked_tail : approach ? config_.approach_distance : 0.0;
   mode_ = MissionState::MODE_NORMAL;
   TrackGoal g;
   g.mode = TrackGoal::NORMAL;
   g.path = path;
   g.approach_distance = approach ? static_cast<float>(config_.approach_distance) : 0.0f;
   g.precise_end = approach;
-  RCLCPP_INFO(node_.get_logger(), "track: follow %zu poses%s", path.poses.size(),
-    approach ? ", APPROACH for the last part" : "");
-  send(g, Kind::Follow);
+  const auto follow = [this, g, approach]() {
+      RCLCPP_INFO(node_.get_logger(), "track: follow %zu poses%s", g.path.poses.size(),
+        approach ? ", APPROACH for the last part" : "");
+      send(g, Kind::Follow);
+    };
+  if (std::fabs(pre_spin) < 1e-3) {
+    follow();
+    return;
+  }
+  // The shorter start turn sweeps a wall or a box (path_planner start_turn_ok): turn the other way first, then the
+  // path starts straight ahead (no start turn left).
+  RCLCPP_INFO(node_.get_logger(), "track: turn %.0f deg on the spot first (the other way round)",
+    pre_spin * 180.0 / M_PI);
+  TrackGoal s;
+  s.mode = TrackGoal::SPIN;
+  s.angle = static_cast<float>(pre_spin);
+  send(s, Kind::Motion, [this, request_id, follow](bool ok, const std::string & why) {
+      if (!running_ || request_id_ != request_id) {
+        return;
+      }
+      if (!ok) {   // K14: plan again from where it stands
+        report(EventType::TrackResult, TrackOutcome::PathBlocked, 0, "start turn the other way round: " + why);
+        return;
+      }
+      follow();
+    });
 }
 
 void PathTracker::start_retreat(uint64_t request_id)
@@ -142,7 +168,7 @@ double PathTracker::room_behind(double want) const
 {
   const auto r = robot_.pose();
   if (!r) {
-    return 0.0;
+    return want;   // nothing to check against (like no map)
   }
   return grid_.rear_room(*r, want, config_.reverse_footprint_back, config_.reverse_footprint_half_width,
            config_.reverse_margin, config_.reverse_side_margin, true);
@@ -354,11 +380,14 @@ void PathTracker::report(EventType type, TrackOutcome outcome, uint16_t code, co
   sink_(e);
 }
 
-// ---- re-check of the path ahead (K14), only in NORMAL mode -----------------------------------------------------
+// ---- re-check of the path ahead (K14), NORMAL and APPROACH mode ------------------------------------------------
 
 void PathTracker::recheck_path()
 {
-  if (kind_ != Kind::Follow || mode_ != MissionState::MODE_NORMAL || path_.empty()) {
+  // APPROACH too (real robot 2026-12-10: a 0.29 m path to an object ran all in APPROACH, nothing re-checked)
+  if (kind_ != Kind::Follow || path_.empty() || (mode_ != MissionState::MODE_NORMAL &&
+    (mode_ != MissionState::MODE_APPROACH || !config_.recheck_approach)))
+  {
     return;
   }
   size_t first = 0;
@@ -375,14 +404,15 @@ void PathTracker::recheck_path()
       ++first;
     }
   }
-  // Leave out the APPROACH part at the end (it stands right at the object or bin on purpose).
+  // Leave out the straight approach at the end (it stands right at the object or bin on purpose).
   size_t last = path_.size();
-  if (approach_) {
-    double tail = 0.0;
-    while (last > first + 1 && tail < config_.approach_distance) {
-      tail += std::hypot(path_[last - 1].x - path_[last - 2].x, path_[last - 1].y - path_[last - 2].y);
-      --last;
-    }
+  double tail = 0.0;
+  while (unchecked_tail_ > 0.0 && last > 1 && tail < unchecked_tail_ - 1e-6) {
+    tail += std::hypot(path_[last - 1].x - path_[last - 2].x, path_[last - 1].y - path_[last - 2].y);
+    --last;
+  }
+  if (last <= first) {
+    return;   // the rest is the straight approach
   }
   std::vector<Pose2D> ahead;
   double along = 0.0;
@@ -395,7 +425,18 @@ void PathTracker::recheck_path()
     }
     ahead.push_back(path_[i]);
   }
-  const auto blocked = grid_.first_blocked(ahead);
+  // APPROACH: the body rectangle on map, LiDAR and camera cells (no padding: it drives close to things on purpose,
+  // the drive padding there refused objects in corners). NORMAL: the drive grid, as planned.
+  std::optional<size_t> blocked;
+  if (mode_ == MissionState::MODE_APPROACH) {
+    for (size_t i = 0; i < ahead.size() && !blocked; ++i) {
+      if (!grid_.footprint_clear(ahead[i], fp_back_, fp_front_, fp_half_, 0.0, true)) {
+        blocked = i;
+      }
+    }
+  } else {
+    blocked = grid_.first_blocked(ahead);
+  }
   blocked_in_row_ = blocked ? blocked_in_row_ + 1 : 0;
   if (blocked_in_row_ < config_.recheck_confirm) {
     return;

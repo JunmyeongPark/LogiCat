@@ -95,10 +95,11 @@ bool can_turn_around(const Pose2D & r, const PoseFree & free);
 // (ox, oy), the footprint facing it off walls and boxes at every distance from `near` (the pick pose, reach_x) to
 // `far` (where the planner's path ends, reach_x + approach_lead). `wanted` first, then wanted +-step, +-2 step, ...
 // up to +-max_turn; nothing when none fits. In a corner only a narrow fan fits (p3_hidden bottle: 120..135 deg),
-// which the approach variants (30 deg apart) hit only by chance.
+// which the approach variants (30 deg apart) hit only by chance. With `room`, the pose at `near` must pass it too
+// (room to turn there, 2026-12-10).
 std::optional<double> approach_heading(
   double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
-  double step = 5.0 * M_PI / 180.0, double sample = 0.02);
+  double step = 5.0 * M_PI / 180.0, double sample = 0.02, const PoseFree & room = PoseFree());
 
 // The footprint at `r` overlaps the object (its radius included).
 bool footprint_touches(const Pose2D & r, const ClearanceObject & o, const TurnClearanceParams & p = TurnClearanceParams());

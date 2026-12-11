@@ -152,6 +152,28 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
       return grid_.footprint_clear(p, tp.footprint_back, tp.footprint_front, tp.footprint_half_width,
         get_parameter("coverage.clear_margin").as_double(), true);
     }, planner_->config().approach_lead);
+  // Room to turn at the approach pose (real maze 2026-12-10: an approach beside a box, then the next start turn
+  // pushed the box): prefer a heading where the robot can turn half a turn on the map (walls, LiDAR) where it stands
+  // or after backing out along its straight approach (path_planner.approach_lead); none: the first that fits.
+  // The planner's goal (approach_lead before it) must be drive-free too, else the preferred heading is unreachable
+  // where the first fit was not (fake world 2026-12-11, p3_random seed 1: a bottle skipped).
+  if (declare_parameter("target_planner.approach_turn_room", true)) {
+    targets_->set_turn_room_check([this](const Pose2D & p) {
+        const auto free = [this](const Pose2D & q) {return free_at(q);};
+        const double lead = planner_->config().approach_lead;
+        const double c = std::cos(p.yaw);
+        const double s = std::sin(p.yaw);
+        if (grid_.has_map() && !grid_.drive_free(p.x - lead * c, p.y - lead * s)) {
+          return false;
+        }
+        for (double d = 0.0; d <= lead + 1e-9; d += 0.04) {
+          if (can_turn_around(Pose2D{p.x - d * c, p.y - d * s, p.yaw}, free)) {
+            return true;
+          }
+        }
+        return false;
+      });
+  }
   // Views while driving: the arm is in the drive pose (empty-handed; the observation pose since 2026-12-04) or in the
   // carry pose (holding). Mark the polygon of the pose the arm is in now, nothing while it moves between poses.
   // search.unknown_wall_margin (m, 0 = off): an "unknown" sighting with a map wall or a LiDAR obstacle this close is
@@ -205,6 +227,7 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   tp.retreat = tracker_->config().retreat_distance;
   targets_->set_approach_footprint(tp);
   planner_->set_footprint(tp.footprint_back, tp.footprint_front, tp.footprint_half_width);
+  tracker_->set_footprint(tp.footprint_back, tp.footprint_front, tp.footprint_half_width);
   RCLCPP_INFO(get_logger(), "room to turn: %s, objects closer than %.3f m are moved out first",
     turn_clearance_on_ ? "on" : "off", tp.radius);
 
@@ -511,6 +534,21 @@ void PlanningMaster::tick()
     {
       continue;  // the straight approach goes through the footprint check instead
     }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && e.path_found && !e.footprint_ok &&
+      !e.put_down && e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING &&
+      planner_->start_turn_blocked())
+    {
+      // Only the start turn: no move gave room (or the moves are used up). Plan anyway, as before the check: in front
+      // of a bin a half turn sweeps its face by a centimetre or two (bin_distance 0.25 < corner 0.263).
+      report_action("start_turn_warn", true, "the start turn sweeps a wall or a box either way and no move gives room "
+        "to turn: plan anyway");
+      Event ok = e;
+      ok.footprint_ok = true;
+      if (auto t = sm_->handle(ok)) {
+        apply(*t);
+      }
+      continue;
+    }
     if (auto t = sm_->handle(e)) {
       apply(*t);
     } else if (e.module != Module::None && e.request_id == sm_->context().request_id) {
@@ -672,7 +710,7 @@ void PlanningMaster::enter(const Transition & t)
             came_in_.push_back(Pose2D{a.x, a.y, yaw});
           }
         }
-        tracker_->start(id, planner_->path(), len, approach);
+        tracker_->start(id, planner_->path(), len, approach, planner_->pre_spin(), planner_->straight_tail());
         arm_deadline(Module::Track,
           std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
       }
@@ -837,7 +875,11 @@ bool PlanningMaster::room_to_turn_on_map(uint64_t id)
     return false;
   }
   const auto free = [this](const Pose2D & p) {return free_at(p);};
-  const auto tc = turn_room_on_map(*r, targets_->floor_objects(), free, turn_params_);
+  auto tc = turn_room_on_map(*r, targets_->floor_objects(), free, turn_params_);
+  if (tc.move == ClearMove::None && planner_->start_turn_blocked()) {
+    // The half-turn samples (22.5 deg) find a way round, the planner's sweep (5 deg) to this path's heading does not.
+    tc.move = ClearMove::Blocked;
+  }
   if (tc.move == ClearMove::Blocked) {
     // No straight move gives room to turn (the pocket in front of a bin): back out the way it came in.
     if (const auto back = reverse_out(*r, came_in_, targets_->floor_objects(), free, turn_params_)) {
