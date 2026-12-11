@@ -52,7 +52,9 @@ win cam || tmux new-window -d -t vla -n cam
 win mjpeg || tmux new-window -d -t vla -n mjpeg
 tmux send-keys -t vla:cam "\$E; ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=wrist_d435 align_depth.enable:=true enable_depth:=true rgb_camera.color_profile:=640,480,$fps depth_module.depth_profile:=640,480,15 $extra" Enter
 sleep 10
-tmux send-keys -t vla:mjpeg "\$E; python3 \$T/wrist_cam_mjpeg.py --no-crosshair --quality 90 $mj --topic /camera/wrist_d435/color/image_raw" Enter
+# One JPEG encode per frame on the Pi: the driver encodes at q90 (as the dataset), mjpeg serves those bytes as they
+# are and the throttle relays the same messages (before 2026-12-11 mjpeg re-encoded the raw frames a second time).
+tmux send-keys -t vla:mjpeg "\$E; ros2 param set /camera/wrist_d435 camera.wrist_d435.color.image_raw.compressed.jpeg_quality 90; python3 \$T/wrist_cam_mjpeg.py --no-crosshair $mj --topic /camera/wrist_d435/color/image_raw/compressed" Enter
 if [ $relay = 1 ]; then
   tmux new-window -d -t vla -n throttle
   tmux send-keys -t vla:throttle "\$E; python3 \$T/wrist_cam_throttle.py --hz 10" Enter
