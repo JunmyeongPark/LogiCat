@@ -187,6 +187,7 @@ private:
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
   double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
+  std::map<int32_t, std::pair<double, double>> bin_offset_;  // per bin: tag minus configured place (x, y)
   std::map<int32_t, Pose2D> tag_waypoint_;  // per bin: where the robot stood when it read the tag (place goal)
   std::set<int32_t> checked_bins_;
   double bin_check_retry_extra_{0.10};   // m farther from the bin on the F30 retry look (S17, L10)
