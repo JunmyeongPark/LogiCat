@@ -2,7 +2,7 @@
 
 Holding = /joint_states gripper_left_joint position > grip_closed + empty_margin (as ik_executor and the mission).
 Real-robot values (logicat_mission real.launch.py): open 0.0215 (above the mission's open_threshold 0.020),
-closed -0.010 (ros2_control lower limit since 12-11), empty margin 0.002.
+closed -0.010, empty margin 0.002.
 """
 from dataclasses import dataclass
 
@@ -13,7 +13,7 @@ from logicat_control import arm_ik
 class GripperParams:
     joint: str = arm_ik.GRIPPER_JOINT
     grip_open: float = 0.0215      # m, within -0.010 .. 0.0225
-    grip_closed: float = -0.010    # command when closing (driver minimum, ros2_control lower limit since 12-11)
+    grip_closed: float = -0.010    # command when closing (driver minimum)
     empty_margin: float = 0.002    # <= grip_closed + margin: nothing held
     gripper_time: float = 1.0      # s for one open / close
     settle: float = 0.3            # s to wait after it

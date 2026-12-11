@@ -280,6 +280,10 @@ bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
     }
   }
   auto & b = bins_[best];
+  // the bin-front waypoints as they were planned (from the pose before this tag moves it)
+  const double byaw = yaw_of(b.pose.pose.orientation);
+  const double bx0 = b.pose.pose.position.x;
+  const double by0 = b.pose.pose.position.y;
   const bool fresh = b.tag_id != tag_id;
   b.bin_class = cls;
   b.source = RecycleBin::SOURCE_TAG;
@@ -289,6 +293,20 @@ bool TargetPlanner::confirm_bin_tag(int32_t tag_id, const Pose2D & tag)
   if (fresh) {
     RCLCPP_INFO(node_.get_logger(), "bin %d: tag %d -> %s at (%.2f, %.2f)", best, tag_id, cls.c_str(), tag.x,
       tag.y);
+  }
+  // Read standing at its bin-front waypoint (normal or retry distance): placing goes back to that waypoint, as
+  // planned (facing the bin), not to wherever the tag happened to be read on the way (2026-12-11: read while driving
+  // up at -22 deg, and placing stood there askew).
+  if (const auto r = robot_.pose(); r && !tag_waypoint_.count(best)) {
+    for (const double dist : {bin_check_distance_, bin_check_distance_ + bin_check_retry_extra_}) {
+      const Pose2D w{bx0 - dist * std::cos(byaw), by0 - dist * std::sin(byaw), byaw};
+      if (std::hypot(w.x - r->x, w.y - r->y) < 0.08 && std::abs(std::remainder(w.yaw - r->yaw, 2.0 * M_PI)) < 0.2) {
+        tag_waypoint_[best] = w;
+        RCLCPP_INFO(node_.get_logger(), "bin %d: tag read at its waypoint (%.2f, %.2f, %.0f deg), placing comes back "
+          "here", best, w.x, w.y, w.yaw * 180.0 / M_PI);
+        break;
+      }
+    }
   }
   infer_last_bin();
   return true;
@@ -470,10 +488,18 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
         if (!b) {
           return std::nullopt;
         }
+        // The pose the tag was read from (first attempt), else the bin-front waypoint (bin_check_distance)
+        if (const auto w = tag_waypoint_.find(t.target_id); w != tag_waypoint_.end() && t.attempt == 0) {
+          return w->second;
+        }
+        // The bin-front waypoint (the pose the tag is read from, bin_check_distance), not the placing pose: the
+        // robot turns there with room, then drives straight in to bin_distance to place and straight back out
+        // (planning_master PLACE, 2026-12-11). At the placing pose a turn swept the bin (p3_random seed 7936).
         const double yaw = wrap(yaw_of(b->pose.pose.orientation) + variant(t.attempt));
         const double bx = b->pose.pose.position.x;
         const double by = b->pose.pose.position.y;
-        return Pose2D{bx - bin_distance_ * std::cos(yaw), by - bin_distance_ * std::sin(yaw), yaw};
+        const double d = std::max(bin_distance_, bin_check_distance_);
+        return Pose2D{bx - d * std::cos(yaw), by - d * std::sin(yaw), yaw};
       }
     default:
       return std::nullopt;
@@ -545,6 +571,17 @@ Task TargetPlanner::bin_task() const
     t.goal = *g;
   }
   return t;
+}
+
+double TargetPlanner::bin_drive_in(const Pose2D & robot, int32_t bin_index) const
+{
+  const auto b = bin(bin_index);
+  if (!b) {
+    return 0.0;
+  }
+  const double ahead = std::cos(robot.yaw) * (b->pose.pose.position.x - robot.x) +
+    std::sin(robot.yaw) * (b->pose.pose.position.y - robot.y);
+  return ahead - bin_distance_;
 }
 
 bool TargetPlanner::bin_from_config(int32_t bin_index) const
@@ -656,6 +693,7 @@ void TargetPlanner::forget_bin(int32_t bin_index)
 {
   if (bin_index >= 0 && static_cast<size_t>(bin_index) < bins_.size()) {
     bin_valid_[bin_index] = false;
+    tag_waypoint_.erase(bin_index);
   }
 }
 

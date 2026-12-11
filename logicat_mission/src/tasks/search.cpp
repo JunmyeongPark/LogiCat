@@ -37,6 +37,7 @@ Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotio
   angles_ = degrees_param(node_, "search.joint1_angles_deg", {-60.0, -30.0, 0.0, 30.0, 60.0});
   narrow_angles_ = degrees_param(node_, "search.narrow_angles_deg", {-15.0, 0.0, 15.0});
   bin_angles_ = degrees_param(node_, "search.bin_look_angles_deg", {-30.0, 0.0, 30.0});
+  tag_look_observe_ = node_.declare_parameter("search.tag_look_observe", tag_look_observe_);
   settle_ = node_.declare_parameter("search.settle", settle_);
   frames_ = static_cast<int>(node_.declare_parameter("search.frames", static_cast<int64_t>(frames_)));
   plane_limits_.max_tilt =
@@ -53,7 +54,9 @@ void Search::start(uint64_t request_id, bool detect_bins, ScanMode mode)
   detect_bins_ = detect_bins;
   plan_.clear();
   if (mode == ScanMode::TagOnly) {
-    plan_.push_back(Step{0.0, true});
+    // In front of a bin (bin-front waypoint): observe pose (camera 57 deg down) when the waypoint is close, where the
+    // tag drops out of bin_look_pose's view (search.tag_look_observe, 2026-12-11)
+    plan_.push_back(Step{0.0, !tag_look_observe_});
   } else {
     for (double a : mode == ScanMode::Narrow ? narrow_angles_ : angles_) {
       plan_.push_back(Step{a, false});

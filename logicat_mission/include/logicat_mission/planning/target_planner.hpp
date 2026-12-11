@@ -2,6 +2,7 @@
 // docs/state-machine-design.md 4.1. Answers the mission state machine's guard questions (MissionQueries).
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -119,6 +120,9 @@ public:
   Task object_task(int32_t object_id) const override;
   bool knows_bin_for_held_object() const override;
   Task bin_task() const override;
+  // Straight move from `robot` to the placing pose (bin_distance from the bin, along the robot's heading): + forward,
+  // - backward (m). The bin pose moves to the tag once it is read, so this is measured, not the waypoint difference.
+  double bin_drive_in(const Pose2D & robot, int32_t bin_index) const;
   bool bin_from_config(int32_t bin_index) const override;
   bool viewpoints_left(size_t index) const override;
   Task viewpoint_task(size_t index) const override;
@@ -186,6 +190,7 @@ private:
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
   double bin_check_distance_{0.50};      // stand this far from a bin centre to read its tag, facing it
+  std::map<int32_t, Pose2D> tag_waypoint_;  // per bin: where the robot stood when it read the tag (place goal)
   std::set<int32_t> checked_bins_;
   double bin_check_retry_extra_{0.10};   // m farther from the bin on the F30 retry look (S17, L10)
   bool bin_check_retry_{false};

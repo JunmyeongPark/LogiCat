@@ -182,9 +182,14 @@ planning_master:
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
       topic: /coverage       # walls 100, seen floor 0, not seen -1
-      # Floor seen in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-04 on the
-      # robot (0.453 m, 57.6 deg down, colour 69x42 deg), the closed jaw hides the near right part.
-      view_polygon: [0.091, 0.295, 0.091, -0.065, 0.278, -0.080, 0.278, -0.365, 0.610, -0.485, 0.610, 0.485]
+      # Floor seen for detection in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-11
+      # on pa01 (robot mine) with tools/measure_view_polygon.py, gripper closed to -0.010: depth present, outside the
+      # jaw mask (dilated 9 px, as detection), at least floor.py min_range 0.27 m deep. Camera 0.452 m, 59.4 deg down.
+      # The jaw and its stereo-depth shadow take the near part; area 0.230 m^2 (the 12-04 polygon, colour view only:
+      # 0.357 m^2, counted floor as seen that detection never saw).
+      view_polygon: [0.205, 0.275, 0.255, 0.145, 0.195, 0.115, 0.125, 0.115, 0.125, 0.095, 0.265, 0.025, 0.245, -0.055,
+                     0.275, -0.065, 0.275, -0.095, 0.235, -0.125, 0.265, -0.165, 0.265, -0.265, 0.585, -0.355,
+                     0.615, 0.365]
       view_margin: 0.03      # m inside the polygon (an object radius)
       free_below: 50         # Cartographer /map: free cells are below this
       occupied_from: 65
@@ -251,7 +256,8 @@ planning_master:
         footprint_back: 0.21               # = coverage.footprint_back (nav2 footprint)
         footprint_half_width: 0.158
       precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
-      approach_distance: 0.30              # control drives the last 0.30 m in APPROACH (0.02 m / 0.05 rad)
+      approach_distance: 0.15              # control drives the last 0.15 m in APPROACH (0.02 m / 0.05 rad); 0.30
+                                           # was a long slow end, now also at every bin-front waypoint (2026-12-11)
       retreat_distance: 0.20
       unstick_angle: 0.6                   # rad, toward the freer side, the other side if the spin fails
       response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off

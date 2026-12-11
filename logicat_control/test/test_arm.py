@@ -277,7 +277,7 @@ def test_vla_pick_fault_code_passes_through():
     p = Params()
     p.arm.pick_method = 'vla'
     fake = FakeArm()
-    fake.pick_result = (False, 'F21', 'gripper closed on nothing (-0.0030 m) after settled')
+    fake.pick_result = (False, 'F21', 'gripper closed on nothing (-0.0100 m) after settled')
     run = ArmRun(fake=fake, params=p)
     run.tick([pick_goal()])
     end = run.until_end(1)
