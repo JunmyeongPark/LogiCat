@@ -28,13 +28,10 @@ class WristCamThrottle : public rclcpp::Node {
     auto out = declare_parameter<std::string>("out", "/camera/wrist_d435_lo");
     hz_ = declare_parameter<double>("hz", 10.0);
     slop_ = declare_parameter<double>("slop", 0.02);
-    // reliable publishers match best_effort and reliable subscribers (e.g. detect_server image_reliability:=reliable)
-    bool reliable = declare_parameter<bool>("reliable", false);
     auto qos = rclcpp::SensorDataQoS();
-    auto out_qos = reliable ? rclcpp::QoS(5).reliable() : rclcpp::QoS(rclcpp::SensorDataQoS());
-    pc_ = create_publisher<CompressedImage>(out + COLOR, out_qos);
-    pd_ = create_publisher<CompressedImage>(out + DEPTH, out_qos);
-    pi_ = create_publisher<CameraInfo>(out + INFO, out_qos);
+    pc_ = create_publisher<CompressedImage>(out + COLOR, qos);
+    pd_ = create_publisher<CompressedImage>(out + DEPTH, qos);
+    pi_ = create_publisher<CameraInfo>(out + INFO, qos);
     sc_ = create_subscription<CompressedImage>(ns + COLOR, qos, [this](CompressedImage::SharedPtr m) {
       colors_.push_back(m);
       if (colors_.size() > 6) colors_.pop_front();
@@ -46,7 +43,7 @@ class WristCamThrottle : public rclcpp::Node {
       try_send();
     });
     si_ = create_subscription<CameraInfo>(ns + INFO, qos, [this](CameraInfo::SharedPtr m) { info_ = m; });
-    RCLCPP_INFO(get_logger(), "relaying %s -> %s at %g Hz%s", ns.c_str(), out.c_str(), hz_, reliable ? " (reliable)" : "");
+    RCLCPP_INFO(get_logger(), "relaying %s -> %s at %g Hz", ns.c_str(), out.c_str(), hz_);
   }
 
  private:
