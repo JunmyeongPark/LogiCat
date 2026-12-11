@@ -153,7 +153,9 @@ planning_master:
       # Route toward the bins (docs/mission-flow.md): the viewpoints above (objects are recorded on the way).
       # Bin tags are read only from the front of each bin (bin_check_distance), facing it.
       # Bins: approximate positions only; the AprilTag at each bin centre decides the material.
-      # TODO(maze): bin_poses: [x, y, yaw_deg, ...] # yaw = direction to face when placing; set on the maze map
+      # Approximate bin centres [x, y, yaw_deg, ...], yaw = direction to face when placing. The team maze as in the sim
+      # (mission_flow_world.py p3: bins on the east wall, opening west); a maze file (real.launch.py maze:=) overrides.
+      bin_poses: [2.217, 0.50, 0.0,  2.217, 1.00, 0.0,  2.217, 1.50, 0.0]
       bin_tag_ids: [30, 31, 32]                    # AprilTag 36h11 at each bin centre -> material (D20, 12-07)
       bin_tag_classes: ["can", "plastic", "paper"]
       # bin_classes: [...]                           # old style: material fixed by the config (no tags)
