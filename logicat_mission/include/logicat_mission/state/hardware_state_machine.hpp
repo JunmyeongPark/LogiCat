@@ -110,6 +110,7 @@ private:
   std::string drive_controller_;
   std::vector<std::string> drive_topics_;
   double controller_period_{1.0};
+  double controller_timeout_{10.0};   // s without a controller list before H05 (Wi-Fi answers took 3-4 s)
   bool localization_enabled_{true};
   std::string loc_parent_, loc_child_;
   double loc_max_age_{0.5}, loc_max_future_{0.2};

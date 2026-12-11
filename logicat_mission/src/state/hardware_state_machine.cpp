@@ -43,6 +43,7 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
   drive_controller_ = declare_parameter("controllers.drive", std::string("diff_drive_controller"));
   drive_topics_ = declare_parameter("controllers.drive_topics", std::vector<std::string>{"/odom"});
   controller_period_ = declare_parameter("controllers.period", 1.0);
+  controller_timeout_ = declare_parameter("controllers.answer_timeout", controller_timeout_);
   const auto manager = declare_parameter("controllers.manager", std::string("/controller_manager"));
   localization_enabled_ = declare_parameter("localization.enabled", true);
   loc_parent_ = declare_parameter("localization.parent", std::string("map"));
@@ -238,7 +239,7 @@ HardwareStateMachine::Check HardwareStateMachine::evaluate(bool for_run, bool sk
   }
   if (!controllers_seen_) {
     c.not_ready.push_back("no controller list yet");
-  } else if ((t - controllers_stamp_).seconds() > std::max(3.0, 3 * controller_period_)) {
+  } else if ((t - controllers_stamp_).seconds() > std::max(controller_timeout_, 3 * controller_period_)) {
     c.faults.push_back(make_fault(FaultCode::H05_DATA_LOST, "controller_manager not answering"));
   } else {
     for (const auto & name : required_controllers_) {
