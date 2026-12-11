@@ -45,6 +45,8 @@
                  pose it settles in without torque (joint2 -119.5 deg, joint3 +87.8 deg measured). -->
             <param name="arm_ready_positions">${arm_ready[0]} ${arm_ready[1]} ${arm_ready[2]} ${arm_ready[3]}</param>
             <param name="arm_rest_positions">0.0 -2.05 1.50 0.62</param>
+            <!-- Ctrl+C on the launch: fold to arm_rest_positions before torque off (false = drop as before) -->
+            <param name="fold_on_shutdown">true</param>
             <!-- Startup rest -> ready: joint4 first lifts the tool to this pitch [rad, down +; joint2+3+4], joints 1-3
                  move with the tool held there, then joint4 lowers to the ready value. -0.349 = 20 deg above level
                  (2026-12-10). Remove the line for the old single straight move. -->

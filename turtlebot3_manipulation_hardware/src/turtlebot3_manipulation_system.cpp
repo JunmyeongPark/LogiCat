@@ -31,6 +31,7 @@
 #include "rclcpp/rclcpp.hpp"
 
 #include "turtlebot3_manipulation_hardware/turtlebot3_manipulation_system.hpp"
+#include "rclcpp/contexts/default_context.hpp"
 
 namespace robotis
 {
@@ -215,7 +216,27 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_init
     info_.sensors[1].state_interfaces.size(),
     0.0);
 
+  // Ctrl+C on the launch: fold the arm to the rest pose (on_deactivate) before the process ends.
+  const auto fold = info_.hardware_parameters.find("fold_on_shutdown");
+  fold_on_shutdown_ = fold == info_.hardware_parameters.end() || fold->second != "false";
+  if (fold_on_shutdown_) {
+    pre_shutdown_handle_ = rclcpp::contexts::get_global_default_context()->add_pre_shutdown_callback(
+      [this]() {
+        if (active_) {
+          RCLCPP_INFO(logger, "Shutting down: folding the arm before torque off");
+          on_deactivate(rclcpp_lifecycle::State());
+        }
+      });
+  }
+
   return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+TurtleBot3ManipulationSystemHardware::~TurtleBot3ManipulationSystemHardware()
+{
+  if (pre_shutdown_handle_) {
+    rclcpp::contexts::get_global_default_context()->remove_pre_shutdown_callback(*pre_shutdown_handle_);
+  }
 }
 
 std::vector<hardware_interface::StateInterface>
@@ -433,10 +454,10 @@ hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_acti
 hardware_interface::CallbackReturn TurtleBot3ManipulationSystemHardware::on_deactivate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  if (!active_) {
+  std::lock_guard<std::mutex> lock(io_mutex_);
+  if (!active_) {   // already stopped (the pre-shutdown fold, then the lifecycle call)
     return hardware_interface::CallbackReturn::SUCCESS;
   }
-  std::lock_guard<std::mutex> lock(io_mutex_);
   RCLCPP_INFO(logger, "Ready for stop");
   opencr_->set_wheel_velocities({0.0, 0.0});
   if (!arm_rest_positions_.empty()) {
