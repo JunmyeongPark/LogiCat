@@ -10,7 +10,7 @@ On the PC: WRIST_NS=/camera/wrist_d435_lo python ... floor_classify.py
 import argparse
 
 import rclpy
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
 COLOR = "/color/image_raw/compressed"
@@ -28,10 +28,13 @@ def main():
     ap.add_argument("--out", default="/camera/wrist_d435_lo")
     ap.add_argument("--hz", type=float, default=10.0)
     ap.add_argument("--slop", type=float, default=0.02, help="max color/depth stamp gap of a pair (s)")
+    ap.add_argument("--reliable", action="store_true",
+                    help="reliable publishers (match best_effort and reliable subscribers, e.g. detect_server)")
     a = ap.parse_args()
     rclpy.init()
     node = rclpy.create_node("wrist_cam_throttle")
-    pub = {k: node.create_publisher(t, a.out + k, qos_profile_sensor_data)
+    out_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE) if a.reliable else qos_profile_sensor_data
+    pub = {k: node.create_publisher(t, a.out + k, out_qos)
            for k, t in ((COLOR, CompressedImage), (DEPTH, CompressedImage), (INFO, CameraInfo))}
     st = {"sent_t": -1.0, "colors": [], "depths": [], "info": None}
 
