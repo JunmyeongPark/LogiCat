@@ -14,11 +14,8 @@ hardware_state_machine:
       timeout: 1.0
     controllers:
       manager: /controller_manager
-      required: [joint_state_broadcaster, diff_drive_controller, arm_controller, gripper_controller]
       drive: diff_drive_controller   # deactivated in FAULT (halts the wheels), re-activated by /hw/reset
       drive_topics: [/odom]           # published by the drive controller (silent while it is off)
-      period: 1.0
-      answer_timeout: 10.0           # s without a controller list before H05 (Pi answers over Wi-Fi took 3-4 s, 2026-12-11; was 3)
     localization:                    # checked for /hw/start and in RUN only (Cartographer runs on the PC)
       enabled: true
       parent: map

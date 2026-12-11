@@ -31,7 +31,6 @@
 #include <vector>
 
 #include "action_msgs/srv/cancel_goal.hpp"
-#include "controller_manager_msgs/srv/list_controllers.hpp"
 #include "controller_manager_msgs/srv/switch_controller.hpp"
 #include "logicat_interfaces/msg/mission_event.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -81,7 +80,6 @@ private:
   };
 
   size_t add_watch(const std::string & topic, const std::string & type, double timeout, const std::string & code);
-  void request_controller_list();
   // for_run adds the start/RUN-only monitors (localization, camera, mission); skip_drive ignores the drive
   // controller, which is deactivated on purpose while in FAULT.
   Check evaluate(bool for_run, bool skip_drive);
@@ -106,11 +104,8 @@ private:
   bool battery_enabled_{true};
   std::string battery_topic_;
   double battery_fault_v_{11.0}, battery_warn_v_{11.2}, battery_window_{10.0}, battery_timeout_{1.0};
-  std::vector<std::string> required_controllers_;
   std::string drive_controller_;
   std::vector<std::string> drive_topics_;
-  double controller_period_{1.0};
-  double controller_timeout_{10.0};   // s without a controller list before H05 (Wi-Fi answers took 3-4 s)
   bool localization_enabled_{true};
   std::string loc_parent_, loc_child_;
   double loc_max_age_{0.5}, loc_max_future_{0.2};
@@ -126,9 +121,6 @@ private:
   std::vector<Watch> watches_;
   std::optional<size_t> camera_watch_;
   std::deque<std::pair<rclcpp::Time, double>> battery_;
-  std::map<std::string, std::string> controllers_;
-  bool controllers_seen_{false};
-  rclcpp::Time controllers_stamp_;
   bool loc_seen_{false};
   bool estop_{false};
   MissionState mission_;
@@ -146,13 +138,12 @@ private:
   rclcpp::Subscription<MissionState>::SharedPtr mission_sub_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
-  rclcpp::Client<controller_manager_msgs::srv::ListControllers>::SharedPtr list_client_;
   rclcpp::Client<controller_manager_msgs::srv::SwitchController>::SharedPtr switch_client_;
   std::vector<rclcpp::Client<action_msgs::srv::CancelGoal>::SharedPtr> cancel_clients_;
   rclcpp::Publisher<HwState>::SharedPtr state_pub_;
   rclcpp::Publisher<logicat_interfaces::msg::MissionEvent>::SharedPtr event_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr start_srv_, stop_srv_, reset_srv_;
-  rclcpp::TimerBase::SharedPtr timer_, list_timer_;
+  rclcpp::TimerBase::SharedPtr timer_;
 };
 
 }  // namespace logicat_mission

@@ -38,12 +38,8 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
   battery_warn_v_ = declare_parameter("battery.warn_v", 11.2);
   battery_window_ = declare_parameter("battery.window", 10.0);
   battery_timeout_ = declare_parameter("battery.timeout", 1.0);
-  required_controllers_ = declare_parameter(
-    "controllers.required", std::vector<std::string>{"diff_drive_controller", "arm_controller"});
   drive_controller_ = declare_parameter("controllers.drive", std::string("diff_drive_controller"));
   drive_topics_ = declare_parameter("controllers.drive_topics", std::vector<std::string>{"/odom"});
-  controller_period_ = declare_parameter("controllers.period", 1.0);
-  controller_timeout_ = declare_parameter("controllers.answer_timeout", controller_timeout_);
   const auto manager = declare_parameter("controllers.manager", std::string("/controller_manager"));
   localization_enabled_ = declare_parameter("localization.enabled", true);
   loc_parent_ = declare_parameter("localization.parent", std::string("map"));
@@ -117,8 +113,6 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
-  list_client_ = create_client<controller_manager_msgs::srv::ListControllers>(
-    manager + "/list_controllers", rclcpp::ServicesQoS(), clients_);
   switch_client_ = create_client<controller_manager_msgs::srv::SwitchController>(
     manager + "/switch_controller", rclcpp::ServicesQoS(), clients_);
   for (const auto & a : cancel_actions_) {
@@ -138,8 +132,6 @@ HardwareStateMachine::HardwareStateMachine(const rclcpp::NodeOptions & options)
     "/hw/reset", [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr r) {on_reset(*r);});
 
   timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate_), [this]() {tick();});
-  list_timer_ = create_wall_timer(
-    std::chrono::duration<double>(controller_period_), [this]() {request_controller_list();}, clients_);
 
   RCLCPP_INFO(
     get_logger(), "up: %zu topic watches, battery %s, localization %s, camera %s, %zu cancel targets",
@@ -176,24 +168,6 @@ size_t HardwareStateMachine::add_watch(
       watches_[i].last = now();
     }, options);
   return i;
-}
-
-void HardwareStateMachine::request_controller_list()
-{
-  if (!list_client_->service_is_ready()) {
-    return;
-  }
-  list_client_->async_send_request(
-    std::make_shared<controller_manager_msgs::srv::ListControllers::Request>(),
-    [this](rclcpp::Client<controller_manager_msgs::srv::ListControllers>::SharedFuture f) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      controllers_.clear();
-      for (const auto & c : f.get()->controller) {
-        controllers_[c.name] = c.state;
-      }
-      controllers_seen_ = true;
-      controllers_stamp_ = now();
-    });
 }
 
 HardwareStateMachine::Check HardwareStateMachine::evaluate(bool for_run, bool skip_drive)
@@ -237,22 +211,8 @@ HardwareStateMachine::Check HardwareStateMachine::evaluate(bool for_run, bool sk
       }
     }
   }
-  if (!controllers_seen_) {
-    c.not_ready.push_back("no controller list yet");
-  } else if ((t - controllers_stamp_).seconds() > std::max(controller_timeout_, 3 * controller_period_)) {
-    c.faults.push_back(make_fault(FaultCode::H05_DATA_LOST, "controller_manager not answering"));
-  } else {
-    for (const auto & name : required_controllers_) {
-      if (skip_drive && name == drive_controller_) {
-        continue;
-      }
-      const auto it = controllers_.find(name);
-      if (it == controllers_.end() || it->second != "active") {
-        c.faults.push_back(make_fault(
-          FaultCode::H05_DATA_LOST, name + " " + (it == controllers_.end() ? std::string("missing") : it->second)));
-      }
-    }
-  }
+  // The motors are checked by their topics (/odom, /joint_states watches): no controller list over Wi-Fi
+  // (it answered in 3-4 s and faulted runs, user 2026-12-11).
   if (estop_) {
     c.faults.push_back(make_fault(FaultCode::H07_ESTOP, "estop received"));
   }
@@ -461,9 +421,6 @@ void HardwareStateMachine::on_reset(std_srvs::srv::Trigger::Response & r)
     refuse("H7", {}, r.message);
     return;
   }
-  // The switch succeeded: update the cached controller list now instead of waiting for the next poll,
-  // which still says inactive and would fault right away.
-  controllers_[drive_controller_] = "active";
   // The drive controller publishes again from now on; give its topics a fresh timer.
   for (auto & w : watches_) {
     if (w.drive_topic) {
