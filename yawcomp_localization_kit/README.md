@@ -112,7 +112,7 @@ LiDAR ──/scan──► scan_self_filter ──/scan_filtered──► imu_od
 
 필요한 패키지:
 ```bash
-sudo apt install ros-$ROS_DISTRO-nav2-bringup ros-$ROS_DISTRO-nav2-amcl ros-$ROS_DISTRO-nav2-map-server ros-$ROS_DISTRO-nav2-collision-monitor ros-$ROS_DISTRO-nav2-lifecycle-manager python3-numpy python3-yaml
+sudo apt install ros-$ROS_DISTRO-nav2-amcl ros-$ROS_DISTRO-nav2-map-server ros-$ROS_DISTRO-nav2-collision-monitor ros-$ROS_DISTRO-nav2-lifecycle-manager python3-numpy python3-yaml
 ```
 
 내 로봇 설정 파일 만들기:
