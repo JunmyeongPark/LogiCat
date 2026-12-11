@@ -56,7 +56,7 @@ def start(context):
         py = arg('vla_python')
         actions.append(ExecuteProcess(cmd=[py, str(smolvla / 'model_server.py'), '--ros-args', '-p', f"model:={arg('vla_model')}"],
                                       output='screen', additional_env={'HF_HUB_OFFLINE': '1'}))
-        pick_args = ['-p', f"image_topic:={arg('vla_image_topic')}"] + (
+        pick_args = ['-p', f"image_topic:={arg('vla_image_topic') or arg('camera_ns') + '/color/image_raw/compressed'}"] + (
             ['-p', f"image_url:={arg('vla_image_url')}"] if arg('vla_image_url') else [])
         actions.append(ExecuteProcess(cmd=[py, str(smolvla / 'pick_server.py'), '--ros-args'] + pick_args,
                                       output='screen'))
@@ -72,6 +72,11 @@ def start(context):
             actions.append(LogInfo(msg=f'[real.launch] {package} is not installed: {executable} not started'))
             continue
         base = [str(Path(get_package_share_directory(package)) / base_config)] if base_config else []
+        if package == 'logicat_perception':   # before detect_params, so a params file can still name other topics
+            ns = arg('camera_ns')
+            base = [{'color_topic': f'{ns}/color/image_raw/compressed',
+                     'depth_topic': f'{ns}/aligned_depth_to_color/image_raw/compressedDepth',
+                     'info_topic': f'{ns}/color/camera_info'}]
         overrides = []
         if vla and package == 'logicat_perception':
             overrides = [{'classifier': 'vlm'}]
@@ -100,8 +105,11 @@ def generate_launch_description():
         DeclareLaunchArgument('vla_dir', default_value='', description='learning/smolvla of this checkout by default'),
         DeclareLaunchArgument('vla_model', default_value=str(
             Path.home() / 'vla_dataset/runs/center_v1_1209_1642/checkpoints/015000/pretrained_model')),
-        DeclareLaunchArgument('vla_image_topic', default_value='/camera/color/image_raw/compressed',
-                              description='Wrist colour for the policy (compressed)'),
+        DeclareLaunchArgument('camera_ns', default_value='/camera/relay',
+                              description='Wrist D435 topics for detect_server and pick_server: /camera/relay = the '
+                                          'bringup 15 Hz relay (camera_relay_hz), /camera = every frame'),
+        DeclareLaunchArgument('vla_image_topic', default_value='',
+                              description='Wrist colour for the policy (compressed); empty = <camera_ns>/color/image_raw/compressed'),
         DeclareLaunchArgument('vla_image_url', default_value='',
                               description='MJPEG stream instead of the topic (tools/wrist_cam_mjpeg.py, as the dataset)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
