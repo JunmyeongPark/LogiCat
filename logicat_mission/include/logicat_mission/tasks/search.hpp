@@ -50,6 +50,9 @@ public:
   // True when a map wall or a LiDAR obstacle (box) lies near (x, y): an "unknown" sighting there is the foot of the
   // wall or box, not a floor object (real maze 2026-12-10), and is not recorded. Unset = record everything.
   void set_wall_check(std::function<bool(double, double)> cb) {wall_check_ = std::move(cb);}
+  // Why a sighting of any class at (x, y) is not a floor object (inside a bin's area, on a LiDAR wall line), empty =
+  // record it (planning_master, planning/sighting_filter.hpp). Unset = record everything.
+  void set_reject_check(std::function<std::string(double, double)> cb) {reject_check_ = std::move(cb);}
 
 private:
   using Detect = logicat_interfaces::action::Detect;
@@ -92,6 +95,7 @@ private:
   std::vector<std::string> found_;
   ViewCallback view_cb_;
   std::function<bool(double, double)> wall_check_;
+  std::function<std::string(double, double)> reject_check_;
 };
 
 }  // namespace logicat_mission

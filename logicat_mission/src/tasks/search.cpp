@@ -203,6 +203,14 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
         }
         continue;
       }
+      if (reject_check_) {
+        const auto why = reject_check_(p->x, p->y);
+        if (!why.empty()) {
+          RCLCPP_INFO(node_.get_logger(), "%s at (%.2f, %.2f) not recorded: %s", d.object_class.c_str(), p->x, p->y,
+            why.c_str());
+          continue;
+        }
+      }
       if (d.object_class == logicat_interfaces::msg::FloorObject::CLASS_UNKNOWN && wall_check_ && wall_check_(p->x, p->y)) {
         ++wall_unknowns;   // the foot of a wall or box
         continue;

@@ -1,4 +1,5 @@
 #include "logicat_mission/planning/planning_master.hpp"
+#include "logicat_mission/planning/sighting_filter.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -163,6 +164,50 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
                false);
       });
   }
+  // Any sighting inside a bin's area (+ search.bin_margin) or on a LiDAR line longer than search.lidar_wall_len is not
+  // recorded (planning/sighting_filter.hpp; same LiDAR rule and values as robot_run.py lidar_reject). 0 = off.
+  const double bin_margin = declare_parameter("search.bin_margin", 0.03);
+  const auto bin_size = declare_parameter("search.bin_size", std::vector<double>{0.196, 0.246});
+  const double lidar_near = declare_parameter("search.lidar_near", 0.10);
+  const double lidar_gap = declare_parameter("search.lidar_gap", 0.04);
+  const double lidar_wall_len = declare_parameter("search.lidar_wall_len", 0.12);
+  search_->set_reject_check([this, bin_margin, bin_size, lidar_near, lidar_gap, lidar_wall_len](double x, double y) {
+      char why[96];
+      if (bin_margin > 0.0 && bin_size.size() == 2) {
+        for (const auto & b : targets_->all_bins()) {
+          if (in_bin_area(b.pose.pose.position.x, b.pose.pose.position.y, yaw_of(b.pose.pose.orientation), x, y,
+            bin_size[0], bin_size[1], bin_margin))
+          {
+            std::snprintf(why, sizeof(why), "inside the area of bin %s", b.bin_class.c_str());
+            return std::string(why);
+          }
+        }
+      }
+      const auto sc = robot_->scan();
+      if (lidar_wall_len <= 0.0 || !sc) {
+        return std::string();
+      }
+      const auto t = robot_->lookup(robot_->map_frame(), sc->header.frame_id, rclcpp::Time(sc->header.stamp));
+      if (!t) {
+        return std::string();
+      }
+      const double sx = t->transform.translation.x, sy = t->transform.translation.y;
+      const double syaw = yaw_of(t->transform.rotation);
+      ScanPoints pts;
+      for (size_t i = 0; i < sc->ranges.size(); ++i) {
+        const double r = sc->ranges[i];
+        if (std::isfinite(r) && r > sc->range_min && r < sc->range_max) {
+          const double a = syaw + sc->angle_min + i * sc->angle_increment;
+          pts.emplace_back(sx + r * std::cos(a), sy + r * std::sin(a));
+        }
+      }
+      const double len = lidar_cluster_length(pts, x, y, lidar_near, lidar_gap);
+      if (len > lidar_wall_len) {
+        std::snprintf(why, sizeof(why), "LiDAR line %.0f cm long there (wall)", len * 100.0);
+        return std::string(why);
+      }
+      return std::string();
+    });
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
       if (v != ViewKind::Drive) {
         coverage_->add_view(tf, false);

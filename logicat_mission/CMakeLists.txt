@@ -88,6 +88,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_obstacle_grid test/test_obstacle_grid.cpp)
   target_link_libraries(test_obstacle_grid ${PROJECT_NAME}_core)
 
+  ament_add_gtest(test_sighting_filter test/test_sighting_filter.cpp)
+  target_include_directories(test_sighting_filter PRIVATE include)
+
   ament_add_gtest(test_control_window test/test_control_window.cpp)
   target_link_libraries(test_control_window ${PROJECT_NAME}_core)
 
