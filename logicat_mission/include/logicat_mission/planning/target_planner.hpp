@@ -2,6 +2,7 @@
 // docs/state-machine-design.md 4.1. Answers the mission state machine's guard questions (MissionQueries).
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -116,6 +117,8 @@ public:
   Task object_task(int32_t object_id) const override;
   bool knows_bin_for_held_object() const override;
   Task bin_task() const override;
+  // Bin-front waypoint -> placing pose: drive this far straight at the bin before placing, and back after (m).
+  double bin_drive_in() const {return std::max(0.0, bin_check_distance_ - bin_distance_);}
   bool bin_from_config(int32_t bin_index) const override;
   bool viewpoints_left(size_t index) const override;
   Task viewpoint_task(size_t index) const override;

@@ -462,10 +462,14 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
         if (!b) {
           return std::nullopt;
         }
+        // The bin-front waypoint (the pose the tag is read from, bin_check_distance), not the placing pose: the
+        // robot turns there with room, then drives straight in to bin_distance to place and straight back out
+        // (planning_master PLACE, 2026-12-11). At the placing pose a turn swept the bin (p3_random seed 7936).
         const double yaw = wrap(yaw_of(b->pose.pose.orientation) + variant(t.attempt));
         const double bx = b->pose.pose.position.x;
         const double by = b->pose.pose.position.y;
-        return Pose2D{bx - bin_distance_ * std::cos(yaw), by - bin_distance_ * std::sin(yaw), yaw};
+        const double d = std::max(bin_distance_, bin_check_distance_);
+        return Pose2D{bx - d * std::cos(yaw), by - d * std::sin(yaw), yaw};
       }
     default:
       return std::nullopt;
