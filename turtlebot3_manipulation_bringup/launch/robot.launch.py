@@ -4,14 +4,12 @@ from pathlib import Path
 import xacro
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-# tools/ is not installed: found through the --symlink-install link of this file back to the source tree.
-RELAY = Path(__file__).resolve().parents[2] / 'tools' / 'wrist_cam_throttle.py'
 
 
 def start(context):
@@ -73,14 +71,16 @@ def start(context):
         # at camera_relay_hz cross the Wi-Fi under /camera/relay. PC nodes subscribe there, so the 30 fps topics stay
         # on the Pi (DDS sends a topic only to matched subscribers). Reliable publisher: also matches detect_server
         # image_reliability:=reliable.
+        # logicat_camera_relay (C++) also serves the driver's colour JPEG as MJPEG for the VLA (camera_mjpeg_port):
+        # tools/wrist_cam_throttle.py + wrist_cam_mjpeg.py took 34 % + 41 % of a Pi core, the MJPEG one encoding
+        # every frame again at the driver's own quality (2026-12-11).
         hz = float(arg('camera_relay_hz'))
-        if hz > 0 and RELAY.is_file():
-            nodes.append(ExecuteProcess(cmd=['nice', '-n', '10', 'python3', str(RELAY), '--ns', '/camera',
-                                             '--out', '/camera/relay', '--hz', str(hz), '--reliable'],
-                                        output='screen'))
-        elif hz > 0:
-            nodes.append(LogInfo(msg=f'[robot.launch] {RELAY} not found (build with --symlink-install): '
-                                     'no /camera/relay'))
+        port = int(arg('camera_mjpeg_port'))
+        if hz > 0 or port > 0:
+            nodes.append(Node(package='logicat_camera_relay', executable='wrist_cam_relay', output='screen',
+                              prefix='nice -n 10',
+                              parameters=[{'ns': '/camera', 'out': '/camera/relay', 'hz': hz, 'reliable': True,
+                                           'http_port': port, 'http_max_fps': float(arg('camera_mjpeg_fps'))}]))
     nodes.append(Node(package='controller_manager', executable='spawner',
                       arguments=[*controllers, '--param-file', config, '--activate-as-group', '--switch-timeout', '120',
                                  '--controller-ros-args',
@@ -104,7 +104,12 @@ def generate_launch_description():
                               description='D435 colour/depth/infra frame rate at 640x480 (30 = the VLA dataset exposure)'),
         DeclareLaunchArgument('camera_relay_hz', default_value='15',
                               description='Colour/depth pairs a second republished under /camera/relay for the PC '
-                                          '(tools/wrist_cam_throttle.py); 0 = no relay'),
+                                          '(logicat_camera_relay); 0 = no relay'),
+        DeclareLaunchArgument('camera_mjpeg_port', default_value='8080',
+                              description='HTTP port of the colour MJPEG for the VLA (http://<pi>:<port>/stream, the '
+                                          "driver's JPEG, not encoded again); 0 = none"),
+        DeclareLaunchArgument('camera_mjpeg_fps', default_value='10',
+                              description='MJPEG frames a second at most (VLA input, as wrist_cam_mjpeg.py --max-fps 10)'),
         DeclareLaunchArgument('hardware_update_rate', default_value='50', description='Controller manager rate [Hz] in hardware mode'),
         DeclareLaunchArgument('opencr_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('robot', default_value='team', choices=['team', 'mine'],
