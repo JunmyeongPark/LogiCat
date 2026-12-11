@@ -64,8 +64,10 @@ def start(context):
                     # camera_fps: 30 colour + depth frames a second sent whole (~19 Mbit/s) filled the Wi-Fi to the PC and
                     # delayed /scan and /joint_states by ~0.5 s (H05, maze 2026-12-10). PC nodes now read /camera/relay
                     # (camera_relay_hz below), so 30 stays on the Pi.
-                    'depth_module.infra_profile': f"640,480,{arg('camera_fps')}",
-                    'depth_module.depth_profile': f"640,480,{arg('camera_fps')}",
+                    # depth_fps: depth (and infra, same module) at 15 as the 2026-12-11 VLA pick trials; colour keeps
+                    # camera_fps for the dataset exposure. Halves the depth work on the Pi (controller_manager overruns, H05).
+                    'depth_module.infra_profile': f"640,480,{arg('depth_fps')}",
+                    'depth_module.depth_profile': f"640,480,{arg('depth_fps')}",
                     'rgb_camera.color_profile': f"640,480,{arg('camera_fps')}",
                 }.items()),
         ])
@@ -101,7 +103,9 @@ def generate_launch_description():
         DeclareLaunchArgument('camera', default_value='true', description='Start the RealSense D435 (hardware mode)'),
         DeclareLaunchArgument('stereo', default_value='false'),
         DeclareLaunchArgument('camera_fps', default_value='30', choices=['6', '15', '30'],
-                              description='D435 colour/depth/infra frame rate at 640x480 (30 = the VLA dataset exposure)'),
+                              description='D435 colour frame rate at 640x480 (30 = the VLA dataset exposure)'),
+        DeclareLaunchArgument('depth_fps', default_value='15', choices=['6', '15', '30'],
+                              description='D435 depth/infra frame rate at 640x480 (15 = docs/vla-pick-setup.md 3.3)'),
         DeclareLaunchArgument('camera_relay_hz', default_value='15',
                               description='Colour/depth pairs a second republished under /camera/relay for the PC '
                                           '(tools/wrist_cam_throttle.py); 0 = no relay'),
