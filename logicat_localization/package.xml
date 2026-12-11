@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>logicat_localization</name>
+  <version>0.1.0</version>
+  <description>Localization helpers on the robot Pi in C++ (port of yawcomp_localization_kit/tools): gyro odometry with yaw_compensation (imu_odom), robot self filter for the LiDAR scan (scan_self_filter), fixed-rate scans for AMCL (scan_throttle)</description>
+  <maintainer email="noreply@example.com">LogiCat</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

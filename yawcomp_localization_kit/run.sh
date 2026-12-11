@@ -50,6 +50,10 @@ case "$CMD" in
     ok=1
     say "settings: $CONF"
     python3 -c "import numpy, yaml" 2>/dev/null && say "python: numpy yaml ok" || { warn "python: install python3-numpy python3-yaml"; ok=0; }
+    if [ "${IMPL:-cpp}" = "cpp" ]; then
+      ros2 pkg prefix logicat_localization >/dev/null 2>&1 && say "C++ helpers: logicat_localization ok" || \
+        { warn "C++ helpers missing: colcon build --packages-select logicat_localization, source the workspace (or IMPL=python)"; ok=0; }
+    fi
     for p in nav2_amcl nav2_map_server nav2_collision_monitor nav2_lifecycle_manager; do
       ros2 pkg prefix "$p" >/dev/null 2>&1 || { warn "ROS package missing: $p (sudo apt install ros-\$ROS_DISTRO-${p//_/-})"; ok=0; }
     done
@@ -83,7 +87,7 @@ case "$CMD" in
     say "keep the robot still for 3 s (gyro zero)"
     LAUNCH_ARGS=("map:=$MAP_ABS" \
       "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
-      "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
+      "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-motion}" "impl:=${IMPL:-cpp}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
       "footprint:=${FOOTPRINT:--0.205 0.125 -0.16 0.16}" \
       "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}")
     if [ "${START_FIT:-1}" = "1" ]; then
@@ -101,7 +105,7 @@ case "$CMD" in
     fi
     exec ros2 launch "$KIT/launch/localization.launch.py" "map:=$MAP_ABS" \
       "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
-      "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
+      "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-motion}" "impl:=${IMPL:-cpp}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
       "footprint:=${FOOTPRINT:--0.205 0.125 -0.16 0.16}" \
       "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}"
     ;;
