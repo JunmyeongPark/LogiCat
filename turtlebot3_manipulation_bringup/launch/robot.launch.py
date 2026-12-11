@@ -14,6 +14,15 @@ from launch_ros.parameter_descriptions import ParameterValue
 RELAY = Path(__file__).resolve().parents[2] / 'tools' / 'wrist_cam_throttle.py'
 
 
+def cpp_tool(name):
+    """Executable of the C++ port in logicat_pi_tools if that package is built in the sourced workspace, else None."""
+    try:
+        exe = Path(share('logicat_pi_tools')).parents[2] / 'lib/logicat_pi_tools' / name
+    except Exception:  # noqa: BLE001 - package not installed
+        return None
+    return str(exe) if exe.is_file() else None
+
+
 def start(context):
     def arg(name):
         return LaunchConfiguration(name).perform(context)
@@ -74,7 +83,13 @@ def start(context):
         # on the Pi (DDS sends a topic only to matched subscribers). Reliable publisher: also matches detect_server
         # image_reliability:=reliable.
         hz = float(arg('camera_relay_hz'))
-        if hz > 0 and RELAY.is_file():
+        # C++ port (logicat_pi_tools, less Pi CPU) when built, else the Python tool
+        relay_cpp = cpp_tool('wrist_cam_throttle')
+        if hz > 0 and relay_cpp:
+            nodes.append(ExecuteProcess(cmd=['nice', '-n', '10', relay_cpp, '--ros-args', '-p', 'ns:=/camera',
+                                             '-p', 'out:=/camera/relay', '-p', f'hz:={hz}', '-p', 'reliable:=true'],
+                                        output='screen'))
+        elif hz > 0 and RELAY.is_file():
             nodes.append(ExecuteProcess(cmd=['nice', '-n', '10', 'python3', str(RELAY), '--ns', '/camera',
                                              '--out', '/camera/relay', '--hz', str(hz), '--reliable'],
                                         output='screen'))
