@@ -4,6 +4,7 @@
 // (master rule): its callbacks only store the messages, and its tick hands them over here (on_odom, on_joints, on_scan).
 #pragma once
 
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -50,6 +51,11 @@ public:
   bool gripper_holds() const;
   // Gripper at most closed + empty_margin: the jaws closed on nothing (grip.lost, pick check).
   bool gripper_empty() const;
+  std::optional<double> gripper_current() const {return gripper_current_;}
+  // grip.trust_pick (user 2026-12-13): grasp firmly and count the object as held from the pick until it is put down,
+  // no gripper reading (position or current) decides holds / empty in between. Pick sets it, a put-down clears it.
+  bool trust_pick() const {return trust_pick_;}
+  void set_held(bool held) {held_ = held;}
   sensor_msgs::msg::LaserScan::ConstSharedPtr scan() const {return scan_;}
 
 private:
@@ -62,6 +68,14 @@ private:
   double still_angular_{0.01};
   double gripper_closed_{-0.003};   // real command lower limit (mission.yaml grip.closed)
   double empty_margin_{0.002};
+  double hold_current_{0.0};       // grip.hold_current [A]: gripper current this high = holding (0 = position only)
+  std::optional<double> gripper_current_;   // |effort| of the gripper joint [A] (max over hold_window)
+  // grip.hold_window [s]: the current used is the largest of this long (0 = the latest sample). pa10's reading jumps
+  // while holding (0.094 / 0.030 A, 2026-12-13), one low sample must not call a held object empty.
+  double hold_window_{0.0};
+  bool trust_pick_{false};
+  bool held_{false};
+  std::deque<std::pair<double, double>> current_samples_;   // (steady time [s], |effort|)
   double open_threshold_{0.020};   // below the open command 0.0215 (mission.yaml grip.open_threshold)
 
   std::map<std::string, double> joints_;

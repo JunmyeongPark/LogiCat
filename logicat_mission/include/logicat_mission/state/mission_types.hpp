@@ -119,6 +119,9 @@ struct MissionLimits
   uint8_t frontier_skips{30};    // unreachable frontiers per mission (P4), then home
   uint8_t blocked_replans{5};    // replans per task because the path ahead became blocked (K14)
   uint8_t swaps{2};              // per mission: put the held object down to carry the blocking one (X1)
+  // P11: every approach direction of an Object/Bin task failed to plan: back out further along the way it came in and
+  // try them all once more (2026-12-11, seed 1: picked in a corner, every path from there hit the padding). 0 = off.
+  uint8_t back_further{1};
   uint8_t bin_view_tries{6};     // drives to bin fronts to read their tags before F30 (S14)
   // F30 policy (b), user decision 2026-12-07: look once more before stopping.
   uint8_t bin_view_retries{1};   // S14 / L2: one more bin-front look, from farther with the full scan (S17, L10)
@@ -130,6 +133,9 @@ struct MissionLimits
   // With scan_at_stops false: true = one full scan in place at the first start (W3 -> SEARCH, objects and bin tags),
   // then on as with false. Not on a resume (/hw/start after WAIT) nor after the first start. Mission order 2026-12-10.
   bool scan_at_start{false};
+  // With scan_at_stops false: true = stop and scan (SEARCH, full) on arriving at an exploration frontier. Driving
+  // views cut most objects at the image border (user 2026-12-13: stopped scans found them).
+  bool scan_at_frontiers{false};
 };
 
 struct Task
@@ -142,6 +148,7 @@ struct Task
   uint8_t blocked{0};      // K14 replans (path blocked ahead), reset only when the task changes
   bool reobserve{false};   // Object task to look again from closer (F11)
   bool start_occupied_retried{false};  // D3: one unstick + replan per task
+  uint8_t backed_further{0};  // P11 back-outs, reset only when the task changes
 };
 
 // Section 9.1. Survives WAIT (hardware left RUN); cleared only by /mission/reset.
@@ -155,6 +162,7 @@ struct MissionContext
   int32_t held_object_id{-1};
   size_t viewpoint_index{0};
   bool unstick{false};                        // rotate free before the next planning request (K6, P6)
+  bool back_further{false};                   // back out further along the way in before the next plan (P11)
   bool search_bins{false};                    // next SEARCH also looks for recycle bins (common rule, L1)
   std::map<int32_t, uint8_t> grasp_attempts;  // per object
   std::map<int32_t, uint8_t> reobserve_count; // per object
@@ -190,7 +198,8 @@ enum class EventType : uint8_t
 enum class Module : uint8_t {None, Search, Plan, Track, Pick, Place, Recovery};
 
 // PathBlocked: the path re-check while driving found the footprint colliding ahead (FollowPath cancelled).
-enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed, PathBlocked};
+// TargetSeen: driving to a bin front, that bin's tag was read on the way (planning_master stops the drive, K15).
+enum class TrackOutcome : uint8_t {Arrived, Nav2Failed, BackupFailed, PathBlocked, TargetSeen};
 enum class CheckStage : uint8_t {Check, Execute};
 // NoView (pick): the re-observation had no floor plane or no TF, so the object could not be checked at all. Not
 // NotFound: nothing says the object moved (C13, docs/coverage-invalidation-design.md 3).

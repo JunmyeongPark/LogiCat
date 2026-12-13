@@ -84,6 +84,20 @@ TEST(Coverage, walls_stop_the_view)
   EXPECT_EQ(coverage_at(g, 1.4, 0.5), -1);  // behind the wall
 }
 
+// check_unseen's question: must a point show up in this view? Inside with the margin, in range, not behind a wall.
+TEST(Coverage, visible_point_in_view_range_and_line_of_sight)
+{
+  CoverageParams p;
+  p.view = {{0.1, 0.5}, {0.1, -0.5}, {1.8, -0.9}, {1.8, 0.9}};
+  CoverageGrid g(p);
+  g.set_map(make_map(1.0));
+  EXPECT_TRUE(g.visible(0.2, 0.5, 0.0, false, 0.6, 0.5, 0.05, 0.8));
+  EXPECT_FALSE(g.visible(0.2, 0.5, 0.0, false, 0.6, 0.5, 0.05, 0.3));    // beyond max_range
+  EXPECT_FALSE(g.visible(0.2, 0.5, 0.0, false, 1.4, 0.5, 0.05, 2.0));    // behind the wall at x 1.0
+  EXPECT_FALSE(g.visible(0.2, 0.5, 0.0, false, 0.15, 0.5, 0.05, 0.8));   // within the margin of the near edge
+  EXPECT_FALSE(g.visible(0.2, 0.5, M_PI, false, 0.6, 0.5, 0.05, 0.8));   // camera looks the other way
+}
+
 TEST(Coverage, skipped_goal_is_not_offered_again)
 {
   CoverageGrid g;
@@ -471,4 +485,23 @@ TEST(Coverage, lost_area_by_cause)
   EXPECT_NEAR(a->radius, p.put_down_radius, 1e-9);
   EXPECT_FALSE(lost_area(LostCause::DroppedCarrying, std::nullopt, record, p));   // no robot pose
   EXPECT_FALSE(lost_area(LostCause::PickNotFound, robot, std::nullopt, p));       // no record
+}
+
+// coverage.scan_reach / turn_weight (user 2026-12-13): the scan turns joint1, so the frontier goal keeps about the
+// heading it is driven to with, the unseen floor only within the scan's reach.
+TEST(Coverage, scan_reach_keeps_the_arrival_heading)
+{
+  CoverageParams p;
+  p.scan_reach = 60.0 * M_PI / 180.0;
+  p.turn_weight = 0.2;
+  CoverageGrid g(p);
+  g.set_map(make_map());
+  g.mark_view(0.2, 0.5, 0.0);
+  g.mark_footprint(Pose2D{0.1, 0.5, 0.0});
+  const Pose2D robot{0.2, 0.5, 0.0};
+  const auto f = g.next_frontier(robot);
+  ASSERT_TRUE(f.has_value());
+  const double way = std::atan2(f->y - robot.y, f->x - robot.x);
+  EXPECT_LT(std::abs(std::remainder(f->yaw - way, 2.0 * M_PI)), 0.6);   // no big turn at the goal
+  EXPECT_LT(std::abs(std::remainder(way - robot.yaw, 2.0 * M_PI)), 1.0);   // nor at the start
 }

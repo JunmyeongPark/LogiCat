@@ -89,9 +89,11 @@ void PathTracker::stop_current()
   }
 }
 
-void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double /*path_length*/, bool approach)
+void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, double /*path_length*/, bool approach,
+  double final_straight)
 {
   request_id_ = request_id;
+  final_straight_ = final_straight;
   running_ = true;
   path_ = to_poses(path);
   approach_ = approach;
@@ -101,8 +103,9 @@ void PathTracker::start(uint64_t request_id, const nav_msgs::msg::Path & path, d
   g.path = path;
   g.approach_distance = approach ? static_cast<float>(config_.approach_distance) : 0.0f;
   g.precise_end = approach;
-  RCLCPP_INFO(node_.get_logger(), "track: follow %zu poses%s", path.poses.size(),
-    approach ? ", APPROACH for the last part" : "");
+  RCLCPP_INFO(node_.get_logger(), "track: follow %zu poses%s%s", path.poses.size(),
+    approach ? ", APPROACH for the last part" : "",
+    final_straight > 0.0 ? (", then straight " + std::to_string(final_straight).substr(0, 4) + " m").c_str() : "");
   send(g, Kind::Follow);
 }
 
@@ -125,6 +128,15 @@ void PathTracker::drive_straight(double distance, Done done)
   TrackGoal g;
   g.mode = TrackGoal::STRAIGHT;
   g.distance = static_cast<float>(distance);
+  send(g, Kind::Motion, std::move(done));
+}
+
+void PathTracker::turn_by(double angle, Done done)
+{
+  RCLCPP_INFO(node_.get_logger(), "turn on the spot %.0f deg", angle * 180.0 / M_PI);
+  TrackGoal g;
+  g.mode = TrackGoal::SPIN;
+  g.angle = static_cast<float>(angle);
   send(g, Kind::Motion, std::move(done));
 }
 
@@ -185,6 +197,7 @@ void PathTracker::turn_around(Done done)
 void PathTracker::cancel()
 {
   running_ = false;
+  final_straight_ = 0.0;
   mode_ = MissionState::MODE_NONE;
   stop_current();
 }
@@ -233,6 +246,20 @@ void PathTracker::finish(bool ok, uint16_t code, const std::string & detail, boo
     }
     return;
   }
+  if (ok && kind == Kind::Follow && final_straight_ > 1e-3) {
+    // two-step approach: on the line now, facing along it; the rest straight ahead
+    const double d = final_straight_;
+    final_straight_ = 0.0;
+    RCLCPP_INFO(node_.get_logger(), "track: at the approach line, straight %.2f m", d);
+    mode_ = MissionState::MODE_APPROACH;
+    path_.clear();   // the re-check of the followed path is done; the straight part was checked with the footprint
+    TrackGoal g;
+    g.mode = TrackGoal::STRAIGHT;
+    g.distance = static_cast<float>(d);
+    send(g, Kind::Follow);
+    return;
+  }
+  final_straight_ = 0.0;
   if (ok) {
     report(EventType::TrackResult, TrackOutcome::Arrived, 0, "");
   } else if (canceled_by_other) {

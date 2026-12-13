@@ -14,12 +14,19 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-foreach(node imu_odom scan_self_filter scan_throttle start_pose_fit odom_tf_off wait_topics)
+foreach(node imu_odom scan_self_filter scan_throttle start_pose_fit odom_tf_off wait_topics flip_guard)
   add_executable(${node} src/${node}_node.cpp)
   target_include_directories(${node} PRIVATE include)
   target_link_libraries(${node} rclcpp::rclcpp tf2_ros::tf2_ros
     ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS} ${geometry_msgs_TARGETS} ${controller_manager_msgs_TARGETS})
   install(TARGETS ${node} DESTINATION lib/${PROJECT_NAME})
 endforeach()
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  # ImuOdom (core.hpp): gyro heading and its bias (2026-12-12)
+  ament_add_gtest(test_imu_odom test/test_imu_odom.cpp)
+  target_include_directories(test_imu_odom PRIVATE include)
+endif()
 
 ament_package()

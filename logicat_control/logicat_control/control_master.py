@@ -253,7 +253,9 @@ class ControlMaster(Node):
         traj = JointTrajectory(joint_names=list(req.joint_names))
         for k, (q, t) in enumerate(zip(req.points, req.times)):
             pt = JointTrajectoryPoint(positions=[float(v) for v in q], time_from_start=duration(t))
-            if req.velocities is not None and k == len(req.points) - 1:
+            if req.velocities is not None and req.velocities and isinstance(req.velocities[0], (list, tuple)):
+                pt.velocities = [float(v) for v in req.velocities[k]]   # one list per point
+            elif req.velocities is not None and k == len(req.points) - 1:
                 pt.velocities = [float(v) for v in req.velocities]
             traj.points.append(pt)
         fut = self.traj_clients[req.controller].send_goal_async(FollowJointTrajectory.Goal(trajectory=traj))

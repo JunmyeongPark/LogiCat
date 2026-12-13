@@ -49,6 +49,18 @@ void ArmMotion::to_pose(const std::string & name, Done done, double joint1)
     });
 }
 
+void ArmMotion::grip(bool open, Done done)
+{
+  ArmGoal g;
+  g.mode = ArmGoal::GRIP;
+  g.grip_open = open;
+  send(g, [done](const ArmStatus & s) {
+      const bool ok = s.state == ArmStatus::SUCCEEDED;
+      done(ok, ok ? "" : s.state == ArmStatus::CANCELED ? "canceled by control" :
+      (s.fault.code + " " + s.fault.detail));
+    });
+}
+
 void ArmMotion::pick(ArmGoal g, StatusDone done)
 {
   g.mode = ArmGoal::PICK;

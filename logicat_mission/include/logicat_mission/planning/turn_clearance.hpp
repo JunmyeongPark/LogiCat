@@ -39,6 +39,15 @@ struct TurnClearanceParams
   double drop_ahead{0.16};      // place.floor_x: put-down point ahead of base_link after turning around
   double retreat{0.20};         // path_tracker.retreat_distance: backed up after the put-down (X2, X5)
   double step{0.02};            // m between checked poses
+  // put_down_last: backing up is tried before putting the held object down (user 2026-12-13: the put-down is the
+  // last resort, not the first answer to a blocked turn)
+  bool put_down_last{false};
+  // count_target: the target straight ahead counts too (it is not skipped as "the robot drives at it"): close to it,
+  // the robot backs away before any turn (user 2026-12-13: back up, turn, then forward; never turn beside an object)
+  bool count_target{false};
+  // straight_if_shorter: out of the rotate padding, back straight when that is shorter than backing along the way it
+  // came (user 2026-12-13: 0.43 m back along the path after a bin tag look, too much)
+  bool straight_if_shorter{false};
 };
 
 struct ClearanceObject

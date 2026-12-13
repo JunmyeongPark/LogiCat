@@ -41,8 +41,13 @@ public:
   void observe(double joint1, Done done) {to_pose("observe", std::move(done), joint1);}
   // Bin-look pose with joint1 replaced: the camera looks farther ahead to read the bin AprilTags (search).
   void look_for_bins(double joint1, Done done) {to_pose("bin_look", std::move(done), joint1);}
+  // Same poses at control's slow speed (arm.slow_speed, POSE "<name>_slow"): the search sweep detects while turning.
+  void observe_slow(double joint1, Done done) {to_pose("observe_slow", std::move(done), joint1);}
+  void look_for_bins_slow(double joint1, Done done) {to_pose("bin_look_slow", std::move(done), joint1);}
   // Pick / place / floor put-down by control. `done` gets the final ArmStatus (SUCCEEDED, FAILED + fault, CANCELED).
   void pick(ArmGoal g, StatusDone done);
+  // ArmGoal GRIP: open (true) or close the gripper only
+  void grip(bool open, Done done);
   void place(ArmGoal g, StatusDone done);
   void cancel();
 

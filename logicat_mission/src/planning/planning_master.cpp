@@ -84,16 +84,57 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   limits.frontier_goals = limit("limits.frontier_goals", limits.frontier_goals);
   limits.blocked_replans = limit("limits.blocked_replans", limits.blocked_replans);
   limits.swaps = limit("limits.swaps", limits.swaps);
+  limits.back_further = limit("limits.back_further", limits.back_further);
   limits.frontier_skips = limit("limits.frontier_skips", limits.frontier_skips);
   limits.bin_view_tries = limit("limits.bin_view_tries", limits.bin_view_tries);
   limits.bin_view_retries = limit("limits.bin_view_retries", limits.bin_view_retries);
   limits.place_retries = limit("limits.place_retries", limits.place_retries);
   limits.scan_at_stops = declare_parameter("search.scan_at_stops", false);
   limits.scan_at_start = declare_parameter("search.scan_at_start", false);
+  limits.scan_at_frontiers = declare_parameter("search.scan_at_frontiers", false);
   arm_travel_tolerance_ = declare_parameter("arm.travel_tolerance", arm_travel_tolerance_);
   // Bin-front views (reading the tags) end like an approach: slow last part, 2 cm / 0.05 rad (issue #28). Off: the
   // normal end (heading within 0.25 rad), the tag may sit at the image edge.
   precise_bin_view_ = declare_parameter("path_tracker.precise_bin_view", precise_bin_view_);
+  // In front of a bin only the one tag look, also on the S17 retry (its full scan swings the arm +-60 deg right at the
+  // bin: 2026-12-12 a bin got pushed); other spots come from target_planner.bin_view_angles instead
+  bin_front_tag_only_ = declare_parameter("search.bin_front_tag_only", bin_front_tag_only_);
+  two_step_approach_ = declare_parameter("path_tracker.two_step_approach", two_step_approach_);
+  target_lidar_ignore_ = declare_parameter("grid.target_lidar_ignore", target_lidar_ignore_);
+  show_ignored_ = declare_parameter("grid.show_ignored", show_ignored_);   // target padding in cyan (RViz)
+  pick_on_sight_ = has_parameter("search.pick_on_sight") ? get_parameter("search.pick_on_sight").as_bool() :
+    declare_parameter("search.pick_on_sight", pick_on_sight_);
+  bin_lidar_fit_ = declare_parameter("target_planner.bin_lidar_fit", bin_lidar_fit_);
+  bin_half_depth_ = declare_parameter("target_planner.bin_half_depth", bin_half_depth_);
+  blob_look_ = declare_parameter("search.lidar_blob_look", blob_look_);
+  blob_max_size_ = declare_parameter("search.lidar_blob_max_size", blob_max_size_);
+  pick_correct_max_ = static_cast<int>(declare_parameter("pick.correct_in_place", static_cast<int64_t>(pick_correct_max_)));
+  pick_correct_max_offset_ = declare_parameter("pick.correct_max_offset", pick_correct_max_offset_);
+  pick_correct_back_ = declare_parameter("pick.correct_back", pick_correct_back_);
+  pick_after_correct_ = declare_parameter("pick.pick_after_correct", pick_after_correct_);
+  pick_blind_back_ = declare_parameter("pick.blind_back", pick_blind_back_);
+  detect_timeout_ = declare_parameter("perception.detect_timeout", detect_timeout_);
+  target_keepout_ = declare_parameter("path_planner.target_keepout", target_keepout_);
+  place_back_out_extra_ = declare_parameter("place.back_out_extra", place_back_out_extra_);
+  edge_check_range_ = declare_parameter("search.edge_check_range", edge_check_range_);
+  drive_relook_on_ = declare_parameter("search.drive_relook", drive_relook_on_);
+  drive_relook_cooldown_ = declare_parameter("search.drive_relook_cooldown", drive_relook_cooldown_);
+  edge_empty_radius_ = declare_parameter("search.edge_empty_radius", edge_empty_radius_);
+  edge_forget_radius_ = declare_parameter("search.edge_forget_radius", edge_forget_radius_);
+  edge_need_view_ = declare_parameter("search.edge_need_view", edge_need_view_);
+  edge_view_margin_ = declare_parameter("search.edge_view_margin", edge_view_margin_);
+  edge_view_range_ = declare_parameter("search.edge_view_range", edge_view_range_);
+  blob_forget_radius_ = declare_parameter("search.lidar_blob_forget_radius", blob_forget_radius_);
+  home_precise_ = declare_parameter("target_planner.home_precise", home_precise_);
+  frontier_precise_ = declare_parameter("target_planner.frontier_precise", frontier_precise_);
+  open_for_travel_ = declare_parameter("grip.open_for_travel", open_for_travel_);
+  open_for_travel_from_ = declare_parameter("grip.open_for_travel_below", open_for_travel_from_);
+  carry_seen_only_ = declare_parameter("grid.carry_seen_only", carry_seen_only_);
+  carry_seen_margin_ = declare_parameter("grid.carry_seen_margin", carry_seen_margin_);
+  carry_seen_fallback_ = declare_parameter("grid.carry_seen_fallback", carry_seen_fallback_);
+  mark_driven_ = declare_parameter("grid.mark_driven", mark_driven_);
+  carry_driven_fallback_ = declare_parameter("grid.carry_driven_fallback", carry_driven_fallback_);
+
   auto & to = timeouts_;
   to.search = declare_parameter("timeouts.search", to.search);
   to.plan = declare_parameter("timeouts.plan", to.plan);
@@ -117,6 +158,10 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   gp.drive_padding = declare_parameter("grid.drive_padding", gp.drive_padding);
   gp.rotate_padding = declare_parameter("grid.rotate_padding", gp.rotate_padding);
   gp.clear_passes = static_cast<int>(declare_parameter("grid.clear_passes", static_cast<int64_t>(gp.clear_passes)));
+  gp.persist_hits = static_cast<int>(declare_parameter("grid.lidar_persist_hits", static_cast<int64_t>(gp.persist_hits)));
+  gp.persist_range = declare_parameter("grid.lidar_persist_range", gp.persist_range);
+  gp.persist_clear_passes = static_cast<int>(declare_parameter("grid.lidar_persist_clear_passes",
+    static_cast<int64_t>(gp.persist_clear_passes)));
   gp.scan_max_range = declare_parameter("grid.scan_max_range", gp.scan_max_range);
   grid_.set_params(gp);   // object_radius below, once target_planner has declared it
   RCLCPP_INFO(get_logger(), "grid %.3f m, drive padding %.3f m, rotate padding %.3f m (measure them), LiDAR cells "
@@ -163,9 +208,37 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
                false);
       });
   }
+  {
+    const double min_area = declare_parameter("search.skip_seen_min_area", 0.0);
+    const double cam_ahead = declare_parameter("search.skip_seen_camera_ahead", 0.10);
+    if (min_area > 0.0) {
+      search_->set_step_filter([this, cam_ahead](double j1, bool high) {
+          const auto r = robot_->pose();
+          if (high && (!coverage_ || !coverage_->has_view(ViewPolygon::High))) {
+            return -1.0;   // raised look without a measured polygon: kept
+          }
+          if (!r || !coverage_ || !coverage_->has_map()) {
+            return 1.0;
+          }
+          // camera ground point: joint1 axis (0.08 m behind base_link) + cam_ahead along the arm turned by joint1
+          const double h = r->yaw + j1;
+          const double x = r->x - 0.08 * std::cos(r->yaw) + cam_ahead * std::cos(h);
+          const double y = r->y - 0.08 * std::sin(r->yaw) + cam_ahead * std::sin(h);
+          return coverage_->unseen_in_view(x, y, h, high ? ViewPolygon::High : ViewPolygon::Observe);
+        }, min_area);
+    }
+  }
+  search_->set_high_view(coverage_->has_view(ViewPolygon::High));
   search_->set_view_callback([this](const geometry_msgs::msg::TransformStamped & tf, ViewKind v) {
+      coverage_->clear_view();   // set again by add_view below; otherwise check_unseen would use an older view
+      if (v == ViewKind::High) {
+        coverage_->add_view(tf, ViewPolygon::High);
+        mark_edge_viewed();
+        return;
+      }
       if (v != ViewKind::Drive) {
         coverage_->add_view(tf, false);
+        mark_edge_viewed();
         return;
       }
       std::vector<double> joints;
@@ -184,12 +257,21 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   const double drive_rate = declare_parameter("search.drive_detect_rate", 1.0);   // Hz, 0 = off
   drive_detect_period_ = drive_rate > 0.0 ? 1.0 / drive_rate : 0.0;
   pick_ = std::make_unique<Pick>(*this, sink, *robot_, *arm_, *targets_, *this);
+  // search.map_wall_margin: sightings this close to a map wall are its foot (search and the pick check)
+  const double map_wall_margin = declare_parameter("search.map_wall_margin", 0.05);
+  if (map_wall_margin > 0.0) {
+    search_->set_map_wall_check([this, map_wall_margin](double x, double y) {
+        return grid_.map_near(x, y, map_wall_margin);
+      });
+  }
+  pick_->set_bin_zone([this](double x, double y) {return search_->in_bin_zone(x, y) || search_->at_map_wall(x, y);});
   place_ = std::make_unique<Place>(*this, sink, *robot_, *arm_, *targets_, *this);
 
   // Room to turn (turn_clearance.hpp): the footprint (coverage.footprint_*) on the map + LiDAR layers, the object ring of the
   // obstacle cloud, the put-down point and the retreat after it.
   auto & tp = turn_params_;
   turn_clearance_on_ = declare_parameter("turn_clearance.enabled", turn_clearance_on_);
+  turn_only_in_padding_ = declare_parameter("turn_clearance.only_in_padding", turn_only_in_padding_);
   tp.footprint_back = get_parameter("coverage.footprint_back").as_double();
   tp.footprint_front = get_parameter("coverage.footprint_front").as_double();
   tp.footprint_half_width = get_parameter("coverage.footprint_half_width").as_double();
@@ -201,6 +283,11 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   straight_max_length_ = declare_parameter("turn_clearance.straight_approach_max", straight_max_length_);
   tp.max_forward = declare_parameter("turn_clearance.max_forward", tp.max_forward);
   tp.max_backward = declare_parameter("turn_clearance.max_backward", tp.max_backward);
+  tp.put_down_last = declare_parameter("turn_clearance.put_down_last", tp.put_down_last);
+  tp.straight_if_shorter = declare_parameter("turn_clearance.straight_if_shorter", tp.straight_if_shorter);
+  tp.count_target = declare_parameter("turn_clearance.count_target", tp.count_target);
+  put_down_after_failures_ = static_cast<int>(declare_parameter("turn_clearance.put_down_after_failures",
+    static_cast<int64_t>(put_down_after_failures_)));
   tp.drop_ahead = get_parameter("place.floor_x").as_double();
   tp.retreat = tracker_->config().retreat_distance;
   targets_->set_approach_footprint(tp);
@@ -303,7 +390,7 @@ void PlanningMaster::drive_detect()
     drive_detect_busy_ = false;   // replaced by a search / pick request
   }
   const auto & c = sm_->context();
-  if (drive_detect_period_ <= 0.0 || drive_detect_busy_ || sm_->state() != MissionState::PATH_TRACKING ||
+  if (drive_detect_period_ <= 0.0 || drive_detect_busy_ || relooking_ || sm_->state() != MissionState::PATH_TRACKING ||
     c.task.kind == TaskKind::Retreat || tracker_->mode() != MissionState::MODE_NORMAL ||
     (now() - last_drive_detect_).seconds() < drive_detect_period_)
   {
@@ -320,6 +407,37 @@ void PlanningMaster::drive_detect()
       drive_detect_busy_ = false;
       if (r.result && !is_hardware_code(r.result->fault.code)) {
         search_->register_result(*r.result, ViewKind::Drive, !targets_->bins_confirmed());
+        const auto & c = sm_->context();
+        const uint64_t id = c.request_id;
+        // every empty-handed drive except the approach to an object (its target is cut near the end): stop and look
+        // at an object cut by the image border (user 2026-12-13 16:5x: a bottle cut on the way to a bin was passed;
+        // was frontier trips only, CHANGES 102)
+        if (drive_relook_on_ && !relooking_ && sm_->state() == MissionState::PATH_TRACKING && !c.holding &&
+          c.task.kind != TaskKind::Object && relook_request_ != id &&
+          (last_relook_.nanoseconds() == 0 || (now() - last_relook_).seconds() >= drive_relook_cooldown_))
+        {
+          if (const auto rq = search_->drive_relook(*r.result)) {
+            relooking_ = true;
+            relook_request_ = id;
+            last_relook_ = now();
+            tracker_->cancel();
+            arm_deadline(Module::Track, 60.0);
+            RCLCPP_INFO(get_logger(), "drive: object cut by the image border: stop and look again with the arm");
+            search_->start_relook(id, rq->first, rq->second, [this, id]() {
+                relooking_ = false;
+                if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_TRACKING) {
+                  return;
+                }
+                Event e;   // replan from here: what was recorded is an obstacle now (or the target, K16 / P9)
+                e.type = EventType::TrackResult;
+                e.module = Module::Track;
+                e.request_id = id;
+                e.track = TrackOutcome::PathBlocked;
+                e.detail = "looked again on the way";
+                post(e);
+              });
+          }
+        }
       }
     },
     [this](const std::string &) {drive_detect_busy_ = false;});
@@ -353,6 +471,24 @@ uint64_t PlanningMaster::detect(const Detect::Goal & g, DetectDone done, ErrorFn
 {
   const uint64_t token = ++detect_token_;
   detect_owner_ = token;
+  send_detect(token, g, done, error);
+  return token;
+}
+
+// perception.detect_timeout: a goal with no answer in this time is sent again under the same token (user 2026-12-13
+// 16:4x: one detect request never reached detect_server and the scan waited for ever)
+void PlanningMaster::send_detect(uint64_t token, const Detect::Goal & g, DetectDone done, ErrorFn error)
+{
+  if (detect_timeout_ > 0.0) {
+    after(detect_timeout_, [this, token, g, done, error]() {
+        if (token != detect_owner_) {
+          return;   // answered, cancelled or replaced
+        }
+        RCLCPP_WARN(get_logger(), "detect: no answer in %.1f s, sent again", detect_timeout_);
+        detect_call_->cancel();
+        send_detect(token, g, done, error);
+      });
+  }
   // ActionCall answers in a ROS callback: only store (defer), the module sees the result in the next tick.
   detect_call_->send(
     g,
@@ -372,7 +508,6 @@ uint64_t PlanningMaster::detect(const Detect::Goal & g, DetectDone done, ErrorFn
           }
         });
     });
-  return token;
 }
 
 void PlanningMaster::cancel_detect(uint64_t token)
@@ -435,6 +570,7 @@ void PlanningMaster::take_inputs()
     }
   }
   targets_->tick();
+  record_driven();
   update_grid();
   if (cmd_vel) {
     tracker_->on_cmd_vel(cmd_vel->first, cmd_vel->second, cmd_vel_time);
@@ -469,7 +605,57 @@ void PlanningMaster::take_inputs()
 void PlanningMaster::update_grid()
 {
   grid_.set_objects(targets_->obstacle_objects());
+  // The target itself is no obstacle to its approach, also where the LiDAR sees it (a standing bottle, 2026-12-13)
+  std::vector<std::pair<double, double>> ignore;
+  if (const auto t = targets_->active_xy()) {
+    ignore.push_back(*t);
+  }
+  grid_.set_lidar_ignore(ignore, target_lidar_ignore_);
+  grid_.set_ignored(show_ignored_ ? ignore : std::vector<std::pair<double, double>>{});
+  // ...but only on its straight approach: the way there keeps out of its drive padding (path_planner.target_keepout,
+  // m added to the drive padding; < 0 = off; user 2026-12-13 18:2x: crossed a lying carton to reach its far end)
+  if (planner_) {
+    planner_->set_keepout(target_keepout_ >= 0.0 ? targets_->active_xy() : std::nullopt,
+      grid_.drive_padding() + std::max(0.0, target_keepout_));
+  }
+  const bool driven_only = carry_driven_fallback_ && sm_->context().task.kind == TaskKind::Bin &&
+    carry_driven_id_ == sm_->context().request_id;
+  grid_.set_driven_only(driven_only);
+  if (carry_seen_active() && !driven_only) {
+    grid_.set_unseen([this](double x, double y) {return coverage_->unseen_floor(x, y);}, carry_seen_margin_);
+  } else {
+    grid_.set_unseen({}, 0.0);
+  }
   grid_.update();
+}
+
+void PlanningMaster::record_driven()
+{
+  if (!mark_driven_ || !grid_.has_map()) {
+    return;
+  }
+  const auto r = robot_->pose();
+  if (!r) {
+    return;
+  }
+  if (last_driven_ && std::hypot(r->x - last_driven_->x, r->y - last_driven_->y) < 0.02 &&
+    std::abs(std::remainder(r->yaw - last_driven_->yaw, 2.0 * M_PI)) < 0.1)
+  {
+    return;
+  }
+  last_driven_ = *r;
+  const auto & tp = turn_params_;
+  grid_.mark_driven(*r, tp.footprint_back, tp.footprint_front, tp.footprint_half_width);
+  if (coverage_ && coverage_->has_map()) {
+    coverage_->mark_footprint(*r);   // nothing lies where the robot stands
+  }
+}
+
+bool PlanningMaster::carry_seen_active() const
+{
+  const auto & c = sm_->context();
+  return carry_seen_only_ && coverage_ && coverage_->has_map() && c.task.kind == TaskKind::Bin &&
+         carry_seen_off_id_ != c.request_id;
 }
 
 bool PlanningMaster::free_at(const Pose2D & p) const
@@ -493,6 +679,7 @@ void PlanningMaster::tick()
   take_inputs();
   check_deadline();
   watch_grip();
+  watch_bin_tag();
   std::deque<Event> events;
   {
     std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -511,6 +698,53 @@ void PlanningMaster::tick()
     {
       continue;  // the straight approach goes through the footprint check instead
     }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && !e.put_down &&
+      !(e.path_found && e.footprint_ok) && e.request_id == sm_->context().request_id &&
+      sm_->state() == MissionState::PATH_PLANNING && carry_seen_active() && carry_seen_fallback_ && turn_goal_ &&
+      !carry_driven_fallback_)
+    {
+      carry_seen_off_id_ = e.request_id;   // over explored floor only failed: the whole floor for this request
+      RCLCPP_WARN(get_logger(), "carry: no path over explored floor only (%s): plan again over all of it",
+        e.path_found ? "footprint" : "no path");
+      update_grid();
+      planner_->start(e.request_id, *turn_goal_, true);
+      arm_deadline(Module::Plan, timeouts_.plan);
+      continue;
+    }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && !e.put_down &&
+      !(e.path_found && e.footprint_ok) && e.request_id == sm_->context().request_id &&
+      sm_->state() == MissionState::PATH_PLANNING && carry_driven_fallback_ && mark_driven_ &&
+      sm_->context().task.kind == TaskKind::Bin && carry_driven_id_ != e.request_id && turn_goal_)
+    {
+      carry_driven_id_ = e.request_id;   // explored floor failed: the way it already drove, for this request
+      RCLCPP_WARN(get_logger(), "carry: no path over explored floor (%s): plan again on the way it already drove",
+        e.path_found ? "footprint" : "no path");
+      update_grid();
+      planner_->start(e.request_id, *turn_goal_, true);
+      arm_deadline(Module::Plan, timeouts_.plan);
+      continue;
+    }
+    if (e.type == EventType::PickResult && e.module == Module::Pick && e.stage == CheckStage::Check &&
+      e.reason == CheckReason::NotInReach && e.request_id == sm_->context().request_id &&
+      sm_->state() == MissionState::PICK && correct_in_place(e.request_id))
+    {
+      continue;   // turning / driving to the reach point, then the pick check again
+    }
+    if (e.type == EventType::PickResult && e.module == Module::Pick && e.stage == CheckStage::Execute &&
+      !e.success && (e.fault.code == FaultCode::F20_CANNOT_GRASP || e.fault.code == FaultCode::F21_GRASP_MISSED) &&
+      e.request_id == sm_->context().request_id && sm_->state() == MissionState::PICK && pick_->last_was_blind() &&
+      recheck_after_blind(e.request_id))
+    {
+      continue;   // backing off, then the pick check again with the depth camera
+    }
+    if (e.type == EventType::PlanResult && e.module == Module::Plan && !e.put_down &&
+      e.request_id == sm_->context().request_id && sm_->context().holding)
+    {
+      carry_plan_failures_ = (e.path_found && e.footprint_ok) ? 0 : carry_plan_failures_ + 1;
+    }
+    if (!sm_->context().holding) {
+      carry_plan_failures_ = 0;
+    }
     if (auto t = sm_->handle(e)) {
       apply(*t);
     } else if (e.module != Module::None && e.request_id == sm_->context().request_id) {
@@ -523,6 +757,9 @@ void PlanningMaster::tick()
   publish_lists(false);
   if ((now() - last_publish_).seconds() >= 1.0) {   // coverage and planning grid views, 1 Hz
     last_publish_ = now();
+    look_at_lidar_blobs();
+    check_edge_candidates();
+    fit_bins_to_lidar();
     if (coverage_->has_map()) {
       auto m = coverage_->coverage_msg();
       m.header.stamp = now();
@@ -576,9 +813,26 @@ void PlanningMaster::enter(const Transition & t)
     case MissionState::SEARCH:
       // Bin tags are read on every scan until all materials are known (route phase).
       // K1: a few angles in front; in front of a bin (bin check): one look for its tag; else the full scan
-      search_->start(id, c.search_bins || !targets_->bins_confirmed(),
-        t.row == "K1" ? ScanMode::Narrow :
-        c.task.target_id >= kBinCheck && t.row == "K4" && !c.bin_view_wide ? ScanMode::TagOnly : ScanMode::Full);
+    {
+      const auto mode = t.row == "K1" ? ScanMode::Narrow :
+        c.task.target_id >= kBinCheck && t.row == "K4" && (!c.bin_view_wide || bin_front_tag_only_) ?
+        ScanMode::TagOnly : ScanMode::Full;
+      double joint1 = 0.0;   // a bin beside the robot (side stop): turn the arm to it, not the base
+      if (mode == ScanMode::TagOnly) {
+        if (const auto r = robot_->pose()) {
+          if (const auto a = targets_->bin_look_joint1(c.task.target_id - kBinCheck, *r)) {
+            joint1 = *a;
+            RCLCPP_INFO(get_logger(), "bin %d tag look: arm joint1 %.0f deg to the bin", c.task.target_id - kBinCheck,
+              joint1 * 180.0 / M_PI);
+          }
+        }
+      }
+      // A frontier scan looks for bins only while a tag is unread: search_bins stays set from the bin fronts and added
+      // three bin-look steps to every frontier scan (2026-12-13)
+      const bool frontier = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id < 0;
+      const bool bins = !targets_->bins_confirmed() || (c.search_bins && !frontier);
+      search_->start(id, bins, mode, joint1);
+    }
       arm_deadline(Module::Search, timeouts_.search);
       break;
 
@@ -599,7 +853,12 @@ void PlanningMaster::enter(const Transition & t)
         }
         c.task.goal = *goal;   // as chosen (frontier visited / unreachable records); the plan may go to a moved goal
         Pose2D plan_goal = *goal;
-        if (turn_clearance_on_ && (c.task.kind == TaskKind::SearchViewpoint || c.task.kind == TaskKind::Home)) {
+        // With the arm turned to the bin (aim_arm_at_bins) a bin-front stop has no heading to reach: no turn there
+        const bool aimed_bin_look = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id >= kBinCheck &&
+          targets_->aim_arm_at_bins();
+        if (turn_clearance_on_ && !aimed_bin_look &&
+          (c.task.kind == TaskKind::SearchViewpoint || c.task.kind == TaskKind::Home))
+        {
           // Room to turn at the goal: the robot turns to the goal heading on arrival (2026-12-07). Bin fronts move
           // backward only (closer, the tag falls out of view; docs/sm-scenario-random.md finding 2).
           auto p = turn_params_;
@@ -619,14 +878,31 @@ void PlanningMaster::enter(const Transition & t)
               "and no move along its heading clears it: plan anyway (the turn there may sweep it)");
           }
         }
+        turn_goal_ = plan_goal;
         auto plan = [this, id, g = plan_goal]() {
             if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
               return;
             }
             const auto & task = sm_->context().task;
-            const bool bin_front = task.kind == TaskKind::SearchViewpoint && task.target_id >= kBinCheck;
+            // bin-front waypoints: straight in only when the robot itself has to face the bin (no aim_arm_at_bins:
+            // with the arm turned to it, any way there will do, user 2026-12-13)
+            const bool bin_front = task.kind == TaskKind::SearchViewpoint && task.target_id >= kBinCheck &&
+              !targets_->aim_arm_at_bins();
             // straight in at the end: objects, bins and the bin-front waypoints (they stand inside the bin's padding)
-            planner_->start(id, g, task.kind == TaskKind::Object || task.kind == TaskKind::Bin || bin_front);
+            // home_precise: the way back to the start ends with the precise approach too (user 2026-12-13: NORMAL's
+            // 0.25 m goal tolerance stopped it 0.30 m short of the start)
+            const bool straight = task.kind == TaskKind::Object || task.kind == TaskKind::Bin || bin_front ||
+              (task.kind == TaskKind::Home && home_precise_);
+            if (task.kind == TaskKind::Object) {
+              // lying object along its long axis: the candidate path farthest from obstacles (goal_candidates)
+              auto goals = targets_->goal_candidates(task);
+              if (goals.size() > 1) {
+                planner_->start_best(id, goals, straight);
+                arm_deadline(Module::Plan, timeouts_.plan);
+                return;
+              }
+            }
+            planner_->start(id, g, straight);
             arm_deadline(Module::Plan, timeouts_.plan);
           };
         auto unstick_then_plan = [this, id, plan]() {
@@ -642,9 +918,79 @@ void PlanningMaster::enter(const Transition & t)
           };
         replan_ = plan;
         arm_to_travel_pose(id, [this, id, unstick_then_plan]() {
+            // P11: every approach direction failed from here: back out further along the way in, then plan again.
+            if (sm_->context().back_further) {
+              sm_->context().back_further = false;
+              const auto back = reverse_further();
+              if (!back.empty()) {
+                report_action("back_further", false, "no path from here: back out further along the way in (%zu poses) "
+                  "and plan again", back.size());
+                arm_deadline(Module::Plan, timeouts_.clear_move);
+                tracker_->follow_reverse(to_path(back), [this, id, unstick_then_plan](bool ok, const std::string & why) {
+                    if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+                      return;
+                    }
+                    if (!ok) {
+                      RCLCPP_WARN(get_logger(), "back out further along the way in: %s", why.c_str());
+                    }
+                    make_room_to_turn(id, unstick_then_plan);
+                  });
+                return;
+              }
+              if (const double d = straight_back_further(); d > 0.0) {
+                report_action("back_further", false, "no path from here and no way in to follow: back up %.2f m and "
+                  "plan again", d);
+                arm_deadline(Module::Plan, timeouts_.clear_move);
+                tracker_->drive_straight(-d, [this, id, unstick_then_plan](bool ok, const std::string & why) {
+                    if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+                      return;
+                    }
+                    if (!ok) {
+                      RCLCPP_WARN(get_logger(), "back up further: %s", why.c_str());
+                    }
+                    make_room_to_turn(id, unstick_then_plan);
+                  });
+                return;
+              }
+              report_action("back_further", true, "no path from here and no room to back up: plan again from here");
+            }
+            // Just placed at a bin: straight back out first (place.back_out_extra), no turn at the bin
+            if (pending_bin_back_ > 0.01) {
+              const double d = pending_bin_back_;
+              pending_bin_back_ = 0.0;
+              report_action("bin_back_out", false, "placed: straight back %.2f m from the bin, then turn", d);
+              arm_deadline(Module::Plan, timeouts_.clear_move);
+              tracker_->drive_straight(-d, [this, id, unstick_then_plan](bool ok, const std::string & why) {
+                  if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+                    return;
+                  }
+                  if (!ok) {
+                    RCLCPP_WARN(get_logger(), "back out from the bin: %s", why.c_str());
+                  }
+                  make_room_to_turn(id, unstick_then_plan);
+                });
+              return;
+            }
             // Inside the rotate padding: back out along the path it came by (REVERSE, Pure Pursuit) until it can turn on
             // the spot, then turn (user 2026-12-11). No such path: straight back as before.
-            if (const auto back = reverse_to_rotate_free()) {
+            auto back = reverse_to_rotate_free();
+            if (back && turn_params_.straight_if_shorter) {
+              double along = 0.0;
+              if (const auto r = robot_->pose()) {
+                Pose2D prev = *r;
+                for (const auto & q : *back) {
+                  along += std::hypot(q.x - prev.x, q.y - prev.y);
+                  prev = q;
+                }
+              }
+              const double straight = rotate_back_out();
+              if (straight > 0.0 && straight < along) {
+                RCLCPP_INFO(get_logger(), "out of the rotate padding: straight back %.2f m instead of %.2f m along the way "
+                  "it came", straight, along);
+                back.reset();   // the straight back-up below
+              }
+            }
+            if (back) {
               nav_msgs::msg::Path path;
               path.header.frame_id = planner_->path().header.frame_id;
               path.header.stamp = now();
@@ -694,10 +1040,17 @@ void PlanningMaster::enter(const Transition & t)
         tracker_->start_retreat(id);
         arm_deadline(Module::Track, timeouts_.retreat);
       } else {
-        const bool bin_view = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id >= kBinCheck;
+        const bool bin_view = c.task.kind == TaskKind::SearchViewpoint && c.task.target_id >= kBinCheck &&
+          !targets_->aim_arm_at_bins();   // aimed arm: a plain stop, no heading checked at the end
         // bin-front waypoints too: they stand inside the bin's padding (the tracker's re-check leaves the APPROACH
         // end out), 2026-12-11
-        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin || bin_view;
+        // home_precise: precise end (0.02 m, last heading) on the way back to the start too (07:49 it stopped 0.19 m short
+        // with NORMAL's 0.25 m tolerance; the planner flag alone did not set it)
+        // frontier_precise: frontier goals too (user 2026-12-13 16:3x: drive to the end of the path, then scan; NORMAL's
+        // 0.25 m tolerance ended a 0.45 m path after 1.7 s)
+        const bool approach = c.task.kind == TaskKind::Object || c.task.kind == TaskKind::Bin || bin_view ||
+          (c.task.kind == TaskKind::Home && home_precise_) ||
+          (c.task.kind == TaskKind::SearchViewpoint && c.task.target_id < 0 && frontier_precise_);
         if (c.task.kind == TaskKind::Object) {
           targets_->set_active_object(c.task.target_id);
           update_grid();   // the camera layer leaves the target out from now on
@@ -719,7 +1072,23 @@ void PlanningMaster::enter(const Transition & t)
             came_in_.push_back(Pose2D{a.x, a.y, yaw});
           }
         }
-        tracker_->start(id, planner_->path(), len, approach);
+        // Two-step approach to an object (user 2026-12-13): Pure Pursuit does not end exactly on the approach line
+        // (the long axis of a lying object). Follow the path to the start of the straight part with the heading
+        // checked, then drive the rest STRAIGHT, then PICK.
+        const auto & full = planner_->path();
+        const size_t sf = planner_->straight_from();
+        // Lying objects only (user 2026-12-13): a standing one has no long axis, one path to reach_x will do.
+        const auto obj = c.task.kind == TaskKind::Object ? targets_->object(c.task.target_id) : std::nullopt;
+        const bool lying = obj && obj->posture == FloorObject::POSTURE_LYING;
+        if (two_step_approach_ && lying && sf + 1 < full.poses.size()) {
+          nav_msgs::msg::Path head = full;
+          head.poses.resize(sf + 1);
+          const auto & a = full.poses[sf].pose.position;
+          const auto & b = full.poses.back().pose.position;
+          tracker_->start(id, head, len, true, std::hypot(b.x - a.x, b.y - a.y));
+        } else {
+          tracker_->start(id, full, len, approach);
+        }
         arm_deadline(Module::Track,
           std::max(timeouts_.track_min, timeouts_.track_factor * len / timeouts_.track_speed));
       }
@@ -740,6 +1109,9 @@ void PlanningMaster::enter(const Transition & t)
         // plan (rotate_back_out), so turns happen only outside the rotate padding.
         const auto rp = robot_->pose();
         const double in = rp ? targets_->bin_drive_in(*rp, c.task.target_id) : 0.0;
+        if (place_back_out_extra_ >= 0.0) {
+          pending_bin_back_ = std::max(in, 0.0) + place_back_out_extra_;
+        }
         const auto do_place = [this, id, bin = c.task.target_id]() {
             if (sm_->context().request_id != id || sm_->state() != MissionState::PLACE) {
               return;
@@ -789,9 +1161,27 @@ void PlanningMaster::enter(const Transition & t)
 
 // ---- arm in its travel pose before the base moves (issue #29) ----------------------------------------------------
 
-void PlanningMaster::arm_to_travel_pose(uint64_t id, std::function<void()> next)
+void PlanningMaster::arm_to_travel_pose(uint64_t id, std::function<void()> next_in)
 {
   const bool holding = sm_->context().holding;
+  // grip.open_for_travel (user 2026-12-13): not holding -> the gripper fully open before the base moves, so it does
+  // not drive with closed jaws (it grabbed things on the way). Once per open: skipped while it reads open.
+  auto next = next_in;
+  const auto g = robot_->gripper();
+  if (open_for_travel_ && !holding && (!g || *g < open_for_travel_from_)) {
+    next = [this, id, next_in]() {
+        report_action("open_for_travel", false, "gripper not open: open it before driving");
+        arm_->grip(true, [this, id, next_in](bool ok, const std::string & why) {
+            if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+              return;
+            }
+            if (!ok) {
+              RCLCPP_WARN(get_logger(), "gripper open before driving failed (%s): drive anyway", why.c_str());
+            }
+            next_in();
+          });
+      };
+  }
   const auto & want = holding ? arm_->carry_pose() : arm_->drive_pose();
   static const char * const names[] = {"joint1", "joint2", "joint3", "joint4"};
   double off = 0.0;
@@ -833,6 +1223,14 @@ void PlanningMaster::arm_to_travel_pose(uint64_t id, std::function<void()> next)
 
 // ---- room to turn (turn_clearance.hpp, docs/mission-flow.md) ---------------------------------------------------
 
+bool PlanningMaster::may_put_down_now() const
+{
+  // turn_clearance.put_down_after_failures (0 = no limit): carrying, the put-down is allowed only after that many plans
+  // in a row to the bin found no path (user 2026-12-13)
+  return sm_->may_put_down_to_turn() &&
+         (put_down_after_failures_ <= 0 || carry_plan_failures_ >= put_down_after_failures_);
+}
+
 void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
 {
   const auto r = robot_->pose();
@@ -843,7 +1241,7 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
   const auto & c = sm_->context();
   const auto free = [this](const Pose2D & p) {return free_at(p);};
   auto tc = turn_clearance(*r, targets_->floor_objects(), c.task.kind == TaskKind::Object ? c.task.target_id : -1,
-    sm_->may_put_down_to_turn(), free, turn_params_);
+    may_put_down_now(), free, turn_params_);
   if ((tc.move == ClearMove::Forward || tc.move == ClearMove::Backward) && clear_failed_at_ &&
     std::hypot(r->x - clear_failed_at_->x, r->y - clear_failed_at_->y) < 0.02 &&
     std::abs(std::remainder(r->yaw - clear_failed_at_->yaw, 2.0 * M_PI)) < 0.05)
@@ -852,6 +1250,16 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
   }
   const std::string what = "object " + std::to_string(tc.object_id) + " lies " +
     std::to_string(tc.object_distance).substr(0, 4) + " m away, within the turning circle";
+  // turn_clearance.only_in_padding: move straight only when the robot stands in the rotate padding (the planned path
+  // and the turn at its start keep to the paddings otherwise; user 2026-12-13 16:5x: it backed up 0.06-0.13 m before
+  // every plan with object 2 at 0.31 m, outside the 0.28 m rotate padding)
+  if ((tc.move == ClearMove::Forward || tc.move == ClearMove::Backward) && turn_only_in_padding_ && grid_.has_map() &&
+    grid_.rotate_free(r->x, r->y))
+  {
+    RCLCPP_INFO(get_logger(), "%s, but outside its rotate padding: plan from here", what.c_str());
+    next();
+    return;
+  }
   switch (tc.move) {
     case ClearMove::None:
       next();
@@ -899,7 +1307,7 @@ void PlanningMaster::make_room_to_turn(uint64_t id, std::function<void()> next)
 double PlanningMaster::rotate_back_out() const
 {
   const auto r = robot_->pose();
-  if (!r || !grid_.has_map() || grid_.rotate_free(r->x, r->y)) {
+  if (!r || !grid_.has_map() || turn_free_at(*r)) {
     return 0.0;
   }
   const auto & tp = turn_params_;
@@ -913,7 +1321,7 @@ double PlanningMaster::rotate_back_out() const
       return 0.0;
     }
     escaping = false;
-    if (grid_.rotate_free(q.x, q.y)) {
+    if (turn_free_at(q)) {
       return d;
     }
   }
@@ -923,10 +1331,52 @@ double PlanningMaster::rotate_back_out() const
 // The path driven last (came_in_), backward from the pose nearest the robot, up to the first pose outside the rotate
 // padding (it can turn on the spot there), at most turn_clearance.max_backward long. Poses overlapping the map are
 // passed only at the start. Nothing when the robot is not on that path (within 0.15 m) or no such pose is in reach.
+bool PlanningMaster::can_turn_here(const Pose2D & at) const
+{
+  if (!turn_goal_ || !grid_.has_map() || targets_->near_side_stop(at, 0.45)) {
+    return false;   // in a bin pocket (side stop): never turn there on the footprint check, back out the lane
+  }
+  const auto r = plan_astar(grid_, at, *turn_goal_, planner_->config().astar);
+  if (!r.found || r.poses.size() < 2) {
+    return false;   // no path from here: the old rule (back out of the rotate padding)
+  }
+  // heading the path leaves in: toward its pose turn_look m out (the tracker turns there first)
+  constexpr double turn_look = 0.15;
+  const Pose2D * ahead = &r.poses.back();
+  for (const auto & q : r.poses) {
+    if (std::hypot(q.x - at.x, q.y - at.y) >= turn_look) {
+      ahead = &q;
+      break;
+    }
+  }
+  const double dx = ahead->x - at.x;
+  const double dy = ahead->y - at.y;
+  if (std::hypot(dx, dy) < 1e-3) {
+    return false;
+  }
+  const double turn = std::remainder(std::atan2(dy, dx) - at.yaw, 2.0 * M_PI);
+  const auto objects = targets_->floor_objects();
+  const auto & c = sm_->context();
+  const int32_t skip = c.task.kind == TaskKind::Object ? c.task.target_id : c.held_object_id;
+  const int n = std::max(1, static_cast<int>(std::ceil(std::abs(turn) / (5.0 * M_PI / 180.0))));
+  for (int i = 1; i <= n; ++i) {
+    const Pose2D q{at.x, at.y, at.yaw + turn * i / n};
+    if (!free_at(q)) {
+      return false;
+    }
+    for (const auto & o : objects) {
+      if (o.id != skip && footprint_touches(q, o, turn_params_)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 std::optional<std::vector<Pose2D>> PlanningMaster::reverse_to_rotate_free() const
 {
   const auto r = robot_->pose();
-  if (!r || came_in_.size() < 2 || !grid_.has_map() || grid_.rotate_free(r->x, r->y)) {
+  if (!r || came_in_.size() < 2 || !grid_.has_map() || turn_free_at(*r)) {
     return std::nullopt;
   }
   size_t near = 0;
@@ -960,11 +1410,99 @@ std::optional<std::vector<Pose2D>> PlanningMaster::reverse_to_rotate_free() cons
     }
     out.push_back(q);
     prev = q;
-    if (!escaping && grid_.rotate_free(q.x, q.y)) {
+    if (!escaping && turn_free_at(q)) {
       return out;
     }
   }
   return std::nullopt;
+}
+
+// P11: the path driven last (came_in_), backward from the pose nearest the robot, up to its start or
+// turn_clearance.max_backward long, whichever comes first (not only until it can turn: every path from where
+// reverse_to_rotate_free stopped failed). Poses overlapping the map are passed only at the start; it stops before the
+// first one after that. Empty when the robot is not on that path (within 0.15 m).
+std::vector<Pose2D> PlanningMaster::reverse_further() const
+{
+  std::vector<Pose2D> out;
+  const auto r = robot_->pose();
+  if (!r || came_in_.size() < 2 || !grid_.has_map()) {
+    return out;
+  }
+  size_t near = 0;
+  double best = std::numeric_limits<double>::max();
+  for (size_t i = 0; i < came_in_.size(); ++i) {
+    const double d = std::hypot(came_in_[i].x - r->x, came_in_[i].y - r->y);
+    if (d < best) {
+      best = d;
+      near = i;
+    }
+  }
+  if (best > 0.15 || near == 0) {
+    return out;
+  }
+  bool escaping = !free_at(*r);
+  double length = 0.0;
+  Pose2D prev = *r;
+  for (size_t i = near; i-- > 0;) {
+    const Pose2D & q = came_in_[i];
+    length += std::hypot(q.x - prev.x, q.y - prev.y);
+    if (length > turn_params_.max_backward + 1e-9) {
+      break;
+    }
+    if (!free_at(q)) {
+      if (!escaping) {
+        break;
+      }
+    } else {
+      escaping = false;
+    }
+    out.push_back(q);
+    prev = q;
+  }
+  if (escaping) {   // never got out of the overlap: backing along it does not help
+    out.clear();
+  }
+  return out;
+}
+
+nav_msgs::msg::Path PlanningMaster::to_path(const std::vector<Pose2D> & poses)
+{
+  nav_msgs::msg::Path path;
+  path.header.frame_id = robot_->map_frame();
+  path.header.stamp = now();
+  for (const auto & q : poses) {
+    geometry_msgs::msg::PoseStamped ps;
+    ps.header = path.header;
+    ps.pose.position.x = q.x;
+    ps.pose.position.y = q.y;
+    ps.pose.orientation = quaternion_from_yaw(q.yaw);
+    path.poses.push_back(ps);
+  }
+  return path;
+}
+
+// P11 without a way in to follow: straight back, as far as the footprint stays free, at most max_backward.
+double PlanningMaster::straight_back_further() const
+{
+  const auto r = robot_->pose();
+  if (!r || !grid_.has_map()) {
+    return 0.0;
+  }
+  const auto & tp = turn_params_;
+  bool escaping = !free_at(*r);
+  double last = 0.0;
+  for (double d = tp.step; d <= tp.max_backward + 1e-9; d += tp.step) {
+    const Pose2D q{r->x - d * std::cos(r->yaw), r->y - d * std::sin(r->yaw), r->yaw};
+    if (!free_at(q)) {
+      if (escaping) {
+        continue;
+      }
+      break;
+    }
+    escaping = false;
+    last = d;
+  }
+  return last;
 }
 
 bool PlanningMaster::room_to_turn_on_map(uint64_t id)
@@ -1179,6 +1717,263 @@ void PlanningMaster::watch_grip()
     Event e;
     e.type = EventType::GripLost;
     post(e);
+  }
+}
+
+void PlanningMaster::watch_bin_tag()
+{
+  const auto & c = sm_->context();
+  if (pick_on_sight_ && sm_->state() == MissionState::PATH_TRACKING && c.task.kind == TaskKind::SearchViewpoint &&
+    c.task.target_id < 0 && bin_seen_sent_ != c.request_id && !c.holding && targets_->has_pickable_object())
+  {
+    bin_seen_sent_ = c.request_id;
+    RCLCPP_INFO(get_logger(), "object recorded on the way to a frontier: stop and pick it");
+    Event e;
+    e.type = EventType::TrackResult;
+    e.module = Module::Track;
+    e.request_id = c.request_id;
+    e.track = TrackOutcome::TargetSeen;
+    post(e);
+    return;
+  }
+  if (sm_->state() != MissionState::PATH_TRACKING || c.task.kind != TaskKind::SearchViewpoint ||
+    c.task.target_id < kBinCheck || bin_seen_sent_ == c.request_id ||
+    !targets_->bin_material_known(c.task.target_id - kBinCheck))
+  {
+    return;
+  }
+  bin_seen_sent_ = c.request_id;
+  RCLCPP_INFO(get_logger(), "bin %d: tag read on the way to its front, stop there", c.task.target_id - kBinCheck);
+  Event e;
+  e.type = EventType::TrackResult;
+  e.module = Module::Track;
+  e.request_id = c.request_id;
+  e.track = TrackOutcome::TargetSeen;
+  post(e);
+}
+
+bool PlanningMaster::correct_in_place(uint64_t id)
+{
+  const int32_t obj = sm_->context().task.target_id;
+  if (pick_correct_max_ <= 0 || pick_corrections_[obj] >= pick_correct_max_) {
+    return false;
+  }
+  if (has_parameter("target_planner.reach_x")) {
+    pick_reach_x_ = get_parameter("target_planner.reach_x").as_double();
+  }
+  const auto [bx, by] = pick_->last_offset();
+  const double r = std::hypot(bx, by);
+  if (std::hypot(bx - pick_reach_x_, by) > pick_correct_max_offset_ || r < 0.05) {
+    return false;
+  }
+  ++pick_corrections_[obj];
+  // pick.correct_back: a turn is made this far back from the object (straight back first), never on the spot next to
+  // it (user 2026-12-13); then straight in to reach_x
+  const bool needs_turn = std::abs(std::atan2(by, bx)) >= 2.0 * M_PI / 180.0;
+  const double back = needs_turn ? std::max(0.0, pick_correct_back_) : 0.0;
+  const double turn = std::atan2(by, bx + back);
+  const double ahead = std::hypot(bx + back, by) - pick_reach_x_;
+  RCLCPP_INFO(get_logger(), "pick: object at x %.3f, y %.3f m: correct in place (turn %.0f deg, straight %+.3f m), "
+    "%s (%d/%d)", bx, by, turn * 180.0 / M_PI, ahead, pick_after_correct_ ? "then pick" : "check again", pick_corrections_[obj], pick_correct_max_);
+  arm_deadline(Module::Pick, timeouts_.pick);
+  auto check_again = [this, id, obj]() {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PICK) {
+        return;
+      }
+      pick_after_correct_ ? pick_->start_without_check(id, obj) : pick_->start(id, obj);
+    };
+  auto drive = [this, id, ahead, check_again](bool, const std::string &) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PICK) {
+        return;
+      }
+      if (std::abs(ahead) < 0.01) {
+        check_again();
+        return;
+      }
+      tracker_->drive_straight(ahead, [check_again](bool, const std::string &) {check_again();});
+    };
+  auto turn_then_drive = [this, id, turn, drive](bool, const std::string &) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PICK) {
+        return;
+      }
+      if (std::abs(turn) < 2.0 * M_PI / 180.0) {
+        drive(true, "");
+      } else {
+        tracker_->turn_by(turn, drive);
+      }
+    };
+  if (back > 0.0) {
+    RCLCPP_INFO(get_logger(), "pick: straight back %.2f m from the object before the turn", back);
+    tracker_->drive_straight(-back, turn_then_drive);
+  } else {
+    turn_then_drive(true, "");
+  }
+  return true;
+}
+
+bool PlanningMaster::recheck_after_blind(uint64_t id)
+{
+  const int32_t obj = sm_->context().task.target_id;
+  if (robot_->gripper_holds()) {
+    return false;   // something is in the gripper after all: the state machine decides
+  }
+  RCLCPP_INFO(get_logger(), "pick: blind try on object %d failed: its long axis was wrong, straight back %.2f m and "
+    "look again with the depth camera", obj, pick_blind_back_);
+  arm_deadline(Module::Pick, timeouts_.pick);
+  auto check_again = [this, id, obj](bool, const std::string &) {
+      if (sm_->context().request_id != id || sm_->state() != MissionState::PICK) {
+        return;
+      }
+      pick_->recheck_after_blind(id, obj);
+    };
+  if (pick_blind_back_ > 0.0) {
+    tracker_->drive_straight(-pick_blind_back_, check_again);
+  } else {
+    check_again(true, "");
+  }
+  return true;
+}
+
+void PlanningMaster::fit_bins_to_lidar()
+{
+  if (!bin_lidar_fit_ || !grid_.has_map()) {
+    return;
+  }
+  const auto & bins = targets_->all_bins();
+  for (size_t i = 0; i < bins.size(); ++i) {
+    const auto & b = bins[i];
+    const auto & q = b.pose.pose.orientation;
+    const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    const double fx = std::cos(yaw);   // facing: from the room into the bin
+    const double fy = std::sin(yaw);
+    const double cx = b.pose.pose.position.x;
+    const double cy = b.pose.pose.position.y;
+    // the bin front the LiDAR keeps seeing (kept cells), within the bin's width and a little in front of it
+    std::vector<double> along, across;
+    for (const auto & [x, y] : grid_.lidar_points_near(cx, cy, 0.35, 5)) {
+      const double s = (x - cx) * fx + (y - cy) * fy;      // < 0: toward the room
+      const double a = -(x - cx) * fy + (y - cy) * fx;
+      if (std::abs(a) <= 0.18 && s >= -bin_half_depth_ - 0.12 && s <= 0.0) {
+        along.push_back(s);
+        across.push_back(a);
+      }
+    }
+    if (along.size() < 6) {
+      continue;
+    }
+    std::sort(along.begin(), along.end());
+    const double front = along[along.size() / 5];   // the front face (20th percentile toward the room)
+    const auto [amin, amax] = std::minmax_element(across.begin(), across.end());
+    const double width = *amax - *amin;
+    const double shift_along = front + bin_half_depth_;
+    const double shift_across = width >= 0.15 ? 0.5 * (*amin + *amax) : 0.0;   // whole front seen: centre it
+    if (std::hypot(shift_along, shift_across) < 0.02 || std::hypot(shift_along, shift_across) > 0.15) {
+      continue;
+    }
+    const double nx = cx + shift_along * fx - shift_across * fy;
+    const double ny = cy + shift_along * fy + shift_across * fx;
+    targets_->set_bin_centre(static_cast<int32_t>(i), nx, ny);
+    RCLCPP_INFO(get_logger(), "bin %zu fitted to the LiDAR front (%zu cells, %.2f m wide): (%.2f, %.2f) -> (%.2f, %.2f)",
+      i, along.size(), width, cx, cy, nx, ny);
+  }
+}
+
+void PlanningMaster::look_at_lidar_blobs()
+{
+  if (!blob_look_ || !grid_.has_map() || !coverage_->has_map() || !targets_->bins_confirmed()) {
+    return;   // after the bin tags: exploration is what looks at them
+  }
+  const auto objects = targets_->floor_objects();
+  for (const auto & [x, y] : grid_.small_lidar_blobs(blob_max_size_, 2, 0.06)) {
+    bool known = search_->in_bin_zone(x, y) || search_->rejected(x, y);
+    for (const auto & o : objects) {
+      known = known || std::hypot(o.x - x, o.y - y) < 0.15;
+    }
+    for (const auto & [bx, by] : blobs_looked_) {
+      known = known || std::hypot(bx - x, by - y) < 0.15;
+    }
+    if (known) {
+      continue;
+    }
+    blobs_looked_.emplace_back(x, y);
+    coverage_->forget_seen(x, y, blob_forget_radius_, -1);
+    RCLCPP_INFO(get_logger(), "LiDAR blob at (%.2f, %.2f), no object recorded there: a standing object? look at it",
+      x, y);
+  }
+}
+
+void PlanningMaster::mark_edge_viewed()
+{
+  if (!edge_need_view_ || !coverage_) {
+    return;
+  }
+  for (auto & c : edge_pending_) {
+    double cx = 0.0;
+    double cy = 0.0;
+    if (!c.viewed && coverage_->visible_now(c.x, c.y, edge_view_margin_, edge_view_range_, cx, cy)) {
+      c.viewed = true;
+      RCLCPP_INFO(get_logger(), "edge candidate at (%.2f, %.2f): in a valid view (camera at %.2f, %.2f)", c.x, c.y,
+        cx, cy);
+    }
+  }
+}
+
+void PlanningMaster::check_edge_candidates()
+{
+  const auto objects = targets_->floor_objects();
+  const auto object_near = [&objects](double x, double y, double r) {
+      for (const auto & o : objects) {
+        if (std::hypot(o.x - x, o.y - y) <= r) {
+          return true;
+        }
+      }
+      return false;
+    };
+  // new candidates: forget their floor once
+  for (const auto & [x, y] : search_->take_edge_candidates()) {
+    bool known = search_->rejected(x, y) || object_near(x, y, 0.15);
+    for (const auto & c : edge_pending_) {
+      known = known || std::hypot(c.x - x, c.y - y) < 0.20;
+    }
+    if (known || !coverage_ || !coverage_->has_map()) {
+      continue;
+    }
+    edge_pending_.push_back({x, y, search_->scans_done()});
+    coverage_->forget_seen(x, y, edge_forget_radius_, -1);
+    RCLCPP_INFO(get_logger(), "edge candidate at (%.2f, %.2f) (cut by the image border, far): go there and look", x, y);
+  }
+  // undecided and not looked at yet: its circle stays unseen (views keep marking it), a frontier leads there
+  if (edge_need_view_) {
+    for (const auto & c : edge_pending_) {
+      if (!c.viewed) {
+        coverage_->unmark_seen(c.x, c.y, edge_forget_radius_);
+      }
+    }
+  }
+  // a finished scan near a candidate decides it
+  if (search_->scans_done() == edge_scans_seen_) {
+    return;
+  }
+  edge_scans_seen_ = search_->scans_done();
+  const auto r = search_->last_scan_pose();
+  if (!r) {
+    return;
+  }
+  for (auto it = edge_pending_.begin(); it != edge_pending_.end();) {
+    const bool undecided = edge_need_view_ ? !it->viewed :
+      std::hypot(it->x - r->x, it->y - r->y) > edge_check_range_;
+    if (it->after_scan >= edge_scans_seen_ || undecided) {
+      ++it;
+      continue;
+    }
+    if (object_near(it->x, it->y, 0.25)) {
+      RCLCPP_INFO(get_logger(), "edge candidate at (%.2f, %.2f): object recorded there", it->x, it->y);
+    } else {
+      search_->add_empty_area(it->x, it->y, edge_empty_radius_);
+      RCLCPP_INFO(get_logger(), "edge candidate at (%.2f, %.2f): nothing there, area (%.2f m) not looked at again",
+        it->x, it->y, edge_empty_radius_);
+    }
+    it = edge_pending_.erase(it);
   }
 }
 

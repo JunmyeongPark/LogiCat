@@ -44,11 +44,13 @@ void MissionStateMachine::set_task(const Task & t)
     next.replans = ctx_.task.replans;
     next.blocked = ctx_.task.blocked;
     next.start_occupied_retried = ctx_.task.start_occupied_retried;
+    next.backed_further = ctx_.task.backed_further;
   } else {
     next.attempt = 0;
     next.replans = 0;
     next.blocked = 0;
     next.start_occupied_retried = false;
+    next.backed_further = 0;
   }
   ctx_.task = next;
 }
@@ -288,6 +290,15 @@ std::optional<Transition> MissionStateMachine::plan_failed(const std::string & r
       return go(MissionState::PLACE, "X1",
         why + ", object " + std::to_string(blocker) + " blocks the way: put the held object down behind");
     }
+  }
+  // P11: every approach direction failed from here (a pick or a bin front in a corner): back out further along the way
+  // it came in (planning_master) and try every direction once more, before giving the target up or F40.
+  if ((t.kind == TaskKind::Object || t.kind == TaskKind::Bin) && t.backed_further < limits_.back_further) {
+    ++t.backed_further;
+    t.attempt = 0;
+    ctx_.back_further = true;
+    return go(MissionState::PATH_PLANNING, "P11",
+      why + ", no path from here: back out further along the way in and plan again");
   }
   switch (t.kind) {
     case TaskKind::Object:
@@ -551,6 +562,35 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
   if (e.type == EventType::Error) {  // K11
     return fault(FaultCode::F90_MODULE_ERROR, "tracker: " + e.detail, "K11");
   }
+  // K15: driving to a bin front whose tag got read on the way (or right before arriving): that look is done, no
+  // scan there; decide the next step as after the look (user 2026-12-13: it drove on and looked again).
+  if (e.type == EventType::TrackResult &&
+    (e.track == TrackOutcome::TargetSeen || e.track == TrackOutcome::Arrived) &&
+    ctx_.task.kind == TaskKind::SearchViewpoint && ctx_.task.target_id >= kBinCheck &&
+    q_.bin_material_known(ctx_.task.target_id - kBinCheck))
+  {
+    const int32_t bin = ctx_.task.target_id - kBinCheck;
+    q_.mark_bin_checked(bin);
+    auto t = decide("K15");
+    if (t) {
+      t->cancel_requests = true;  // stop the drive (TargetSeen comes while it still runs)
+      t->reason += " (bin " + std::to_string(bin) + " tag read on the way)";
+    }
+    return t;
+  }
+  // K16: driving to an exploration frontier and an object got recorded (class decided) on the way: pick it now
+  // (user 2026-12-13), no frontier scan first.
+  if (e.type == EventType::TrackResult && e.track == TrackOutcome::TargetSeen &&
+    ctx_.task.kind == TaskKind::SearchViewpoint && ctx_.task.target_id < 0)
+  {
+    q_.skip_frontier(ctx_.task, FrontierSkip::Visited);
+    auto t = decide("K16");
+    if (t) {
+      t->cancel_requests = true;
+      t->reason += " (object recorded on the way)";
+    }
+    return t;
+  }
   if (e.type == EventType::TrackResult && e.track == TrackOutcome::Arrived) {
     switch (ctx_.task.kind) {
       case TaskKind::Object:
@@ -570,6 +610,9 @@ std::optional<Transition> MissionStateMachine::handle_tracking(const Event & e)
           q_.skip_frontier(ctx_.task, FrontierSkip::Visited);
         }
         if (!limits_.scan_at_stops && ctx_.task.target_id < kBinCheck) {  // seen while driving: decide
+          if (limits_.scan_at_frontiers && ctx_.task.target_id < 0) {
+            return go(MissionState::SEARCH, "K4", "arrived at a frontier: scan here");
+          }
           return decide("K4");
         }
         return go(MissionState::SEARCH, "K4", "arrived at the viewpoint");

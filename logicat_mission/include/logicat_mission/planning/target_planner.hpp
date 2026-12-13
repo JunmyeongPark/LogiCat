@@ -57,6 +57,13 @@ public:
   virtual void forget_seen(double /*x*/, double /*y*/, double /*radius*/, int32_t /*object_id*/) {}
   // The object is recorded again: the floor forgotten for it needs no extra look.
   virtual void object_found(int32_t /*object_id*/) {}
+  // The map point lies in the view of the last camera view (margin inside the polygon, within max_range, not behind a
+  // wall): an object there must show up. Also gives that camera's position (to look for objects hiding it).
+  virtual bool visible_now(double /*px*/, double /*py*/, double /*margin*/, double /*max_range*/, double & /*cam_x*/,
+    double & /*cam_y*/) const
+  {
+    return false;
+  }
 };
 
 class TargetPlanner : public MissionQueries
@@ -66,6 +73,14 @@ public:
 
   // Merge a sighting: same class within merge_distance (or an unknown class) = same object. Returns its id.
   int32_t add_sighting(const Sighting & s);
+  // After one camera view (search, with a valid floor plane): `seen` = map positions of everything detected in it, of
+  // any class, recorded or not. A recorded object that must show up in that view (visible_now) and has nothing seen
+  // within unseen_match of it counts a miss; unseen_misses misses in a row over at least unseen_time seconds remove
+  // it (it was a false detection or it is gone; user 2026-12-12). Not the object approached or held. Returns the
+  // removed ids.
+  std::vector<int32_t> check_unseen(const std::vector<std::pair<double, double>> & seen, double stamp);
+  // Recorded "unknown" objects (not the active one) within r of (x, y) are removed: the VLM said it is no object.
+  std::vector<int32_t> remove_unknown_near(double x, double y, double r);
   // A detected bin (map frame). Bins from the config file are never replaced.
   void add_bin(const std::string & bin_class, const Pose2D & pose);
   // AprilTag at a bin centre (map frame): sets the material of the nearest configured bin (tag id -> material
@@ -86,6 +101,10 @@ public:
   void set_last_path(const nav_msgs::msg::Path & path) {last_path_ = path;}
   // Move an object to a fresh observation (pick re-observation, C1).
   void update_position(int32_t object_id, double x, double y);
+  // The class seen up close at the pick check replaces the recorded one (pick.class_from_check, user 2026-12-13).
+  void update_class(int32_t object_id, const std::string & object_class, uint8_t posture);
+  // A failed blind pick: the long axis seen again replaces the recorded one (user 2026-12-13 16:1x).
+  void update_yaw(int32_t object_id, double yaw, uint8_t posture);
 
   std::optional<FloorObject> object(int32_t id) const;
   std::optional<RecycleBin> bin(int32_t index) const;
@@ -104,8 +123,21 @@ public:
 
   // Goal pose of a task with its current attempt (approach direction variant).
   std::optional<Pose2D> goal_for(const Task & t) const;
+  // Goals to plan to and pick from (PathPlanner::start_best): a lying object approached along its long axis gives one
+  // per target_planner.lying_axis_offsets_deg around that heading (user 2026-12-12: -15..15 every 5, the path farthest
+  // from obstacles wins), sorted by |offset|; anything else the one goal_for gives.
+  std::vector<Pose2D> goal_candidates(const Task & t) const;
   // The object being approached: left out of the camera layer (its approach pose stands inside its padding).
   void set_active_object(int32_t id) {active_ = id;}
+  // Position of the object being approached (set_active_object), if any.
+  std::optional<std::pair<double, double>> active_xy() const
+  {
+    const auto it = objects_.find(active_);
+    if (active_ < 0 || it == objects_.end()) {
+      return std::nullopt;
+    }
+    return std::make_pair(it->second.pose.pose.position.x, it->second.pose.pose.position.y);
+  }
   // Camera layer of the planning grid (plan 5-2): floor objects that are obstacles now (map frame).
   std::vector<std::pair<double, double>> obstacle_objects() const;
   // Called by planning_master's tick (home pose once TF is up).
@@ -134,7 +166,22 @@ public:
   size_t viewpoint_count() const override {return viewpoints_.size();}
   bool bins_confirmed() const override;
   Task bin_check_task() const override;
-  void mark_bin_checked(int32_t bin_index) override {checked_bins_.insert(bin_index);}
+  // joint1 [rad] that points the arm at this bin's centre from `r` (bins with a side stop, or every bin with
+  // aim_arm_at_bins); nullopt otherwise (joint1 0 as before).
+  std::optional<double> bin_look_joint1(int32_t bin_index, const Pose2D & r) const;
+  // `p` within `radius` of a bin side stop (the pocket: no turning on the spot there, back out the lane).
+  bool near_side_stop(const Pose2D & p, double radius) const;
+  bool aim_arm_at_bins() const {return aim_arm_at_bins_;}
+  // Move bin `i` to (x, y) (its facing kept); a tag-read bin's place waypoint moves with it.
+  void set_bin_centre(int32_t i, double x, double y);
+  // A look at this bin's front is done (tag not read) or its front was unreachable: the next look picks the next view
+  // variant (bin_view_angles, bin_view_step).
+  bool bin_material_known(int32_t bin_index) const override;
+  void mark_bin_checked(int32_t bin_index) override
+  {
+    checked_bins_.insert(bin_index);
+    ++bin_looks_[bin_index];
+  }
   void retry_bin_checks() override;
   bool infer_missing_bin() override;
   bool recheck_bin(int32_t bin_index) override;
@@ -169,6 +216,7 @@ private:
   std::vector<bool> bin_valid_;
   std::vector<Pose2D> viewpoints_;
   std::vector<double> variants_;         // approach direction offsets [rad] by attempt
+  std::vector<double> lying_variants_;   // target_planner.lying_variants_deg (rad)
   PoseFree approach_free_;               // set_approach_check
   double approach_lead_{0.12};
   TurnClearanceParams approach_fp_;      // set_approach_footprint
@@ -177,12 +225,35 @@ private:
   int32_t held_{-1};
   int32_t active_{-1};
   double reach_x_{0.16};
+  bool lying_along_axis_{true};   // lying objects: approach along the long axis (goal_for)
+  std::vector<double> lying_axis_offsets_{0.0};   // rad, goal_candidates
   bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
+  bool lost_objects_block_{false};   // target_planner.lost_objects_block: a lost object (C3) stays an obstacle at its last place
                                        // bases and box edges recorded as unknown closed every path)
   std::set<int32_t> bin_read_;   // bins whose tag is read (indices of bin_poses); empty: all. The rest is inferred
   bool infer_last_bin_{true};   // false: the third bin also has to show its tag (mission order 2026-12-10)
+  // Bin-front views, one per look (user 2026-12-12: every bin must show its tag; one fixed spot kept missing it): look
+  // k stands at bin_view_angles[k % n] [deg] off the bin's facing direction, looking at the bin centre, at
+  // bin_check_distance + (k / n) * bin_view_step. Default [0] and 0: always the same spot (as before).
+  std::vector<double> bin_view_angles_{0.0};
+  double bin_view_step_{0.0};
+  // Fixed tag-look stop per bin (target_planner.bin_side_stops: bin, x, y, yaw_deg, ...): for a bin in a pocket
+  // (pa10 bin 2 between the right wall stub and the bin) the robot drives straight in along yaw, stops beside the
+  // bin and turns the arm (joint1) to it instead of turning the base (user 2026-12-13).
+  std::map<int32_t, Pose2D> side_stops_;
+  // target_planner.aim_arm_at_bins: every tag look turns joint1 to the bin centre (wherever the robot stopped in front
+  // of it), not only at side stops (user 2026-12-13). Default false = joint1 0 as before.
+  bool aim_arm_at_bins_{false};
+  double bin_keep_heading_{0.0};   // rad, target_planner.bin_keep_heading_deg (0 = face the bin)
+  // target_planner.bins_on_wall: a read tag moves its bin along the wall only (flush, facing it); false = to the tag
+  bool bins_on_wall_{false};
+  double arm_axis_x_{-0.08};   // target_planner.arm_axis_x: joint1 axis in base_link [m]
+  double joint1_max_{1.50};    // target_planner.joint1_max [rad], below control's +-1.52
+  std::map<int32_t, int> bin_looks_;
   double bin_distance_{0.25};
   double merge_distance_{0.05};
+  double same_spot_{0.10};
+  double confirm_confidence_{0.7};   // target_planner.confirm_confidence: VLM score to record a class as decided   // target_planner.same_spot [m]: any class this close merges (0 = off)
   double obstacle_radius_{0.05};
   double active_obstacle_radius_{0.03};   // the object being approached (can 0.026 m)
   double bin_match_radius_{0.5};
@@ -204,6 +275,15 @@ private:
   std::optional<Pose2D> home_param_;
   bool home_pending_{false};             // no pose at the start: the first pose to come is the start
   FrontierSource * frontiers_{nullptr};
+  // check_unseen
+  bool forget_unseen_{true};
+  int unseen_misses_{3};
+  double unseen_time_{1.0};          // s: the misses span at least this long
+  double unseen_margin_{0.05};       // m inside the view polygon (an object radius), on top of coverage.view_margin
+  double unseen_match_{0.12};        // m: a detection this close counts as seeing it
+  double unseen_range_{0.8};         // m from the camera
+  double unseen_shadow_{0.06};       // m: another recorded object this close to the line of sight may hide it
+  std::map<int32_t, std::pair<int, double>> unseen_;   // id -> misses in a row, stamp of the first
 };
 
 }  // namespace logicat_mission

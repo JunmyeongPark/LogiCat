@@ -91,6 +91,13 @@ if(BUILD_TESTING)
   ament_add_gtest(test_control_window test/test_control_window.cpp)
   target_link_libraries(test_control_window ${PROJECT_NAME}_core)
 
+  # Recorded camera objects that must show up in a view and do not are removed (check_unseen).
+  ament_add_gtest(test_target_unseen test/test_target_unseen.cpp)
+  target_link_libraries(test_target_unseen ${PROJECT_NAME}_core)
+  # Every bin shows its tag; bin-front looks from different spots (user 2026-12-12).
+  ament_add_gtest(test_target_bins test/test_target_bins.cpp)
+  target_link_libraries(test_target_bins ${PROJECT_NAME}_core)
+
   ament_add_gtest(test_hardware_rows test/test_hardware_rows.cpp)
   target_link_libraries(test_hardware_rows ${PROJECT_NAME}_core)
 

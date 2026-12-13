@@ -7,8 +7,11 @@
 // or Error (server missing, base never still, arm failed).
 #pragma once
 
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "logicat_interfaces/action/detect.hpp"
 #include "logicat_mission/tasks/floor_geometry.hpp"
@@ -30,13 +33,33 @@ public:
     PlanningIO & io);
 
   void start(uint64_t request_id, int32_t object_id);
+  // Pick at the recorded position without looking again (after the in-place correction, pick.pick_after_correct):
+  // base still, then ArmGoal PICK at the object's map position seen from the robot now.
+  void start_without_check(uint64_t request_id, int32_t object_id);
+  // Object in base_link at the last pick check (NotInReach: the in-place correction uses it).
+  std::pair<double, double> last_offset() const {return {last_bx_, last_by_};}
+  // The last execute was the one blind try (always_try: object not confirmed / class unclear at the check). Its
+  // failure means the recorded long axis was wrong (user 2026-12-13 16:1x): planning_master backs off and calls
+  // recheck_after_blind(), whose check takes the fresh axis or ends in C3 (no second blind try for the object).
+  bool last_was_blind() const {return last_blind_;}
+  void recheck_after_blind(uint64_t request_id, int32_t object_id);
+  // Search::in_bin_zone: detections there are not the object (a bottle in a bin, the bin front), and a record that
+  // has moved there is gone (C3) (user 2026-12-13 16:2x)
+  void set_bin_zone(std::function<bool(double, double)> f) {in_bin_zone_ = std::move(f);}
   void cancel();
 
 private:
   using Detect = logicat_interfaces::action::Detect;
   void wait_still();
   void observe();
+  void observe_at(double joint1);
+  // pick.look_again_joint1_deg (user 2026-12-13): not found / class unknown at the check -> look again with joint1 aimed
+  // at the recorded object plus each offset in turn (the arm shakes its head), before giving up (C3 / C6)
+  bool look_again();
+  std::vector<double> look_offsets_;
+  size_t look_idx_{0};
   void check(const Detect::Result & r);
+  void execute_recorded();
   void execute(const FloorObject & o, double bx, double by, double byaw);
   void report_check(CheckReason reason, const std::string & detail);
   void report_execute(bool success, const FaultCode & fault);
@@ -54,7 +77,14 @@ private:
   double reach_x_min_{0.13};
   double reach_x_max_{0.20};
   double reach_y_{0.05};
+  // Standing objects (no long axis): execute_pick turns joint1 to them itself and pushes the TCP up to 8 cm, so a
+  // wider check range hands them over without the in-place correction (user 2026-12-13). < 0 = reach_x_max / reach_y.
+  double standing_reach_x_max_{-1.0};
+  double standing_reach_y_{-1.0};
   double match_radius_{0.10};
+  bool class_from_check_{false};   // pick.class_from_check: a decided class seen at the check replaces the record
+  bool always_try_{false};         // pick.always_try: not found / class unclear / no view at the check -> pick anyway
+  bool try_recorded();             // always_try: execute_recorded with the recorded yaw; false when off
   double still_time_{0.5};
   double still_timeout_{0.0};   // s, 0 = wait as long as it takes (no timeouts for now)
   double settle_{0.5};
@@ -67,6 +97,14 @@ private:
   bool running_{false};
   int32_t object_id_{-1};
   rclcpp::Time wait_started_;
+  double last_bx_{0.0};
+  double last_by_{0.0};
+  double last_yaw_{0.0};      // object yaw in the map at the last pick check
+  bool skip_check_{false};
+  std::set<int32_t> blind_tried_;   // objects that had their one blind try (always_try)
+  std::set<int32_t> axis_cleared_;  // blind try failed: the next check replaces the recorded long axis
+  bool last_blind_{false};
+  std::function<bool(double, double)> in_bin_zone_;
 };
 
 }  // namespace logicat_mission

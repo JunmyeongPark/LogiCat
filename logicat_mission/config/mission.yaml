@@ -50,6 +50,7 @@ planning_master:
       frontier_skips: 30     # unreachable frontiers per mission, then home
       blocked_replans: 5     # replans per task when the path ahead becomes blocked (K14)
       swaps: 2               # per mission: put the held object down behind to carry the blocking one (X1)
+      back_further: 1        # P11: all approach directions failed: back out further the way in, try once more (0 off)
       bin_view_tries: 6      # drives to bin fronts to read their tags before F30 (S14)
       bin_view_retries: 1    # F30 policy (b, 2026-12-07): tags still unread (S14) or a configured bin not confirmed at
                              # the place check (L2): one more look from farther with the full scan (S17, L10), then F30
@@ -146,6 +147,7 @@ planning_master:
       floor_x: 0.16          # X1: put the held object down this far ahead (after turning around)
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
+      lying_along_axis: false # true: lying objects approached along the long axis (depth). Off: sim p3_random seed 1 F40 with it on (2026-12-11)
       bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
@@ -241,6 +243,7 @@ planning_master:
       approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
       footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
+      smooth: true                         # straight lines over the drive grid instead of the 8-direction staircase
     path_tracker:                          # TrackGoal / TrackStatus with control (plan 7)
       precise_bin_view: false              # bin-front views end like an approach (slow, 2 cm / 0.05 rad), issue #28
       approach_distance: 0.08              # control drives the last 0.08 m in APPROACH (0.02 m / 0.05 rad); 0.30,

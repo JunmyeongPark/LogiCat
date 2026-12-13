@@ -44,6 +44,11 @@ def start(context):
     cm = p['collision_monitor']['ros__parameters']
     for poly in cm.get('polygons', []):
         cm[poly]['points'] = pts
+    # amcl_alpha: motion noise alpha1..5 (empty = config/localization.yaml). Small = the particles stay near the
+    # imu_odom prediction, the scan only corrects within it (pa10 2026-12-13: AMCL jumped and came back).
+    if arg('amcl_alpha') not in ('', 'yaml'):
+        for k in ('alpha1', 'alpha2', 'alpha3', 'alpha4', 'alpha5'):
+            amcl[k] = float(arg('amcl_alpha'))
     sx, sy, syaw = (float(arg(k)) for k in ('start_x', 'start_y', 'start_yaw'))
     amcl['set_initial_pose'] = True
     amcl['initial_pose'] = {'x': sx, 'y': sy, 'z': 0.0, 'yaw': syaw * 3.141592653589793 / 180.0}
@@ -96,6 +101,12 @@ def start(context):
     actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                         name='lifecycle_manager_collision', output='screen',
                         parameters=[{'autostart': True, 'node_names': ['collision_monitor']}]))
+    # flip_guard (C++ only): AMCL is put back to the odometry prediction when it jumps far (half-turn mirror pose)
+    if cpp and arg('flip_guard') in ('true', '1'):
+        actions.append(Node(package='logicat_localization', executable='flip_guard', name='flip_guard',
+                            output='screen', parameters=[{
+                                'max_xy': float(arg('flip_max_xy')), 'max_yaw_deg': float(arg('flip_max_yaw_deg')),
+                                'confirm': int(arg('flip_confirm'))}]))
     actions.append(LogInfo(msg=f'kit localization ({"C++" if cpp else "Python"} helpers): gyro {arg("imu_topic")} ({arg("gyro_axis")}), yaw_compensation '
                                f'{arg("yawcomp")} (deskew {arg("yc_deskew")}), AMCL '
                                f'{hz + " Hz" if hz else "on motion"}, start ({sx}, {sy}, {syaw} deg)'))
@@ -121,5 +132,11 @@ def generate_launch_description():
         DeclareLaunchArgument('start_x', default_value='0.0'),
         DeclareLaunchArgument('start_y', default_value='0.0'),
         DeclareLaunchArgument('start_yaw', default_value='0.0', description='deg'),
+        DeclareLaunchArgument('flip_guard', default_value='false', choices=['true', 'false', '1', '0'],
+                              description='put AMCL back when it jumps far from the odometry prediction (impl:=cpp)'),
+        DeclareLaunchArgument('amcl_alpha', default_value='yaml', description='AMCL alpha1..5, yaml = config/localization.yaml'),
+        DeclareLaunchArgument('flip_max_xy', default_value='0.25', description='flip_guard: jump [m]'),
+        DeclareLaunchArgument('flip_max_yaw_deg', default_value='25.0', description='flip_guard: jump [deg]'),
+        DeclareLaunchArgument('flip_confirm', default_value='2', description='flip_guard: jumps in a row'),
         OpaqueFunction(function=start),
     ])

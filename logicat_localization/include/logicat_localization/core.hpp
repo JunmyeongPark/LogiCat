@@ -40,21 +40,28 @@ inline double deg2rad(double d) {return d * kPi / 180.0;}
 class ImuOdom
 {
 public:
+  // The bias is updated only after the wheels have stood still for bias_hold s and while the gyro reads less than
+  // bias_max_rate off the bias (2026-12-12): the stillness comes from the last wheel sample, which is late at the
+  // start of a turn (and early at its end), so the turn rate itself went into the bias, a few degrees per turn,
+  // always as less rotation.
   explicit ImuOdom(double bias_time = 2.0, double gain = 1.0, double still_v = 0.002, double still_w = 0.005,
-    double bias_alpha = 0.01)
-  : bias_time_(bias_time), still_v_(still_v), still_w_(still_w), alpha_(bias_alpha), gain_(gain) {}
+    double bias_alpha = 0.01, double bias_hold = 0.5, double bias_max_rate = 0.02)
+  : bias_time_(bias_time), still_v_(still_v), still_w_(still_w), alpha_(bias_alpha), gain_(gain),
+    hold_(bias_hold), max_rate_(bias_max_rate) {}
 
   bool ready() const {return bias_.has_value() && psi_.has_value();}
 
   void imu(double t, double wz)
   {
     if (!t_first_) {t_first_ = t;}
-    if (still_) {   // bias from the gyro while the wheels stand still: first bias_time s, then a slow average
+    // bias from the gyro while the wheels stand still: first bias_time s, then a slow average (see the constructor)
+    const bool settled = still_ && (!still_since_ || t - *still_since_ >= hold_);
+    if (settled) {
       if (!bias_) {
         bias_sum_ += wz;
         ++bias_n_;
         if (t - *t_first_ >= bias_time_ && bias_n_ > 20) {bias_ = bias_sum_ / bias_n_;}
-      } else {
+      } else if (std::fabs(wz - *bias_) < max_rate_) {
         *bias_ += alpha_ * (wz - *bias_);
       }
     }
@@ -87,7 +94,11 @@ public:
   // one wheel odometry sample; true when the pose was advanced
   bool wheel_step(double t, double x, double y, double yaw, double v, double w)
   {
-    still_ = std::fabs(v) < still_v_ && std::fabs(w) < still_w_;
+    const bool still = std::fabs(v) < still_v_ && std::fabs(w) < still_w_;
+    if (still && (!still_ || !still_since_)) {
+      still_since_ = t;   // first still sample after moving (or the very first one)
+    }
+    still_ = still;
     if (!have_wheel_) {
       have_wheel_ = true;
       wx_ = x; wy_ = y; wyaw_ = yaw;
@@ -126,8 +137,8 @@ public:
   double yaw_offset = 0.0;   // yaw_compensation delta (psi = psi_gyro + delta)
 
 private:
-  double bias_time_, still_v_, still_w_, alpha_, gain_;
-  std::optional<double> bias_, psi_, t_imu_, t_first_;
+  double bias_time_, still_v_, still_w_, alpha_, gain_, hold_, max_rate_;
+  std::optional<double> bias_, psi_, t_imu_, t_first_, still_since_;
   double bias_sum_ = 0.0;
   int bias_n_ = 0;
   std::deque<std::pair<double, double>> hist_;   // (t, psi) for interpolation at wheel / scan stamps
@@ -315,6 +326,85 @@ struct SelfBox
     }
     return removed;
   }
+};
+
+// ---- FlipGuard ---------------------------------------------------------------------------------------------------
+// AMCL must not jump far from where the robot can be (2026-12-12: in the pa10 room, symmetric under a half turn, AMCL
+// ended at the mirror pose and the mission drove to the wrong bins). The pose AMCL last gave and was trusted, moved by
+// the odometry since (imu_odom: wheel distance + gyro heading), predicts the next one. An AMCL pose more than max_xy
+// or max_yaw off that prediction `confirm` times in a row is a jump: the guard gives the predicted pose to put AMCL
+// back (/initialpose). Smaller corrections are taken and become the new reference. reset(): a pose set on purpose
+// (start pose fit, RViz 2D Pose Estimate) starts a new reference.
+struct Pose2
+{
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};
+};
+
+inline Pose2 compose(const Pose2 & a, const Pose2 & b)
+{
+  const double c = std::cos(a.yaw), s = std::sin(a.yaw);
+  return Pose2{a.x + c * b.x - s * b.y, a.y + s * b.x + c * b.y, wrap(a.yaw + b.yaw)};
+}
+
+inline Pose2 inverse(const Pose2 & a)
+{
+  const double c = std::cos(a.yaw), s = std::sin(a.yaw);
+  return Pose2{-c * a.x - s * a.y, s * a.x - c * a.y, wrap(-a.yaw)};
+}
+
+class FlipGuard
+{
+public:
+  FlipGuard(double max_xy = 0.25, double max_yaw = 25.0 * kPi / 180.0, int confirm = 2)
+  : max_xy_(max_xy), max_yaw_(max_yaw), confirm_(confirm) {}
+
+  // One AMCL pose (map frame) and the odometry pose at the same time. Returns the pose to put AMCL back to on a jump.
+  std::optional<Pose2> step(const Pose2 & amcl, const Pose2 & odom)
+  {
+    if (!ref_map_) {
+      take(amcl, odom);
+      return std::nullopt;
+    }
+    const Pose2 pred = compose(*ref_map_, compose(inverse(*ref_odom_), odom));
+    last_error_xy = std::hypot(amcl.x - pred.x, amcl.y - pred.y);
+    last_error_yaw = std::fabs(wrap(amcl.yaw - pred.yaw));
+    if (last_error_xy <= max_xy_ && last_error_yaw <= max_yaw_) {
+      take(amcl, odom);
+      return std::nullopt;
+    }
+    if (++bad_ < confirm_) {
+      return std::nullopt;   // keep the old reference: one odd update is not a jump yet
+    }
+    take(pred, odom);        // AMCL comes back to the prediction
+    ++jumps;
+    return pred;
+  }
+
+  void reset()
+  {
+    ref_map_.reset();
+    ref_odom_.reset();
+    bad_ = 0;
+  }
+
+  double last_error_xy = 0.0;
+  double last_error_yaw = 0.0;
+  int jumps = 0;
+
+private:
+  void take(const Pose2 & map, const Pose2 & odom)
+  {
+    ref_map_ = map;
+    ref_odom_ = odom;
+    bad_ = 0;
+  }
+
+  double max_xy_, max_yaw_;
+  int confirm_;
+  int bad_ = 0;
+  std::optional<Pose2> ref_map_, ref_odom_;
 };
 
 }  // namespace logicat_localization

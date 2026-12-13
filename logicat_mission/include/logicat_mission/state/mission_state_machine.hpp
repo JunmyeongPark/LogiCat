@@ -43,6 +43,8 @@ public:
   // checked yet first; target_id -1 when every bin has its material.
   virtual Task bin_check_task() const = 0;
   virtual void mark_bin_checked(int32_t bin_index) = 0;  // scanned there (or could not get there)
+  // This bin has its material (its tag was read, or inferred): a look at its front is not needed any more (K15).
+  virtual bool bin_material_known(int32_t /*bin_index*/) const {return false;}
   // F30 policy (b): the bin fronts are looked at once more, from farther (S17, L10); the checked ones count again.
   virtual void retry_bin_checks() {}
   // S18: the last bin front could not be reached and read: give it the material the other two tags leave

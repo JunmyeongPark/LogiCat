@@ -57,7 +57,8 @@ def start(context):
         actions.append(ExecuteProcess(cmd=[py, str(smolvla / 'model_server.py'), '--ros-args', '-p', f"model:={arg('vla_model')}"],
                                       output='screen', additional_env={'HF_HUB_OFFLINE': '1'}))
         pick_args = ['-p', f"image_topic:={arg('vla_image_topic') or arg('camera_ns') + '/color/image_raw/compressed'}"] + (
-            ['-p', f"image_url:={arg('vla_image_url')}"] if arg('vla_image_url') else [])
+            ['-p', f"image_url:={arg('vla_image_url')}"] if arg('vla_image_url') else []) + (
+            ['--params-file', arg('vla_pick_params')] if arg('vla_pick_params') else [])
         actions.append(ExecuteProcess(cmd=[py, str(smolvla / 'pick_server.py'), '--ros-args'] + pick_args,
                                       output='screen'))
 
@@ -114,6 +115,8 @@ def generate_launch_description():
                                           'bringup 15 Hz relay (camera_relay_hz), /camera = every frame'),
         DeclareLaunchArgument('vla_image_topic', default_value='',
                               description='Wrist colour for the policy (compressed); empty = <camera_ns>/color/image_raw/compressed'),
+        DeclareLaunchArgument('vla_pick_params', default_value='',
+                              description='ROS params file for pick_server.py (e.g. hold_current_fraction); empty = defaults'),
         DeclareLaunchArgument('vla_image_url', default_value='',
                               description='MJPEG stream instead of the topic (tools/wrist_cam_mjpeg.py, as the dataset)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
