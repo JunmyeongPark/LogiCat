@@ -186,20 +186,19 @@ std::optional<Transition> MissionStateMachine::bin_view_retry_or_f30(const std::
 }
 
 // E1 / E2: no viewpoint left. Explore a frontier while objects are missing, else go home, else DONE.
+// No frontier in the route phase (user 2026-12-11): from the start the robot goes to the bin fronts first.
 std::optional<Transition> MissionStateMachine::explore_or_home(const std::string & row, const std::string & reason)
 {
-  if (!ctx_.holding && ctx_.objects_placed < ctx_.objects_goal &&
+  update_phase();
+  if (ctx_.phase != Phase::Route && !ctx_.holding && ctx_.objects_placed < ctx_.objects_goal &&
     ctx_.frontier_goals < limits_.frontier_goals && ctx_.frontier_skips < limits_.frontier_skips &&
     q_.frontier_left())
   {
     ++ctx_.frontier_goals;
     set_task(q_.frontier_task());
-    if (ctx_.phase != Phase::Route) {  // in the route phase exploring may open the way to the bin view
-      ctx_.phase = Phase::Explore;
-    }
+    ctx_.phase = Phase::Explore;
     return go(MissionState::PATH_PLANNING, "E1", reason + ", explore a frontier");
   }
-  update_phase();
   if (ctx_.phase == Phase::Route) {  // bins not read yet: back to the bin view (S14 after bin_view_tries)
     return to_bin_view(row, reason + ", bins not read yet");
   }

@@ -54,7 +54,7 @@ control_master:
       v_straight: 0.10            # m/s STRAIGHT forward
       v_straight_back: 0.05       # m/s STRAIGHT backward
       w_spin: 0.6                 # rad/s SPIN
-      approach: 0.40              # m before the end where the speed drops
+      approach: 0.20              # m before the end where the speed drops (0.40 until 2026-12-11: too long)
       v_min: 0.05                 # m/s floor of that slow-down
       wheel_max: 0.23             # m/s per wheel, 0 = off
       track: 0.288                # m

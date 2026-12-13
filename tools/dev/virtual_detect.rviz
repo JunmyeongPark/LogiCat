@@ -34,6 +34,12 @@ Visualization Manager:
       Marker Scale: 0.3
       Value: true
     - Class: rviz_default_plugins/MarkerArray
+      Name: Coverage / frontier
+      Topic:
+        Value: /coverage_view/markers
+        Durability Policy: Transient Local
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
       Name: Virtual objects
       Topic:
         Value: /virtual_detect/markers

@@ -40,6 +40,12 @@ Search::Search(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotio
   tag_look_observe_ = node_.declare_parameter("search.tag_look_observe", tag_look_observe_);
   settle_ = node_.declare_parameter("search.settle", settle_);
   frames_ = static_cast<int>(node_.declare_parameter("search.frames", static_cast<int64_t>(frames_)));
+  bin_half_depth_ = node_.declare_parameter("search.bin_zone_half_depth", bin_half_depth_);
+  bin_half_width_ = node_.declare_parameter("search.bin_zone_half_width", bin_half_width_);
+  bin_zone_margin_ = node_.declare_parameter("search.bin_zone_margin", bin_zone_margin_);
+  persist_min_ = node_.declare_parameter("search.persist_min", persist_min_);
+  persist_radius_ = node_.declare_parameter("search.persist_radius", persist_radius_);
+  persist_forget_ = node_.declare_parameter("search.persist_forget", persist_forget_);
   plane_limits_.max_tilt =
     shared_param(node_, "perception.plane_max_tilt_deg", plane_limits_.max_tilt * 180.0 / M_PI) * M_PI / 180.0;
   plane_limits_.max_height_error =
@@ -179,6 +185,10 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
         "view dropped", pc.tilt * 180.0 / M_PI, pc.height_error);
     }
     int wall_unknowns = 0;
+    int bin_zone = 0;
+    int partial = 0;
+    int waiting = 0;
+    const double stamp = rclcpp::Time(r.header.stamp).seconds();
     for (const auto & d : r.detections) {
       if (!plane_ok && d.object_class != "bin_tag") {
         continue;
@@ -207,6 +217,18 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
         ++wall_unknowns;   // the foot of a wall or box
         continue;
       }
+      if (d.partial) {
+        ++partial;         // cut by the image border: its position is not where the object is (user 2026-12-11)
+        continue;
+      }
+      if (in_bin_zone(p->x, p->y)) {
+        ++bin_zone;        // a bin wall or rim, whatever class it got
+        continue;
+      }
+      if (!persisted(p->x, p->y, stamp)) {
+        ++waiting;         // seen here for less than persist_min so far
+        continue;
+      }
       Sighting s;
       s.object_class = d.object_class;
       s.posture = d.posture;
@@ -225,8 +247,47 @@ bool Search::register_result(const Detect::Result & r, ViewKind view, bool detec
     if (wall_unknowns > 0) {
       RCLCPP_INFO(node_.get_logger(), "%d unknown object(s) at a wall or box not recorded", wall_unknowns);
     }
+    if (partial > 0 || bin_zone > 0 || waiting > 0) {
+      RCLCPP_INFO(node_.get_logger(), "not recorded: %d partial (image border), %d inside a bin zone, %d not seen "
+        "for %.1f s yet", partial, bin_zone, waiting, persist_min_);
+    }
     return true;
   }
+  return false;
+}
+
+bool Search::in_bin_zone(double x, double y) const
+{
+  for (const auto & b : targets_.all_bins()) {
+    const auto & q = b.pose.pose.orientation;
+    const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    const double dx = x - b.pose.pose.position.x;
+    const double dy = y - b.pose.pose.position.y;
+    const double along = dx * std::cos(yaw) + dy * std::sin(yaw);
+    const double across = -dx * std::sin(yaw) + dy * std::cos(yaw);
+    if (std::abs(along) <= bin_half_depth_ + bin_zone_margin_ && std::abs(across) <= bin_half_width_ + bin_zone_margin_) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Search::persisted(double x, double y, double stamp)
+{
+  if (persist_min_ <= 0.0) {
+    return true;
+  }
+  pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+    [&](const Pending & c) {return stamp - c.last > persist_forget_;}), pending_.end());
+  for (auto & c : pending_) {
+    if (std::hypot(c.x - x, c.y - y) <= persist_radius_) {
+      c.last = std::max(c.last, stamp);
+      c.x = 0.5 * (c.x + x);
+      c.y = 0.5 * (c.y + y);
+      return c.last - c.first >= persist_min_;
+    }
+  }
+  pending_.push_back({x, y, stamp, stamp});
   return false;
 }
 

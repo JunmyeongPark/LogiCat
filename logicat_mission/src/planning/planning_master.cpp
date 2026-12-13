@@ -700,6 +700,34 @@ void PlanningMaster::enter(const Transition & t)
           };
         replan_ = plan;
         arm_to_travel_pose(id, [this, id, unstick_then_plan]() {
+            // Inside the rotate padding: back out along the path it came by (REVERSE, Pure Pursuit) until it can turn on
+            // the spot, then turn (user 2026-12-11). No such path: straight back as before.
+            if (const auto back = reverse_to_rotate_free()) {
+              nav_msgs::msg::Path path;
+              path.header.frame_id = planner_->path().header.frame_id;
+              path.header.stamp = now();
+              for (const auto & q : *back) {
+                geometry_msgs::msg::PoseStamped ps;
+                ps.header = path.header;
+                ps.pose.position.x = q.x;
+                ps.pose.position.y = q.y;
+                ps.pose.orientation = quaternion_from_yaw(q.yaw);
+                path.poses.push_back(ps);
+              }
+              report_action("rotate_back_out", false, "inside the rotate padding: back along the way it came (%zu poses), "
+                "then turn", back->size());
+              arm_deadline(Module::Plan, timeouts_.clear_move);
+              tracker_->follow_reverse(path, [this, id, unstick_then_plan](bool ok, const std::string & why) {
+                  if (sm_->context().request_id != id || sm_->state() != MissionState::PATH_PLANNING) {
+                    return;
+                  }
+                  if (!ok) {
+                    RCLCPP_WARN(get_logger(), "back along the way it came: %s", why.c_str());
+                  }
+                  make_room_to_turn(id, unstick_then_plan);
+                });
+              return;
+            }
             if (const double d = rotate_back_out(); d > 0.0) {   // inside the rotate padding: back out of it first
               report_action("rotate_back_out", false, "inside the rotate padding: back up %.2f m, then turn", d);
               arm_deadline(Module::Plan, timeouts_.clear_move);
@@ -948,6 +976,53 @@ double PlanningMaster::rotate_back_out() const
     }
   }
   return 0.0;
+}
+
+// The path driven last (came_in_), backward from the pose nearest the robot, up to the first pose outside the rotate
+// padding (it can turn on the spot there), at most turn_clearance.max_backward long. Poses overlapping the map are
+// passed only at the start. Nothing when the robot is not on that path (within 0.15 m) or no such pose is in reach.
+std::optional<std::vector<Pose2D>> PlanningMaster::reverse_to_rotate_free() const
+{
+  const auto r = robot_->pose();
+  if (!r || came_in_.size() < 2 || !grid_.has_map() || grid_.rotate_free(r->x, r->y)) {
+    return std::nullopt;
+  }
+  size_t near = 0;
+  double best = std::numeric_limits<double>::max();
+  for (size_t i = 0; i < came_in_.size(); ++i) {
+    const double d = std::hypot(came_in_[i].x - r->x, came_in_[i].y - r->y);
+    if (d < best) {
+      best = d;
+      near = i;
+    }
+  }
+  if (best > 0.15 || near == 0) {
+    return std::nullopt;
+  }
+  std::vector<Pose2D> out;
+  bool escaping = !free_at(*r);
+  double length = 0.0;
+  Pose2D prev = *r;
+  for (size_t i = near; i-- > 0;) {
+    const Pose2D & q = came_in_[i];
+    length += std::hypot(q.x - prev.x, q.y - prev.y);
+    if (length > turn_params_.max_backward + 1e-9) {
+      return std::nullopt;
+    }
+    if (!free_at(q)) {
+      if (!escaping) {
+        return std::nullopt;
+      }
+    } else {
+      escaping = false;
+    }
+    out.push_back(q);
+    prev = q;
+    if (!escaping && grid_.rotate_free(q.x, q.y)) {
+      return out;
+    }
+  }
+  return std::nullopt;
 }
 
 bool PlanningMaster::room_to_turn_on_map(uint64_t id)

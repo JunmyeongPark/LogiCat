@@ -2,7 +2,7 @@
 """Virtual /detect server for real-robot state machine tests: no camera, results made up from a virtual world.
 
 The robot drives for real (Nav2, real map, real TF); what the wrist camera "sees" comes from a YAML list of virtual
-objects and bin tags in the map frame. Each goal dwells --dwell seconds (default 3: "looked at it for 3 s"), then
+objects and bin tags in the map frame. Each stationary goal dwells --dwell seconds (default 3: "looked at it for 3 s"), then
 returns every virtual object / tag inside the colour image of the real camera pose (map -> camera_color_optical_frame),
 with the floor plane from the same TF. Walls do not hide anything (there is no wall model here).
 
@@ -168,8 +168,11 @@ class VirtualDetect(Node):
     def detect(self, gh):
         res = Detect.Result()
         res.fault = FaultCode()
+        # The mission's views while driving ask for 1 frame at 1 Hz (search.drive_detect_rate): answer those at once
+        # so the seen floor grows as the robot moves; stationary looks (search, pick re-check) dwell.
+        dwell = self.a.drive_dwell if gh.request.frames == 1 else self.a.dwell
         t0 = time.monotonic()
-        while time.monotonic() - t0 < self.a.dwell:
+        while time.monotonic() - t0 < dwell:
             if gh.is_cancel_requested:
                 gh.canceled()
                 return res
@@ -220,6 +223,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--world', required=True, help='virtual objects and bin tags (map frame)')
     ap.add_argument('--dwell', type=float, default=3.0, help='seconds each /detect goal takes')
+    ap.add_argument('--drive-dwell', type=float, default=0.1,
+                    help='seconds for the 1-frame views the mission takes while driving')
     args, ros_args = ap.parse_known_args()
     rclpy.init(args=[sys.argv[0]] + ros_args)
     node = VirtualDetect(args)
