@@ -203,6 +203,30 @@ TEST(ApproachHeading, open_floor_keeps_the_heading)
   EXPECT_NEAR(*h, 0.3, 1e-12);
 }
 
+TEST(ApproachHeading, left_offset_checks_the_poses_it_stands_at)
+{
+  // Object at (1, 1), facing +x from 0.26 to 0.38 m before it. A wall up to y 0.83 under that stretch: head-on the
+  // footprint (y +-0.158 around 1.0) keeps 1.2 cm off it, with the object 3.5 cm left (robot 3.5 cm to the right)
+  // the footprint reaches y 0.807 and touches it, so the heading has to turn.
+  const PoseFree wall = off_rects({{0.40, 0.70, 0.80, 0.83}});
+  const auto head_on = approach_heading(1.0, 1.0, 0.0, 0.26, 0.38, wall, M_PI / 4.0);
+  ASSERT_TRUE(head_on.has_value());
+  EXPECT_NEAR(*head_on, 0.0, 1e-12);
+  const double left = 0.035;
+  const auto h = approach_heading(1.0, 1.0, 0.0, 0.26, 0.38, wall, M_PI / 4.0, 5.0 * M_PI / 180.0, 0.02, PoseFree(),
+    left);
+  ASSERT_TRUE(h.has_value());
+  EXPECT_GT(std::fabs(*h), 1e-6);
+  for (double d : {0.26, 0.32, 0.38}) {
+    const double c = std::cos(*h), s = std::sin(*h);
+    const Pose2D p{1.0 - d * c + left * s, 1.0 - d * s - left * c, *h};
+    EXPECT_TRUE(wall(p)) << d;
+    // the object sits at (d, left) in that base_link
+    EXPECT_NEAR(c * (1.0 - p.x) + s * (1.0 - p.y), d, 1e-9);
+    EXPECT_NEAR(-s * (1.0 - p.x) + c * (1.0 - p.y), left, 1e-9);
+  }
+}
+
 TEST(ApproachHeading, corner_turns_to_the_nearest_heading_that_fits)
 {
   // The variants that missed in p3_hidden: 114, 144 and 84 deg turn to the fan's near edge.

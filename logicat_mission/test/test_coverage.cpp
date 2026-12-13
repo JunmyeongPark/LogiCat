@@ -472,3 +472,47 @@ TEST(Coverage, lost_area_by_cause)
   EXPECT_FALSE(lost_area(LostCause::DroppedCarrying, std::nullopt, record, p));   // no robot pose
   EXPECT_FALSE(lost_area(LostCause::PickNotFound, robot, std::nullopt, p));       // no record
 }
+
+// Boxes move (2026-12-11): the LiDAR's view on top of the map. A box seen now hides the floor behind it and is no
+// floor; a box of the map that is gone hides nothing and its floor is floor to look at.
+TEST(Coverage, live_box_hides_the_floor_and_a_gone_map_box_does_not)
+{
+  CoverageParams p;
+  p.view = {{0.1, 0.5}, {0.1, -0.5}, {1.8, -0.9}, {1.8, 0.9}};
+  auto m = make_map();
+  for (int y = 9; y <= 10; ++y) {   // map box x 0.75-0.85, y 0.45-0.55
+    for (int x = 15; x <= 16; ++x) {
+      m.data[y * 40 + x] = 100;
+    }
+  }
+  CoverageGrid g(p);
+  g.set_map(m);
+  // live: the map box is gone, a new box at x 0.75-0.85, y 0.75-0.85
+  g.set_live([](double x, double y, double) {
+      if (x > 0.74 && x < 0.86 && y > 0.74 && y < 0.86) {return 100;}
+      if (x > 0.74 && x < 0.86 && y > 0.44 && y < 0.56) {return 0;}
+      return -128;
+    });
+  g.mark_view(0.2, 0.5, 0.0);
+  EXPECT_EQ(coverage_at(g, 0.8, 0.5), 0);     // the gone box's floor: seen
+  EXPECT_EQ(coverage_at(g, 1.2, 0.5), 0);     // and the floor behind it
+  EXPECT_EQ(coverage_at(g, 0.8, 0.8), 100);   // the new box
+  EXPECT_EQ(coverage_at(g, 1.0, 0.9), -1);    // behind the new box
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.8, 0.8, 0.0}));   // the robot cannot stand on the new box
+  EXPECT_TRUE(g.footprint_clear(Pose2D{0.8, 0.5, 0.0}));    // nor is it kept off the gone one
+  g.set_live({});                             // layer off: the map again
+  EXPECT_EQ(coverage_at(g, 0.8, 0.5), 100);
+  EXPECT_FALSE(g.footprint_clear(Pose2D{0.8, 0.5, 0.0}));
+  EXPECT_EQ(coverage_at(g, 0.8, 0.8), -1);    // it was a box while the camera looked: not seen
+}
+
+TEST(Coverage, live_layer_does_not_free_unknown_cells)
+{
+  auto m = make_map();
+  m.data[10 * 40 + 20] = -1;
+  CoverageGrid g;
+  g.set_map(m);
+  g.set_live([](double, double, double) {return 0;});
+  g.mark_view(0.2, 0.5, 0.0);
+  EXPECT_EQ(coverage_at(g, 1.025, 0.525), -1);   // still unknown, not floor
+}

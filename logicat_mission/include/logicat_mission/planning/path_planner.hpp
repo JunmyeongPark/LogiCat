@@ -66,6 +66,10 @@ public:
   bool start_turn_hits_object() const {return start_turn_hits_object_;}
   // Length of the straight approach at the end of the last path (it stands right at the target), 0 if none.
   double straight_tail() const;
+  // The last start() failed (no path, or a pose inside the drive padding) and only cells the LiDAR sees now block it:
+  // without them A* finds a drive-free way from where the robot stands (open_without_lidar). A box in the way, soon
+  // taken away (2026-12-11 rules). False after check_path() and for a refused start turn.
+  bool blocked_only_by_lidar() const;
 
 private:
   void set_path(const std::vector<Pose2D> & poses);
@@ -91,6 +95,7 @@ private:
   double pre_spin_{0.0};
   bool start_turn_blocked_{false};
   bool start_turn_hits_object_{false};
+  std::optional<Pose2D> plan_goal_;   // last start(): the A* goal (approach_lead before the goal); none after check_path
 };
 
 }  // namespace logicat_mission

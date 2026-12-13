@@ -186,6 +186,7 @@ private:
   int32_t held_{-1};
   int32_t active_{-1};
   double reach_x_{0.16};
+  double reach_left_{0.0};   // object this far left of base_link at the pick pose (VLA 2026-12-12: 0.035, jaw occlusion)
   bool unknown_objects_block_{true};   // false: class "unknown" records are not obstacles (real maze 2026-12-10: wall
                                        // bases and box edges recorded as unknown closed every path)
   std::set<int32_t> bin_read_;   // bins whose tag is read (indices of bin_poses); empty: all. The rest is inferred

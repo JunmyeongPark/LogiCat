@@ -15,6 +15,8 @@ PathTrackerConfig read_config(rclcpp::Node & node)
   c.retreat_distance = node.declare_parameter("path_tracker.retreat_distance", c.retreat_distance);
   c.unstick_angle = node.declare_parameter("path_tracker.unstick_angle", c.unstick_angle);
   c.stuck_time = node.declare_parameter("path_tracker.stuck.time", c.stuck_time);
+  c.box_hold_time = node.declare_parameter("path_tracker.stuck.box_hold_time", c.box_hold_time);
+  c.box_hold_margin = node.declare_parameter("path_tracker.stuck.box_hold_margin", c.box_hold_margin);
   c.recheck_period = node.declare_parameter("path_tracker.recheck.period", c.recheck_period);
   c.recheck_confirm = static_cast<int>(node.declare_parameter("path_tracker.recheck.confirm",
     static_cast<int64_t>(c.recheck_confirm)));
@@ -457,11 +459,27 @@ void PathTracker::watch_stuck()
   const bool blocked = last_output_moving_.nanoseconds() == 0 || (now - last_output_moving_).seconds() > 0.3;
   if (kind_ != Kind::Follow || !commanding || !blocked) {
     stuck_since_ = rclcpp::Time(0, 0, now.get_clock_type());
+    if (box_hold_logged_ && commanding && !blocked) {
+      RCLCPP_INFO(node_.get_logger(), "box hold over: moving again");
+    }
+    box_hold_logged_ = false;
     return;
   }
   if (stuck_since_.nanoseconds() == 0) {
     stuck_since_ = now;
   } else if (!stuck_reported_ && (now - stuck_since_).seconds() >= config_.stuck_time) {
+    const auto r = robot_.pose();
+    const double held = (now - stuck_since_).seconds();
+    if (config_.box_hold_time > 0.0 && r && held < config_.stuck_time + config_.box_hold_time &&
+      grid_.lidar_only_near(*r, fp_back_, fp_front_, fp_half_, config_.box_hold_margin))
+    {
+      if (!box_hold_logged_) {
+        box_hold_logged_ = true;
+        RCLCPP_WARN(node_.get_logger(), "held at a box (the LiDAR sees it, the map has none there): wait up to %.0f s "
+          "for it to be taken away", config_.box_hold_time);
+      }
+      return;
+    }
     stuck_reported_ = true;
     RCLCPP_WARN(node_.get_logger(), "stuck: control commands motion, /cmd_vel has been zero for %.1f s",
       config_.stuck_time);

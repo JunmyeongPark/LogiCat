@@ -284,7 +284,7 @@ TurnClearance turn_room_on_map(
 
 std::optional<double> approach_heading(
   double ox, double oy, double wanted, double near, double far, const PoseFree & free, double max_turn,
-  double step, double sample, const PoseFree & room)
+  double step, double sample, const PoseFree & room, double left)
 {
   if (!free) {
     return wanted;
@@ -293,13 +293,14 @@ std::optional<double> approach_heading(
   const auto fits = [&](double yaw) {
       const double c = std::cos(yaw);
       const double s = std::sin(yaw);
+      // base_link d behind the object and `left` to its right: the object at (d, left) in base_link
+      const auto at = [&](double d) {return Pose2D{ox - d * c + left * s, oy - d * s - left * c, yaw};};
       for (int k = 0; k <= n; ++k) {
-        const double d = near + (far - near) * k / n;
-        if (!free(Pose2D{ox - d * c, oy - d * s, yaw})) {
+        if (!free(at(near + (far - near) * k / n))) {
           return false;
         }
       }
-      return !room || room(Pose2D{ox - near * c, oy - near * s, yaw});
+      return !room || room(at(near));
     };
   const int turns = step > 0.0 ? static_cast<int>(std::floor(max_turn / step + 1e-9)) : 0;
   for (int k = 0; k <= turns; ++k) {

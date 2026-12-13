@@ -54,6 +54,7 @@ private:
   double reach_x_min_{0.13};
   double reach_x_max_{0.20};
   double reach_y_{0.05};
+  double reach_left_{0.0};   // centre of the +-reach_y window (= target_planner.reach_left, 2026-12-12)
   double match_radius_{0.10};
   double still_time_{0.5};
   double still_timeout_{0.0};   // s, 0 = wait as long as it takes (no timeouts for now)

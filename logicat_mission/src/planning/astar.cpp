@@ -137,4 +137,27 @@ AStarResult plan_astar(const ObstacleGrid & grid, const Pose2D & start, const Po
   return res;
 }
 
+bool open_without_lidar(const ObstacleGrid & grid, const Pose2D & start, const Pose2D & goal, double skip_start,
+  const AStarParams & p)
+{
+  if (!grid.has_map() || grid.lidar_cells() == 0) {
+    return false;   // nothing only the LiDAR sees: the way is shut by the map or the objects
+  }
+  ObstacleGrid g = grid;
+  g.clear_lidar();
+  g.update();
+  const auto r = plan_astar(g, start, goal, p);
+  if (!r.found) {
+    return false;
+  }
+  double along = 0.0;
+  for (size_t i = 1; i < r.poses.size(); ++i) {
+    along += std::hypot(r.poses[i].x - r.poses[i - 1].x, r.poses[i].y - r.poses[i - 1].y);
+    if (along >= skip_start && !g.drive_free(r.poses[i].x, r.poses[i].y)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace logicat_mission

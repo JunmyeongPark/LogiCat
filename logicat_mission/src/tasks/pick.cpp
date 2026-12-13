@@ -25,6 +25,7 @@ Pick::Pick(rclcpp::Node & node, EventSink sink, RobotState & robot, ArmMotion & 
   reach_x_min_ = node_.declare_parameter("pick.reach_x_min", reach_x_min_);
   reach_x_max_ = node_.declare_parameter("pick.reach_x_max", reach_x_max_);
   reach_y_ = node_.declare_parameter("pick.reach_y", reach_y_);
+  reach_left_ = node_.declare_parameter("pick.reach_left", reach_left_);
   match_radius_ = node_.declare_parameter("pick.match_radius", match_radius_);
   still_time_ = node_.declare_parameter("pick.still_time", still_time_);
   still_timeout_ = node_.declare_parameter("pick.still_timeout", still_timeout_);
@@ -173,7 +174,7 @@ void Pick::check(const Detect::Result & r)
   const double by = -std::sin(robot->yaw) * dx + std::cos(robot->yaw) * dy;
   // A partly seen object goes on to the pick: execute_pick looks again as the VLA tests did (camera down / to the
   // side, learning/smolvla/pick_detect.py) and fails F20 when it still cannot see it whole.
-  if (bx < reach_x_min_ || bx > reach_x_max_ || std::fabs(by) > reach_y_) {
+  if (bx < reach_x_min_ || bx > reach_x_max_ || std::fabs(by - reach_left_) > reach_y_) {
     char buf[96];
     std::snprintf(buf, sizeof(buf), "at x %.3f, y %.3f m%s", bx, by, best->partial ? ", partly seen" : "");
     report_check(CheckReason::NotInReach, buf);

@@ -132,6 +132,11 @@ private:
   std::function<void()> replan_;           // the current PATH_PLANNING request's plan, for room_to_turn_on_map
   uint64_t map_room_request_{0};           // request the moves below were made for
   int map_room_moves_{0};
+  size_t map_cleared_logged_{0};
+  double box_wait_max_{30.0};        // path_planner.box_wait.max_time [s], 0 = off
+  double box_wait_period_{1.0};      // path_planner.box_wait.period [s]
+  uint64_t box_wait_request_{0};     // planning request waiting for a box to go
+  double box_wait_since_{0.0};       // [s, node clock]   // grid.map_cleared_cells() last logged
   double rotate_back_out() const;                  // at most two per request
   std::optional<std::vector<Pose2D>> reverse_to_rotate_free() const;   // came_in_ backward until it can turn
   std::vector<Pose2D> came_in_;            // last path driven (forward headings), to back out along (reverse_out)

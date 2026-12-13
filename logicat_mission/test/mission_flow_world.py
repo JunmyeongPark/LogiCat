@@ -4,7 +4,10 @@
 Starts mission_node (config/mission.yaml + scenario overrides) and robot_state_publisher (real URDF, robot:=mine as on pa01),
 and plays everything around them, so no ros2_control is needed (2026-12-09: no Nav2 either):
   - map -> odom -> base_footprint TF and /odom (the robot pose), /map (saved map: walls, boxes, bins)
-  - /scan_filtered (ray cast on the map and the box that appears while driving; the rear +-19 deg is blind)
+  - /scan_filtered (ray cast on what is there now: walls, bins, the boxes standing now (not the boxes of the map that
+    are gone), the box that appears while driving; the rear +-19 deg is blind)
+  Boxes move (2026-12-11 rules): the map is made once; boxes of the map may be gone (--boxes-gone, --box-vanish),
+  boxes may stand where the map has none (--boxes-new, --box-appear), 0-5 of them (--boxes).
   - /cmd_vel (what reaches the wheels after the collision monitor)
   - arm / gripper FollowJointTrajectory servers and /joint_states, controller_manager list/switch services
   - control in place of logicat_control's control_master: /track/goal -> /track/status (NORMAL with the APPROACH
@@ -179,7 +182,7 @@ def place_boxes(walls, size, keep_clear, reach, start, n, seed, box=(0.205, 0.07
 
 
 def _p3(seed, objects=None, box=(0.205, 0.07), box_h=0.205, tags=(0, 1, 2), materials=('can', 'plastic', 'paper'),
-        clear=INSCRIBED + 0.02, near=0.24, check=0.40):
+        clear=INSCRIBED + 0.02, near=0.24, check=0.40, nbox=5):
     seg = [((0.075, 0.05), (2.325, 0.05)), ((2.325, 0.05), (2.325, 1.95)), ((2.325, 1.95), (0.075, 1.95)),
            ((0.075, 1.95), (0.075, 0.05)), ((1.575, 0.05), (1.575, 0.45)), ((0.825, 1.95), (0.825, 1.55))]
     walls = [(min(a[0], b[0]) - 0.015, min(a[1], b[1]) - 0.015, max(a[0], b[0]) + 0.015, max(a[1], b[1]) + 0.015)
@@ -191,7 +194,7 @@ def _p3(seed, objects=None, box=(0.205, 0.07), box_h=0.205, tags=(0, 1, 2), mate
     fronts = [(b[2] - check, b[3]) for b in bins] + [(b[2] - 0.25, b[3]) for b in bins]   # tag reading, placing
     keep = ([(o[1], o[2], 0.30) for o in objects] + [(x, y, 0.30) for x, y in fronts] +
             [(b[2], b[3], 0.35) for b in bins] + [(start[0], start[1], 0.40)] + [(r[0], r[1], 0.30) for r in route])
-    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, 5, seed, box,
+    boxes = place_boxes(walls, (2.45, 2.05), keep, [(o[1], o[2]) for o in objects] + fronts, start, nbox, seed, box,
                         clear, near)
     return dict(walls=walls + boxes, boxes=boxes, box_h=box_h, size=(2.45, 2.05), arena_usd=str(P3_DIR / 'arena_p3.usda'),
                 draw_bins=False, bin_size=(0.196, 0.246), bins=bins, objects=objects, route=route, start=start)
@@ -219,16 +222,21 @@ BIN_CHECK = float(yaml.safe_load((REPO / 'logicat_mission/config/mission.yaml').
     'ros__parameters']['target_planner']['bin_check_distance'])   # tag reading spot in front of a bin (kept clear)
 
 
-def _p3_random(seed):
-    """Objects first (off walls, bins and their fronts, the start and the viewpoints, apart), then the 5 boxes kept
+def _p3_random(seed, nbox=5, gone=0, new=0):
+    """Objects first (off walls, bins and their fronts, the start and the viewpoints, apart), then the boxes kept
     0.30 m off them and placed only where the robot can still reach every object and bin front from the start.
-    The same seed gives the same layout; a layout that cannot take 5 boxes is drawn again."""
+    The same seed gives the same layout; a layout that cannot take the boxes is drawn again.
+    Boxes move (2026-12-11 rules): `nbox` boxes in the map, `gone` of them not there when the mission starts, `new`
+    more standing where the map has none (nbox - gone + new <= 5, all of them together still leave every place
+    reachable)."""
+    if not (0 <= gone <= nbox and nbox - gone + new <= 5 and nbox + new <= 8):
+        raise ValueError(f'boxes: {nbox} in the map, {gone} gone, {new} new: 0-5 standing, gone <= in the map')
     import random
     rng = random.Random(seed)
     materials = ['can', 'plastic', 'paper']
     rng.shuffle(materials)            # bin slots south -> north; only their AprilTags tell them apart
     kw = dict(box=(0.21, 0.07), box_h=0.21, tags=tuple(TAG_OF[m] for m in materials), materials=tuple(materials),
-              clear=TURN_R + 0.02, near=0.35, check=BIN_CHECK)
+              clear=TURN_R + 0.02, near=0.35, check=BIN_CHECK, nbox=nbox + new)
     base = _p3(f'p3_random_{seed}_probe', **kw)   # walls, bins, route
     walls = base['walls'][:6]
     bins, route, start = base['bins'], base['route'], base['start']
@@ -253,9 +261,12 @@ def _p3_random(seed):
                                 round(rng.uniform(0.0, 180.0), 1) if lying else 0.0))
                 break
         spec = _p3(f'p3_random_{seed}_{attempt}', objects, **kw)
-        if len(objects) == 3 and len(spec['boxes']) == 5:
+        if len(objects) == 3 and len(spec['boxes']) == nbox + new:
+            placed = spec['boxes']
+            in_map, extra = placed[:nbox], placed[nbox:]
+            spec = dict(spec, walls=walls + in_map, boxes=in_map, real_boxes=in_map[gone:] + extra)
             return dict(spec, real_arm=True, assume_grasp=True, seed=seed)
-    raise RuntimeError(f'seed {seed}: no layout with 3 objects and 5 boxes')
+    raise RuntimeError(f'seed {seed}: no layout with 3 objects and {nbox + new} boxes')
 
 
 def yaw_msg(yaw):
@@ -287,7 +298,13 @@ class World(Node):
         self.objects = {f'o{i}': dict(cls=o[0], x=o[1], y=o[2], h=o[3], posture=o[4] if len(o) > 4 else 0,
                                       yaw=math.radians(o[5]) if len(o) > 5 else 0.0, state='floor')
                         for i, o in enumerate(spec['objects'])}
-        self.walls = list(spec['walls'])
+        map_boxes = [tuple(b) for b in spec.get('boxes', [])]
+        self.fixed = [w for w in spec['walls'] if tuple(w) not in map_boxes]   # fence, inner walls
+        self.map_boxes = map_boxes                                           # boxes in /map
+        self.real_boxes = [tuple(b) for b in spec.get('real_boxes', map_boxes)]   # boxes standing now
+        self.walls = self.fixed + self.real_boxes
+        self.box_holds = 0               # drive steps held at a box (the collision monitor; a box nobody avoided)
+        self.vanished = None             # the map box taken away during the mission (--box-vanish)
         self.dynamic = None              # (x0, y0, x1, y1) once the box has appeared (LiDAR sees it, map does not)
         self.held, self.bumped, self.missed = None, set(), set()
         self.arm_out = 0                 # drive steps with the arm off its travel pose (issue #29)
@@ -306,7 +323,9 @@ class World(Node):
         w, h = spec.get('size', (2.0, 2.3))
         self.nx, self.ny = int(math.ceil(w / RES)), int(math.ceil(h / RES))
         self.bins = spec.get('bins', BINS)
-        self.static_occ = self.rasterize(self.walls, bins=True)
+        self.static_occ = self.rasterize(self.walls, bins=True)       # what is there (LiDAR, bumps)
+        self.map_occ = (self.static_occ if self.real_boxes == self.map_boxes else
+                        self.rasterize(self.fixed + self.map_boxes, bins=True))   # what the map says (never changes)
 
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.tf_pub = self.create_publisher(TFMessage, '/tf', 50)
@@ -445,7 +464,7 @@ class World(Node):
         m.info.resolution = RES
         m.info.width, m.info.height = self.nx, self.ny
         m.info.origin.orientation.w = 1.0
-        m.data = [100 if v else 0 for v in self.static_occ]
+        m.data = [100 if v else 0 for v in self.map_occ]
         self.map_pub.publish(m)
 
     def grid_value(self, x, y):
@@ -660,8 +679,8 @@ class World(Node):
                              for b in self.bins],
                        bin_size=list(self.spec.get('bin_size', (0.2, 0.2))), draw_bins=self.spec.get('draw_bins', True),
                        arena_usd=self.spec.get('arena_usd', ''), size=list(self.spec.get('size', (2.0, 2.3))),
-                       walls=[list(w) for w in self.walls if w not in self.spec.get('boxes', [])],
-                       boxes=[list(b) for b in self.spec.get('boxes', [])],
+                       walls=[list(w) for w in self.fixed],
+                       boxes=[list(b) for b in self.real_boxes],
                        dynamic=list(self.dynamic) if self.dynamic else None,
                        mission=(self.mission.state_line if self.mission else ''))
         self.world_pub.publish(String(data=json.dumps(msg)))
@@ -775,32 +794,103 @@ class World(Node):
                 step = speed * 0.05
                 nx_, ny_ = (px + dx / dist * step, py + dy / dist * step) if dist > step else (x, y)
                 nyaw = pyaw + max(-TURN * 0.05, min(TURN * 0.05, dyaw))
-                if check_lidar and self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
+                if check_lidar and ((self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False))
+                                    or self.box_hit(nx_, ny_, nyaw)):
                     self.twist = (0.0, 0.0)
+                    self.box_holds += 1
                     return None                  # collision monitor: hold
                 self.pose = [nx_, ny_, nyaw]
                 self.twist = (SPEED if dist > 1e-3 else 0.0, TURN if abs(dyaw) > 1e-3 else 0.0)
                 self.check_bumps()
             time.sleep(0.05)
 
+    def box_hit(self, x, y, yaw):
+        """The footprint at (x, y, yaw) on a box standing now (map or not; the planner keeps off the map ones, the
+        collision monitor holds the robot at any)."""
+        if not self.real_boxes:
+            return False
+        c, s = math.cos(yaw), math.sin(yaw)
+        fx = FOOT[0]
+        while fx <= FOOT[1] + 1e-9:
+            fy = -FOOT[2]
+            while fy <= FOOT[2] + 1e-9:
+                px, py = x + c * fx - s * fy, y + s * fx + c * fy
+                if any(b[0] <= px <= b[2] and b[1] <= py <= b[3] for b in self.real_boxes):
+                    return True
+                fy += RES / 2
+            fx += RES / 2
+        return False
+
+    def maybe_vanish(self, poses):
+        """--box-vanish: on the 3rd drive the box of the map nearest its path is taken away (the map keeps it)."""
+        if not self.spec.get('vanish') or self.vanished or self.drives < 3 or not poses:
+            return
+        cands = [b for b in self.real_boxes if b in self.map_boxes]
+        if not cands:
+            return
+        def dist(b):
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            return min(math.hypot(px - cx, py - cy) for px, py, _ in poses)
+        b = min(cands, key=dist)
+        with self.lock:
+            self.real_boxes = [r for r in self.real_boxes if r != b]
+            self.walls = self.fixed + self.real_boxes
+            self.static_occ = self.rasterize(self.walls, bins=True)
+            self.vanished = b
+        print(f'  !! the map box at ({(b[0] + b[2]) / 2:.2f}, {(b[1] + b[3]) / 2:.2f}) was taken away '
+              f'({dist(b):.2f} m from the path; the map still has it)', flush=True)
+
+    def clear_dynamic_later(self):
+        """--box-clear-after T: the box that appeared is taken away T s later (2026-12-11: boxes block the way and are
+        soon taken away)."""
+        t = self.spec.get('dynamic_clear')
+        if not t:
+            return
+
+        def clear():
+            time.sleep(t)
+            with self.lock:
+                b, self.dynamic = self.dynamic, None
+            if b:
+                print(f'  !! the box at ({(b[0] + b[2]) / 2:.2f}, {(b[1] + b[3]) / 2:.2f}) was taken away after {t:.0f} s',
+                      flush=True)
+        threading.Thread(target=clear, daemon=True).start()
+
     def maybe_spawn_dynamic(self, poses=None, approach=False):
         d = self.spec.get('dynamic')
-        if d == 'ahead':   # on the first long drive from the 2nd on: a box across the path 0.45 m ahead
-            if self.dynamic is not None or self.drives < 2 or approach or not poses:
-                return
+        if d in ('ahead', 'narrow'):   # on the first long drive from the 2nd on: a box across the path 0.45 m ahead
+            if self.dynamic is not None or self.drives < 2 or approach or not poses:   # (narrow: where the way is
+                return                                                               # narrowest, 0.45 m on)
             along = [0.0]
             for a, b in zip(poses, poses[1:]):
                 along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
             if along[-1] < 0.9:
                 return
             k = next(i for i, s_ in enumerate(along) if s_ >= 0.45)
+            if d == 'narrow':
+                def width(i):   # free width across the path at pose i (each side up to 0.5 m)
+                    x, y = poses[i][0], poses[i][1]
+                    nx_, ny_ = poses[min(i + 1, len(poses) - 1)][0] - x, poses[min(i + 1, len(poses) - 1)][1] - y
+                    n = math.hypot(nx_, ny_) or 1.0
+                    px, py = -ny_ / n, nx_ / n
+                    w = 0.0
+                    for sgn in (1, -1):
+                        r = 0.0
+                        while r < 0.5 and not self.occupied(x + sgn * r * px, y + sgn * r * py, lidar=False):
+                            r += 0.01
+                        w += r
+                    return w
+                cand = [i for i, s_ in enumerate(along) if 0.45 <= s_ <= along[-1] - 0.35]
+                if cand:
+                    k = min(cand, key=width)
             cx, cy = poses[k][0], poses[k][1]
             nxt = poses[min(k + 1, len(poses) - 1)]
             hx, hy = (0.035, 0.1025) if abs(nxt[0] - cx) >= abs(nxt[1] - cy) else (0.1025, 0.035)
             with self.lock:
                 self.dynamic = (cx - hx, cy - hy, cx + hx, cy + hy)
             self.spec = dict(self.spec, dynamic=None)
-            print(f'  !! a box appeared across the path at ({cx:.2f}, {cy:.2f}), 0.45 m ahead', flush=True)
+            print(f'  !! a box appeared across the path at ({cx:.2f}, {cy:.2f}), {along[k]:.2f} m ahead', flush=True)
+            self.clear_dynamic_later()
             return
         if d and self.dynamic is None and self.drives >= 2:
             def appear():
@@ -808,6 +898,7 @@ class World(Node):
                 with self.lock:
                     self.dynamic = d[:4]
                 print(f'  !! a box appeared at ({d[0]:.2f}..{d[2]:.2f}, {d[1]:.2f}..{d[3]:.2f}) during a drive', flush=True)
+                self.clear_dynamic_later()
             threading.Thread(target=appear, daemon=True).start()
             self.spec = dict(self.spec, dynamic=None)
 
@@ -830,6 +921,7 @@ class World(Node):
             return self.follow_reverse(gh, me, poses)
         approach = gh.request.controller_id == 'Approach'
         self.maybe_spawn_dynamic(poses, approach)
+        self.maybe_vanish(poses)
         self.motion = f'follow_path {len(poses)} poses from ({poses[0][0]:.2f}, {poses[0][1]:.2f}) to ' \
             f'({poses[-1][0]:.2f}, {poses[-1][1]:.2f}, {math.degrees(poses[-1][2]):.0f} deg)'
         vmax, look, dt = (V_APPROACH if approach else SPEED), LOOKAHEAD, 0.05
@@ -880,7 +972,8 @@ class World(Node):
             nx_, ny_ = x + v * math.cos(nyaw) * dt, y + v * math.sin(nyaw) * dt
             if math.hypot(gx - nx_, gy - ny_) < v * dt and near >= len(poses) - 3:
                 nx_, ny_ = gx, gy
-            if self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False):
+            if (self.dynamic and self.footprint_hits(nx_, ny_, nyaw, objects=False)) or self.box_hit(nx_, ny_, nyaw):
+                self.box_holds += 1
                 self.twist = (0.0, 0.0)          # collision monitor holds the robot until the goal is cancelled
                 self.cmd_nav.publish(self.twist_msg(max(v, 0.08)))
                 self.cmd_out.publish(self.twist_msg(0.0))
@@ -1276,9 +1369,18 @@ def describe(spec):
     for o in spec['objects']:
         print(f"  object {o[0]:6s} ({o[1]:.2f}, {o[2]:.2f}) {names.get(o[4] if len(o) > 4 else 0, '?')}"
               + (f', long axis {o[5]:.0f} deg' if len(o) > 5 and o[4] == POSTURE_LYING else ''), flush=True)
-    for i, b in enumerate(spec.get('boxes', [])):
+    real = [tuple(b) for b in spec.get('real_boxes', spec.get('boxes', []))]
+    in_map = [tuple(b) for b in spec.get('boxes', [])]
+    for i, b in enumerate(in_map + [b for b in real if b not in in_map]):
+        where = ('in the map, standing' if b in in_map and b in real else 'in the map, GONE' if b in in_map
+                 else 'NOT in the map, standing')
         print(f'  box {i} centre ({(b[0] + b[2]) / 2:.2f}, {(b[1] + b[3]) / 2:.2f}), '
-              f'{b[2] - b[0]:.2f} x {b[3] - b[1]:.2f} m, {spec.get("box_h", 0.205):.2f} m tall', flush=True)
+              f'{b[2] - b[0]:.2f} x {b[3] - b[1]:.2f} m, {spec.get("box_h", 0.205):.2f} m tall: {where}', flush=True)
+    if spec.get('vanish'):
+        print('  a box of the map is taken away on the 3rd drive', flush=True)
+    if spec.get('dynamic'):
+        print(f"  a box appears across the path on a long drive from the 2nd on ({spec['dynamic']})"
+              + (f", taken away {spec['dynamic_clear']:.0f} s later" if spec.get('dynamic_clear') else ''), flush=True)
 
 
 def run(name, timeout, ws_env, spec=None, hold=False):
@@ -1338,6 +1440,7 @@ def run(name, timeout, ws_env, spec=None, hold=False):
         at_home = math.hypot(x - home[0], y - home[1]) < 0.1
         bumps = len(w.bumped)
         result['arm_out'] = w.arm_out
+        result['box_holds'] = w.box_holds
         swept = sum(rec for _, rec in w.bumped)   # recorded ones (finding 4: room to turn)
         result.update(ok=bool(m and m.state == MissionState.DONE and placed == spec.get('expect_placed', 3) and at_home
                               and not w.arm_out), placed=placed,
@@ -1376,7 +1479,8 @@ def run(name, timeout, ws_env, spec=None, hold=False):
 
 # An object wedged in the only corridor to the bins: the mission ends in F42 (route blocked, no countermeasure yet).
 # Such layouts will not be given; kept to reproduce F42.
-NOT_PROVIDED = ('corridor', 'swap', 'dynamic', 'p3_dynamic')   # + no box appears while driving (2026-12-04)
+# 2026-12-11 rules: boxes may appear while driving (p3_dynamic) and may be gone (p3_boxes_moved) -> both are given now.
+NOT_PROVIDED = ('corridor', 'swap', 'dynamic')
 # 'all' runs the team maze only (arena_p3); the rectangle mazes and the scanned arena stay for debugging.
 DEFAULT = ('p3', 'p3_hidden', 'p3_miss')
 EXPECT = {'p3_miss_all': ('C8',), 'p3_dynamic': ('K14',), 'p3_miss': ('C8',), 'p3_hidden': ('E1',),'corridor': ('P9', 'S12', 'X1'), 'hidden': ('E1',), 'dynamic': ('K14',), 'miss': ('C8',), 'swap': ('X1', 'P9', 'S12')}
@@ -1402,6 +1506,15 @@ def main():
                     help='turn_clearance.enabled false: plan without making room to turn first (to compare)')
     ap.add_argument('--no-approach-turn', action='store_true',
                     help='target_planner.approach_turn_deg 0: approach headings not turned to fit the map (to compare)')
+    ap.add_argument('--boxes', type=int, default=5, help='p3_random: boxes in the map (0-5, default 5)')
+    ap.add_argument('--boxes-gone', type=int, default=0, help='p3_random: of them, not there at the start')
+    ap.add_argument('--boxes-new', type=int, default=0, help='p3_random: more boxes standing, not in the map')
+    ap.add_argument('--box-vanish', action='store_true', help='p3_random: a map box near the path goes on the 3rd drive')
+    ap.add_argument('--box-appear', nargs='?', const='ahead', choices=['ahead', 'narrow'], default=None,
+                    help='p3_random: a box appears across the path while driving (ahead: 0.45 m ahead, narrow: where '
+                         'the way is narrowest)')
+    ap.add_argument('--box-clear-after', type=float, default=0.0,
+                    help='the box that appeared is taken away this many s later (0: it stays)')
     ap.add_argument('--param', action='append', metavar='KEY=VALUE',
                     help='set a planning_master parameter, e.g. search.scan_at_start=true (repeatable)')
     a = ap.parse_args()
@@ -1412,7 +1525,13 @@ def main():
     if a.scenario == 'p3_random':
         import random
         seed = a.seed if a.seed is not None else random.randrange(10000)
-        spec = _p3_random(seed)
+        spec = _p3_random(seed, a.boxes, a.boxes_gone, a.boxes_new)
+        if a.box_vanish:
+            spec['vanish'] = True
+        if a.box_appear:
+            spec['dynamic'] = a.box_appear
+        if a.box_clear_after > 0:
+            spec['dynamic_clear'] = a.box_clear_after
         if a.bin_jitter > 0:   # bins moved along the wall; the mission keeps the configured places (bins_config)
             rng = random.Random(seed + 1)
             spec['bins_config'] = spec['bins']
@@ -1431,7 +1550,7 @@ def main():
         ok = r['ok'] and rows_ok
         fails += not ok
         print(f'{"PASS" if ok else "FAIL"} {r["name"]}: {r.get("state")}, placed {r.get("placed")}/3, home {r.get("home")}, '
-              f'drove into {r.get("bumps")} ({r.get("swept")} recorded)' +
+              f'drove into {r.get("bumps")} ({r.get("swept")} recorded), held at a box {r.get("box_holds")} steps' +
               ('' if rows_ok else f', expected one of rows {want}'))
     return 1 if fails else 0
 

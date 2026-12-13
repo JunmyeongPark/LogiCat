@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "logicat_mission/planning/astar.hpp"
@@ -348,4 +349,183 @@ TEST(ObstacleGrid, TurnClearSeesLidarCellsNotObjectsUnlessAsked)
   g.update();
   EXPECT_FALSE(g.turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));
   EXPECT_TRUE(ObstacleGrid().turn_clear(r, to, 1, 0.21, 0.10, 0.158, 0.0));   // no map: nothing to check
+}
+
+// ---- Boxes move (2026-12-11 mission rules): the map is never changed, a box of the map that is gone stops counting
+// once the LiDAR sees through it, a box that is (back) there counts again; walls never stop counting.
+
+namespace
+{
+
+// The box map plus a standing 21 x 7 cm box at x 0.95-1.02, y 0.90-1.11 and a 0.45 m inner wall touching the fence.
+nav_msgs::msg::OccupancyGrid maze_with_box()
+{
+  auto m = box_map();
+  add_wall(m, 0.95, 0.90, 1.02, 1.11);   // the box, as SLAM saw it when the map was made
+  add_wall(m, 1.50, 0.00, 1.53, 0.45);   // inner wall from the south fence
+  return m;
+}
+
+// `times` scans from (0.3, 1.0) facing +x, beams every 0.3 deg from a0 to a1 [rad], nothing hit (the box is gone).
+void sweep(ObstacleGrid & g, int times, double a0 = -0.25, double a1 = 0.25)
+{
+  const double step = 0.3 * M_PI / 180.0;
+  std::vector<float> r(static_cast<size_t>((a1 - a0) / step) + 1, std::numeric_limits<float>::infinity());
+  for (int t = 0; t < times; ++t) {
+    g.add_scan(Pose2D{0.3, 1.0, 0.0}, a0, step, r, 0.05, 3.5);
+  }
+}
+
+}  // namespace
+
+TEST(ObstacleGrid, MapBoxSeenThroughStopsCountingAfterPasses)
+{
+  ObstacleGrid g;
+  g.set_map(maze_with_box());
+  g.update();
+  EXPECT_TRUE(g.lethal(0.985, 1.0));
+  sweep(g, 4);   // 4 scans: not yet (map_clear_passes 5), however many beams of a scan went through a cell
+  g.update();
+  EXPECT_TRUE(g.lethal(0.985, 1.0));
+  EXPECT_EQ(g.map_cleared_cells(), 0u);
+  sweep(g, 1);
+  g.update();
+  EXPECT_FALSE(g.lethal(0.985, 1.0));
+  EXPECT_FALSE(g.lethal(0.985, 0.92));
+  EXPECT_TRUE(g.drive_free(0.985, 1.0));     // no padding left either
+  EXPECT_GT(g.map_cleared_cells(), 0u);
+  EXPECT_TRUE(g.lethal(0.01, 1.0));          // the fence still counts
+}
+
+TEST(ObstacleGrid, MapBoxOnlyWhereTheBeamsWent)
+{
+  ObstacleGrid g;
+  g.set_map(maze_with_box());
+  sweep(g, 5, 0.08, 0.25);   // only the north end of the box was seen through
+  g.update();
+  EXPECT_FALSE(g.lethal(0.985, 1.08));
+  EXPECT_TRUE(g.lethal(0.985, 0.93));        // the rest was not looked at: still an obstacle
+}
+
+TEST(ObstacleGrid, MapBoxBackCountsAgain)
+{
+  ObstacleGrid g;
+  g.set_map(maze_with_box());
+  sweep(g, 5);
+  g.update();
+  ASSERT_FALSE(g.lethal(0.985, 1.0));
+  beam(g, 0.5, 1.0, 0.46f);   // a hit on the box cell (x 0.96): it is back
+  g.update();
+  EXPECT_TRUE(g.lethal(0.96, 1.0));
+  EXPECT_FALSE(g.map_cleared_cell(static_cast<int>(0.96 / 0.03), static_cast<int>(1.0 / 0.03)));
+}
+
+TEST(ObstacleGrid, WallsAndBoxesTouchingThemAlwaysCount)
+{
+  auto m = maze_with_box();
+  add_wall(m, 0.03, 1.40, 0.10, 1.61);   // a box standing against the west fence: one blob with the fence
+  ObstacleGrid g;
+  g.set_map(m);
+  for (int i = 0; i < 10; ++i) {   // beams "through" the inner wall and the box at the fence (pose error)
+    g.add_scan(Pose2D{1.0, 0.2, 0.0}, 0.0, 0.0, {0.9f}, 0.05, 3.5);
+    g.add_scan(Pose2D{0.5, 1.5, M_PI}, 0.0, 0.0, {0.47f}, 0.05, 3.5);
+  }
+  g.update();
+  EXPECT_TRUE(g.lethal(1.515, 0.2));
+  EXPECT_TRUE(g.lethal(0.06, 1.5));
+  EXPECT_EQ(g.map_cleared_cells(), 0u);
+}
+
+TEST(ObstacleGrid, MapClearingCanBeTurnedOff)
+{
+  GridParams p;
+  p.map_movable_max = 0.0;
+  ObstacleGrid g(p);
+  g.set_map(maze_with_box());
+  sweep(g, 10);
+  g.update();
+  EXPECT_TRUE(g.lethal(0.985, 1.0));
+  p.map_clear_passes = 0;
+  p.map_movable_max = 0.35;
+  ObstacleGrid h(p);
+  h.set_map(maze_with_box());
+  sweep(h, 10);
+  h.update();
+  EXPECT_TRUE(h.lethal(0.985, 1.0));
+}
+
+TEST(ObstacleGrid, SameMapAgainKeepsWhatTheLidarSaw)
+{
+  ObstacleGrid g;
+  g.set_map(maze_with_box());
+  sweep(g, 5);
+  g.set_map(maze_with_box());   // map_server latched copy again
+  g.update();
+  EXPECT_FALSE(g.lethal(0.985, 1.0));
+}
+
+TEST(ObstacleGrid, LiveValueForOtherGrids)
+{
+  ObstacleGrid g;
+  g.set_map(maze_with_box());
+  beam(g, 0.5, 0.5, 0.5f);      // a new box at (1.0, 0.5)
+  sweep(g, 5);      // the map box is gone
+  g.update();
+  EXPECT_EQ(g.live_value(1.0, 0.5, 0.025), 100);
+  EXPECT_EQ(g.live_value(0.985, 1.0, 0.025), 0);
+  EXPECT_EQ(g.live_value(0.01, 1.0, 0.025), -128);   // fence: the map value
+  EXPECT_EQ(g.live_value(0.6, 1.5, 0.025), -128);    // free floor: the map value
+}
+
+// A box in the way, soon taken away (2026-12-11): the planner waits when only what the LiDAR sees blocks the way.
+TEST(AStar, OpenWithoutLidarOnlyWhenTheLidarAloneBlocks)
+{
+  auto m = box_map();
+  add_wall(m, 0.0, 0.97, 0.70, 1.03);   // a wall across y = 1 with a 0.6 m gap at x 0.7-1.3
+  add_wall(m, 1.30, 0.97, 2.0, 1.03);
+  ObstacleGrid g;
+  g.set_map(m);
+  g.update();
+  const Pose2D from{1.0, 0.4, M_PI / 2};
+  const Pose2D to{1.0, 1.6, M_PI / 2};
+  ASSERT_TRUE(plan_astar(g, from, to).found);
+  EXPECT_FALSE(open_without_lidar(g, from, to, 0.10));   // nothing only the LiDAR sees
+  for (double x = 0.70; x <= 1.30; x += 0.01) {          // a box (and its neighbour) across the gap
+    g.add_scan(Pose2D{x, 0.5, M_PI / 2}, 0.0, 0.0, {0.5f}, 0.05, 3.5);
+  }
+  g.update();
+  EXPECT_FALSE(plan_astar(g, from, to).found);
+  EXPECT_TRUE(open_without_lidar(g, from, to, 0.10));    // the map leaves the gap: wait for the box to go
+  EXPECT_GT(g.lidar_cells(), 0u);                        // the grid itself is not changed
+  EXPECT_FALSE(plan_astar(g, from, to).found);
+}
+
+TEST(AStar, NotOpenWithoutLidarWhenTheMapBlocks)
+{
+  auto m = box_map();
+  add_wall(m, 0.0, 0.97, 2.0, 1.03);   // a wall all across
+  ObstacleGrid g;
+  g.set_map(m);
+  beam(g, 0.5, 0.5, 0.5f);             // and something the LiDAR sees elsewhere
+  g.update();
+  EXPECT_FALSE(open_without_lidar(g, Pose2D{1.0, 0.4, M_PI / 2}, Pose2D{1.0, 1.6, M_PI / 2}, 0.10));
+}
+
+// Held at a box (2026-12-11): a LiDAR cell by the body that is not the wall seen a cell off.
+TEST(ObstacleGrid, LidarOnlyNearSeesBoxesNotWalls)
+{
+  ObstacleGrid g;
+  g.set_map(box_map());
+  const Pose2D r{1.0, 1.0, 0.0};
+  g.update();
+  EXPECT_FALSE(g.lidar_only_near(r, 0.21, 0.10, 0.158, 0.08));
+  beam(g, 0.5, 1.0, 0.65f);   // a box 0.05 m in front of the body (front at 1.10)
+  g.update();
+  EXPECT_TRUE(g.lidar_only_near(r, 0.21, 0.10, 0.158, 0.08));
+  EXPECT_FALSE(g.lidar_only_near(r, 0.21, 0.10, 0.158, 0.02));   // 5 cm off: outside a 2 cm margin
+  ObstacleGrid w;
+  w.set_map(box_map());
+  beam(w, 0.5, 1.0, 1.445f);  // the east wall's face, a cell off the map wall
+  w.update();
+  EXPECT_FALSE(w.lidar_only_near(Pose2D{1.84, 1.0, 0.0}, 0.21, 0.10, 0.158, 0.08));
 }

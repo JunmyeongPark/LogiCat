@@ -33,6 +33,11 @@ struct PathTrackerConfig
   double retreat_distance{0.20};
   double unstick_angle{0.6};        // rad
   double stuck_time{2.0};           // s commanding while /cmd_vel stays zero
+  // Held at a box (2026-12-11 rules: a box blocks the way and is soon taken away): stuck while something only the
+  // LiDAR sees (no map wall within a cell) lies within box_hold_margin of the body is not reported for this long
+  // more: the collision monitor lets the robot go on once the box is gone. 0 = report at stuck_time as before.
+  double box_hold_time{30.0};
+  double box_hold_margin{0.08};     // m around the body rectangle
   double recheck_period{0.5};       // s, 0 = off
   int recheck_confirm{2};           // blocked answers in a row
   double recheck_lookahead{-1.0};   // m of path ahead to check, -1 = all of it
@@ -128,6 +133,7 @@ private:
   rclcpp::Time last_output_moving_;
   rclcpp::Time stuck_since_;
   bool stuck_reported_{false};
+  bool box_hold_logged_{false};
   rclcpp::Time last_recheck_;
   int blocked_in_row_{0};
 };

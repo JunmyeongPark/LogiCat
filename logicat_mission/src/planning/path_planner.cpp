@@ -44,6 +44,7 @@ void PathPlanner::start(uint64_t request_id, const Pose2D & goal, bool straight_
   }
   const double lead = straight_in ? config_.approach_lead : 0.0;
   const Pose2D pre{goal.x - lead * std::cos(goal.yaw), goal.y - lead * std::sin(goal.yaw), goal.yaw};
+  plan_goal_ = pre;
   const auto t0 = std::chrono::steady_clock::now();
   auto r = plan_astar(grid_, *robot, pre, config_.astar);
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -80,6 +81,7 @@ void PathPlanner::check_path(uint64_t request_id, const std::vector<Pose2D> & po
   start_turn_blocked_ = false;
   start_turn_hits_object_ = false;
   start_pose_ = robot_.pose();
+  plan_goal_.reset();
   set_path(poses);
   // A given straight approach (turn_clearance straight_approach) ends at the target: its last approach_lead with the
   // footprint, the rest with the drive padding.
@@ -239,6 +241,16 @@ double PathPlanner::straight_tail() const
     len += std::hypot(poses_[i].x - poses_[i - 1].x, poses_[i].y - poses_[i - 1].y);
   }
   return len;
+}
+
+bool PathPlanner::blocked_only_by_lidar() const
+{
+  const auto r = robot_.pose();
+  if (!plan_goal_ || !r || start_turn_blocked_) {
+    return false;
+  }
+  AStarParams p = config_.astar;
+  return open_without_lidar(grid_, *r, *plan_goal_, config_.footprint_skip_start, p);
 }
 
 void PathPlanner::report(uint64_t request_id, bool found, bool footprint_ok, uint16_t error,

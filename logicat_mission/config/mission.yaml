@@ -85,6 +85,11 @@ planning_master:
       rotate_padding: 0.28   # m, MEASURE (plan S0): farthest corner from the wheel axle 0.263 + margin
       clear_passes: 3        # D2: a LiDAR cell is cleared after 3 beams passed through it (LiDAR 10 Hz)
       scan_max_range: 3.0
+      # Boxes move (2026-12-11 rules; the map is never changed): a map blob whose longer side is at most this
+      # (a box when the map was made; walls, inner walls and bins touch the fence and are one big blob) stops
+      # counting where map_clear_passes scans saw through it, and counts again on a hit. 0 = never.
+      map_movable_max: 0.35  # m
+      map_clear_passes: 5    # scans (one scan counts once per cell)
       topic: /planning_grid  # debug view (100 obstacle, 70 drive padding, 30 rotate padding)
     frames:
       map: map
@@ -135,6 +140,7 @@ planning_master:
       reach_x_min: 0.13      # object ahead of the wheel axle [m] (base_link)
       reach_x_max: 0.20
       reach_y: 0.05
+      reach_left: 0.0        # centre of the +-reach_y window: target_planner.reach_left (VLA 0.035, 2026-12-12)
       match_radius: 0.10     # re-observation must find the object this close to the expected place
       still_linear: 0.005    # base still: /odom below these for still_time
       still_angular: 0.01
@@ -146,6 +152,8 @@ planning_master:
       floor_x: 0.16          # X1: put the held object down this far ahead (after turning around)
     target_planner:
       reach_x: 0.16          # object this far ahead of the wheel axle (reach 0.13-0.20 m)
+      reach_left: 0.0        # and this far to its left (VLA 0.035: the closed jaw hides the lower right of the
+                             # wrist image, cartons and bottles head-on failed F20, 2026-12-11); pick.reach_left same
       bin_distance: 0.25     # stand this far from a bin, facing it
       merge_distance: 0.05
       approach_variants_deg: [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 180.0]   # by attempt (P2, C4): objects next to walls need +-90
@@ -197,6 +205,7 @@ planning_master:
     coverage:                # floor seen by the wrist camera, frontier goals (docs/mission-flow.md)
       map_topic: /map
       topic: /coverage       # walls 100, seen floor 0, not seen -1
+      live_obstacles: true   # boxes the LiDAR sees now hide the floor and keep goals off; map boxes it saw through do not (2026-12-11)
       # Floor seen for detection in the observation pose, camera ground frame (forward, left) [m]: measured 2026-12-11
       # on pa01 (robot mine) with tools/measure_view_polygon.py, gripper closed to -0.010: depth present, outside the
       # jaw mask (dilated 9 px, as detection), at least floor.py min_range 0.27 m deep. Camera 0.452 m, 59.4 deg down.
@@ -251,6 +260,9 @@ planning_master:
       approach_lead: 0.12                  # objects/bins: plan to this far before the goal, then straight in
       footprint_skip_start: 0.10           # path check from this far along the path (start = where the robot stands)
       start_escape: 0.15                   # cells this close to the start may lie inside the drive padding
+      box_wait:                            # a box in the way is soon taken away (2026-12-11 rules): when only what the
+        max_time: 30.0                     # LiDAR sees now blocks the plan, plan again every `period` s up to this many s
+        period: 1.0                        # before the state machine hears "no path" (0 = off)
       # The turn on the spot at the start of a path (control turns toward its carrot the shorter way), checked on map
       # and LiDAR cells with the footprint plus coverage.clear_margin (real robot 2026-12-10: it swept a box beside the
       # robot; the path check starts footprint_skip_start along and the drive padding is smaller than the corners).
@@ -281,6 +293,8 @@ planning_master:
       response_timeout: 0.0                # s without a TrackStatus -> error, 0 = off
       stuck:
         time: 2.0                          # control commands motion, /cmd_vel after collision_monitor stays zero
+        box_hold_time: 30.0                # held at a box only the LiDAR sees (it is soon taken away, 2026-12-11):
+        box_hold_margin: 0.08              # wait this much longer before "stuck" (0 = off); m around the body
       recheck:                             # path re-check while driving (K14): NORMAL mode on the drive grid, APPROACH
                                            # with the body rectangle (12-10: not at all), up to the straight approach
         period: 0.5                        # s, 0 = off

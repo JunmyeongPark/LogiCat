@@ -45,4 +45,10 @@ AStarResult plan_astar(const ObstacleGrid & grid, const Pose2D & start, const Po
 // Path length [m].
 double path_length(const std::vector<Pose2D> & poses);
 
+// Boxes move (2026-12-11 rules: a box blocks the way and is soon taken away). Would the way be open without what only
+// the LiDAR sees now: A* from `start` to `goal` on a copy of `grid` without its LiDAR layer (map and recorded floor
+// objects stay), every pose from `skip_start` along it drive-free there. True: only a box the LiDAR sees blocks it.
+bool open_without_lidar(const ObstacleGrid & grid, const Pose2D & start, const Pose2D & goal, double skip_start,
+  const AStarParams & p = AStarParams());
+
 }  // namespace logicat_mission

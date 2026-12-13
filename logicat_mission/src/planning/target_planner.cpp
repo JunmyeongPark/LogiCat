@@ -25,6 +25,7 @@ TargetPlanner::TargetPlanner(rclcpp::Node & node, RobotState & robot)
 : node_(node), robot_(robot)
 {
   reach_x_ = node_.declare_parameter("target_planner.reach_x", reach_x_);
+  reach_left_ = node_.declare_parameter("target_planner.reach_left", reach_left_);
   bin_distance_ = node_.declare_parameter("target_planner.bin_distance", bin_distance_);
   infer_last_bin_ = node_.declare_parameter("target_planner.infer_last_bin", infer_last_bin_);
   for (const auto i : node_.declare_parameter("target_planner.bin_read", std::vector<int64_t>{})) {
@@ -468,7 +469,8 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
           return std::nullopt;
         }
         // Face the object from where the robot is now, turned by the attempt's variant around the object,
-        // and stand so it lies reach_x ahead of the wheel axle (base_link).
+        // and stand so it lies reach_x ahead of the wheel axle (base_link) and reach_left to its left (the closed
+        // jaw hides the lower right of the wrist image: VLA picks of cartons and bottles failed F20 head-on, 12-11).
         const double ox = o->pose.pose.position.x;
         const double oy = o->pose.pose.position.y;
         const auto r = robot_.pose();
@@ -485,20 +487,23 @@ std::optional<Pose2D> TargetPlanner::goal_for(const Task & t) const
           std::optional<double> h;
           if (turn_room_) {
             h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step, 0.02,
-              turn_room_);
+              turn_room_, reach_left_);
           }
           if (!h && reach_) {
             h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step, 0.02,
-              reach_);
+              reach_, reach_left_);
           }
           if (!h) {
-            h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step);
+            h = approach_heading(ox, oy, yaw, reach_x_, reach_x_ + approach_lead_, free, approach_turn_, step, 0.02,
+              PoseFree(), reach_left_);
           }
           if (h) {
             yaw = wrap(*h);
           }
         }
-        return Pose2D{ox - reach_x_ * std::cos(yaw), oy - reach_x_ * std::sin(yaw), yaw};
+        const double c = std::cos(yaw);
+        const double s = std::sin(yaw);
+        return Pose2D{ox - reach_x_ * c + reach_left_ * s, oy - reach_x_ * s - reach_left_ * c, yaw};
       }
     case TaskKind::Bin: {
         const auto b = bin(t.target_id);
@@ -1016,7 +1021,7 @@ std::vector<std::pair<double, double>> TargetPlanner::obstacle_objects() const
       continue;
     }
     if (!unknown_objects_block_ && o.object_class == FloorObject::CLASS_UNKNOWN) {
-      continue;   // LiDAR still sees anything tall; the walls and boxes are in the map
+      continue;   // LiDAR still sees anything tall: walls in the map, boxes in the LiDAR layer (they move, 12-11)
     }
     out.emplace_back(o.pose.pose.position.x, o.pose.pose.position.y);
   }

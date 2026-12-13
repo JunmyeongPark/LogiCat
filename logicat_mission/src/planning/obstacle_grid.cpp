@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <string>
 
@@ -14,9 +15,12 @@ ObstacleGrid::ObstacleGrid(GridParams p)
 void ObstacleGrid::set_params(const GridParams & p)
 {
   const bool resize = p.resolution != p_.resolution;
+  const bool movable = p.map_movable_max != p_.map_movable_max;
   p_ = p;
   if (resize) {
     w_ = h_ = 0;
+  } else if (movable && has_map()) {
+    find_movable();
   }
 }
 
@@ -38,6 +42,7 @@ void ObstacleGrid::set_map(const nav_msgs::msg::OccupancyGrid & map)
     lidar_.assign(static_cast<size_t>(w_) * h_, 0);
     passes_.assign(static_cast<size_t>(w_) * h_, 0);
   }
+  const auto old = map_;
   map_.assign(static_cast<size_t>(w_) * h_, 0);
   for (uint32_t my = 0; my < map.info.height; ++my) {
     for (uint32_t mx = 0; mx < map.info.width; ++mx) {
@@ -53,6 +58,102 @@ void ObstacleGrid::set_map(const nav_msgs::msg::OccupancyGrid & map)
       }
     }
   }
+  if (map_ != old || mclear_.size() != map_.size()) {   // a new map: what the LiDAR saw through no longer applies
+    mclear_.assign(map_.size(), 0);
+    mpass_.assign(map_.size(), 0);
+    mscan_.assign(map_.size(), 0);
+  }
+  find_movable();
+}
+
+// Blobs of 8-connected map cells; a blob whose bounding box is at most map_movable_max on its longer side is movable.
+void ObstacleGrid::find_movable()
+{
+  movable_.assign(map_.size(), 0);
+  if (p_.map_movable_max <= 0.0) {
+    std::fill(mclear_.begin(), mclear_.end(), 0);
+    return;
+  }
+  std::vector<uint8_t> done(map_.size(), 0);
+  std::vector<size_t> blob;
+  std::deque<size_t> open;
+  for (size_t start = 0; start < map_.size(); ++start) {
+    if (!map_[start] || done[start]) {
+      continue;
+    }
+    blob.clear();
+    open.push_back(start);
+    done[start] = 1;
+    int x0 = w_, y0 = h_, x1 = -1, y1 = -1;
+    while (!open.empty()) {
+      const size_t i = open.front();
+      open.pop_front();
+      blob.push_back(i);
+      const int cx = static_cast<int>(i % w_);
+      const int cy = static_cast<int>(i / w_);
+      x0 = std::min(x0, cx);
+      x1 = std::max(x1, cx);
+      y0 = std::min(y0, cy);
+      y1 = std::max(y1, cy);
+      for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+          if (in(cx + dx, cy + dy) && map_[idx(cx + dx, cy + dy)] && !done[idx(cx + dx, cy + dy)]) {
+            done[idx(cx + dx, cy + dy)] = 1;
+            open.push_back(idx(cx + dx, cy + dy));
+          }
+        }
+      }
+    }
+    const double side = std::max(x1 - x0 + 1, y1 - y0 + 1) * p_.resolution;
+    const bool small = side <= p_.map_movable_max + 1e-9 && x0 > 0 && y0 > 0 && x1 < w_ - 1 && y1 < h_ - 1;
+    for (const size_t i : blob) {
+      movable_[i] = small ? 1 : 0;
+      if (!small) {
+        mclear_[i] = 0;
+        mpass_[i] = 0;
+      }
+    }
+  }
+}
+
+void ObstacleGrid::clear_lidar()
+{
+  std::fill(lidar_.begin(), lidar_.end(), 0);
+  std::fill(passes_.begin(), passes_.end(), 0);
+}
+
+size_t ObstacleGrid::lidar_cells() const
+{
+  return static_cast<size_t>(std::count(lidar_.begin(), lidar_.end(), 1));
+}
+
+size_t ObstacleGrid::map_cleared_cells() const
+{
+  return static_cast<size_t>(std::count(mclear_.begin(), mclear_.end(), 1));
+}
+
+int ObstacleGrid::live_value(double x, double y, double half) const
+{
+  if (!has_map()) {
+    return -128;
+  }
+  int ax, ay, bx, by;
+  to_cell(x - half, y - half, ax, ay);
+  to_cell(x + half, y + half, bx, by);
+  for (int cy = std::max(ay, 0); cy <= std::min(by, h_ - 1); ++cy) {
+    for (int cx = std::max(ax, 0); cx <= std::min(bx, w_ - 1); ++cx) {
+      double wx, wy;
+      to_world(cx, cy, wx, wy);
+      if (lidar_[idx(cx, cy)] && std::fabs(wx - x) <= half + 1e-9 && std::fabs(wy - y) <= half + 1e-9) {
+        return 100;
+      }
+    }
+  }
+  int cx, cy;
+  if (to_cell(x, y, cx, cy) && map_cleared_cell(cx, cy)) {
+    return 0;
+  }
+  return -128;
 }
 
 bool ObstacleGrid::to_cell(double x, double y, int & cx, int & cy) const
@@ -84,8 +185,21 @@ void ObstacleGrid::trace(int x0, int y0, int x1, int y1, bool hit_at_end)
       if (in(x, y)) {
         lidar_[idx(x, y)] = 1;
         passes_[idx(x, y)] = 0;
+        if (map_[idx(x, y)]) {   // the box is (back) there
+          mclear_[idx(x, y)] = 0;
+          mpass_[idx(x, y)] = 0;
+        }
       }
       return;
+    }
+    if (in(x, y) && p_.map_clear_passes > 0 && movable_[idx(x, y)] && !mclear_[idx(x, y)] &&
+      mscan_[idx(x, y)] != scan_id_)
+    {
+      mscan_[idx(x, y)] = scan_id_;
+      if (++mpass_[idx(x, y)] >= p_.map_clear_passes) {
+        mclear_[idx(x, y)] = 1;   // beams went through: the box that was there when the map was made is gone
+        mpass_[idx(x, y)] = 0;
+      }
     }
     if (in(x, y) && lidar_[idx(x, y)]) {
       if (++passes_[idx(x, y)] >= p_.clear_passes) {
@@ -118,6 +232,7 @@ void ObstacleGrid::add_scan(const Pose2D & sensor, double angle_min, double angl
   if (!to_cell(sensor.x, sensor.y, sx, sy)) {
     return;
   }
+  ++scan_id_;
   const double max_r = std::min(p_.scan_max_range, range_max > 0.0 ? range_max : p_.scan_max_range);
   for (size_t i = 0; i < ranges.size(); ++i) {
     const double r = ranges[i];
@@ -167,7 +282,7 @@ void ObstacleGrid::update()
   const int rc = static_cast<int>(std::ceil(cap / p_.resolution));
   const auto obstacle = [this](int cx, int cy) {
       const size_t i = idx(cx, cy);
-      return map_[i] || lidar_[i] || camera_[i];
+      return wall(i) || lidar_[i] || camera_[i];
     };
   for (int cy = 0; cy < h_; ++cy) {
     for (int cx = 0; cx < w_; ++cx) {
@@ -246,7 +361,7 @@ bool ObstacleGrid::footprint_clear(const Pose2D & pose, double back, double fron
   for (double fx = -back - margin; fx <= front + margin + 1e-9; fx += step) {
     for (double fy = -half_width - margin; fy <= half_width + margin + 1e-9; fy += step) {
       int cx, cy;
-      if (!to_cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) || map_[idx(cx, cy)] ||
+      if (!to_cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) || wall(idx(cx, cy)) ||
         lidar_[idx(cx, cy)] || (with_objects && !camera_.empty() && camera_[idx(cx, cy)]))
       {
         return false;
@@ -301,6 +416,35 @@ double ObstacleGrid::turn_angle(double yaw, double to_yaw, int side)
     d -= 2.0 * M_PI;
   }
   return d;
+}
+
+bool ObstacleGrid::lidar_only_near(const Pose2D & pose, double back, double front, double half_width,
+  double margin) const
+{
+  if (!has_map()) {
+    return false;
+  }
+  const double step = p_.resolution * 0.5;
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  for (double fx = -back - margin; fx <= front + margin + 1e-9; fx += step) {
+    for (double fy = -half_width - margin; fy <= half_width + margin + 1e-9; fy += step) {
+      int cx, cy;
+      if (!to_cell(pose.x + c * fx - s * fy, pose.y + s * fx + c * fy, cx, cy) || !lidar_[idx(cx, cy)]) {
+        continue;
+      }
+      bool by_wall = false;
+      for (int dy = -1; dy <= 1 && !by_wall; ++dy) {
+        for (int dx = -1; dx <= 1 && !by_wall; ++dx) {
+          by_wall = in(cx + dx, cy + dy) && wall(idx(cx + dx, cy + dy));
+        }
+      }
+      if (!by_wall) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool ObstacleGrid::footprint_on_object(const Pose2D & pose, double back, double front, double half_width,

@@ -115,9 +115,13 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   gp.rotate_padding = declare_parameter("grid.rotate_padding", gp.rotate_padding);
   gp.clear_passes = static_cast<int>(declare_parameter("grid.clear_passes", static_cast<int64_t>(gp.clear_passes)));
   gp.scan_max_range = declare_parameter("grid.scan_max_range", gp.scan_max_range);
+  gp.map_movable_max = declare_parameter("grid.map_movable_max", gp.map_movable_max);
+  gp.map_clear_passes =
+    static_cast<int>(declare_parameter("grid.map_clear_passes", static_cast<int64_t>(gp.map_clear_passes)));
   grid_.set_params(gp);   // object_radius below, once target_planner has declared it
   RCLCPP_INFO(get_logger(), "grid %.3f m, drive padding %.3f m, rotate padding %.3f m (measure them), LiDAR cells "
-    "cleared after %d passes", gp.resolution, gp.drive_padding, gp.rotate_padding, gp.clear_passes);
+    "cleared after %d passes, map blobs up to %.2f m (boxes) after %d", gp.resolution, gp.drive_padding,
+    gp.rotate_padding, gp.clear_passes, gp.map_movable_max, gp.map_clear_passes);
 
   // /detect (D3: request type) has one client, here. 0 = wait for the server as long as it takes (no timeouts).
   const auto detect_action = declare_parameter("perception.detect_action", std::string("/detect"));
@@ -134,7 +138,43 @@ PlanningMaster::PlanningMaster(const rclcpp::NodeOptions & options)
   sm_->context().objects_goal = static_cast<uint8_t>(declare_parameter("objects_goal", 3));
   arm_ = std::make_unique<ArmMotion>(*this, *robot_, *this);
   auto sink = [this](const Event & e) {post(e);};
-  planner_ = std::make_unique<PathPlanner>(*this, sink, *robot_, grid_);
+  // A box in the way is soon taken away (2026-12-11 rules): when only what the LiDAR sees now blocks the plan (the map
+  // and the recorded objects leave a way), plan again every box_wait.period s for up to box_wait.max_time s before
+  // the state machine hears of it (and tries other approach directions, skips the target or faults). 0 = off.
+  box_wait_max_ = declare_parameter("path_planner.box_wait.max_time", box_wait_max_);
+  box_wait_period_ = declare_parameter("path_planner.box_wait.period", box_wait_period_);
+  auto plan_sink = [this](const Event & e) {
+      if (box_wait_max_ > 0.0 && e.type == EventType::PlanResult && (!e.path_found || !e.footprint_ok) &&
+        e.request_id == sm_->context().request_id && sm_->state() == MissionState::PATH_PLANNING && replan_ &&
+        planner_->blocked_only_by_lidar())
+      {
+        const double t = now().seconds();
+        if (box_wait_request_ != e.request_id) {
+          box_wait_request_ = e.request_id;
+          box_wait_since_ = t;
+          report_action("box_wait", false, "only a box the LiDAR sees blocks the way (%s): wait up to %.0f s and plan "
+            "again every %.1f s", e.detail.empty() ? "no path" : e.detail.c_str(), box_wait_max_, box_wait_period_);
+        }
+        if (t - box_wait_since_ < box_wait_max_) {
+          const uint64_t id = e.request_id;
+          after(box_wait_period_, [this, id]() {
+              if (sm_->context().request_id == id && sm_->state() == MissionState::PATH_PLANNING && replan_) {
+                replan_();
+              }
+            });
+          return;
+        }
+        report_action("box_wait_over", true, "the box still blocks the way after %.0f s: go on as without a way",
+          t - box_wait_since_);
+      } else if (box_wait_request_ == e.request_id && e.type == EventType::PlanResult && e.path_found &&
+        e.footprint_ok)
+      {
+        report_action("box_gone", false, "the way is open again after %.1f s", now().seconds() - box_wait_since_);
+        box_wait_request_ = 0;
+      }
+      post(e);
+    };
+  planner_ = std::make_unique<PathPlanner>(*this, plan_sink, *robot_, grid_);
   tracker_ = std::make_unique<PathTracker>(*this, sink, *robot_, grid_, *this);
   search_ = std::make_unique<Search>(*this, sink, *robot_, *arm_, *targets_, *this);
   coverage_ = std::make_unique<CoverageMap>(*this, *robot_);
@@ -499,6 +539,13 @@ void PlanningMaster::update_grid()
 {
   grid_.set_objects(targets_->obstacle_objects());
   grid_.update();
+  coverage_->set_live(grid_);   // boxes move: coverage sees what the LiDAR sees now
+  const size_t gone = grid_.map_cleared_cells();
+  if (gone != map_cleared_logged_) {
+    RCLCPP_INFO(get_logger(), "grid: %zu map box cells seen through by the LiDAR (not counted now; the map is not "
+      "changed)", gone);
+    map_cleared_logged_ = gone;
+  }
 }
 
 bool PlanningMaster::free_at(const Pose2D & p) const

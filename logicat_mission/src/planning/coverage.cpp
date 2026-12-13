@@ -23,6 +23,7 @@ void CoverageGrid::set_map(const nav_msgs::msg::OccupancyGrid & map)
     map_ = map;
     return;
   }
+  live_.clear();
   // Map grew or moved (Cartographer): carry the seen cells over by world position.
   std::vector<std::pair<double, double>> old_seen;
   if (has_map()) {
@@ -40,6 +41,26 @@ void CoverageGrid::set_map(const nav_msgs::msg::OccupancyGrid & map)
     int cx, cy;
     if (cell(x, y, cx, cy)) {
       seen_[cy * width() + cx] = 1;
+    }
+  }
+}
+
+void CoverageGrid::set_live(const std::function<int(double, double, double)> & live)
+{
+  if (!has_map() || !live) {
+    live_.clear();
+    return;
+  }
+  live_.assign(map_.data.size(), kMapValue);
+  const double half = 0.5 * map_.info.resolution;
+  for (int cy = 0; cy < height(); ++cy) {
+    for (int cx = 0; cx < width(); ++cx) {
+      const int v = live(wx(cx), wy(cy), half);
+      const size_t i = static_cast<size_t>(cy) * width() + cx;
+      // A box seen: occupied. Gone: free, only where the map had an obstacle (unknown cells stay unknown).
+      if (v >= p_.occupied_from || (v >= 0 && v < p_.free_below && map_.data[i] >= p_.occupied_from)) {
+        live_[i] = static_cast<int8_t>(v);
+      }
     }
   }
 }
@@ -564,7 +585,7 @@ nav_msgs::msg::OccupancyGrid CoverageGrid::to_msg() const
   m.info = map_.info;
   m.data.resize(map_.data.size());
   for (size_t i = 0; i < map_.data.size(); ++i) {
-    const int v = map_.data[i];
+    const int v = value(i);
     m.data[i] = v >= p_.occupied_from ? 100 : (seen_[i] && v >= 0 && v < p_.free_below) ? 0 : -1;
   }
   return m;
@@ -611,9 +632,19 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   footprint_margin_ = node_.declare_parameter("coverage.clear_margin", footprint_margin_);
   drive_view_pose_ = node_.declare_parameter("coverage.drive_view_pose", drive_view_pose_);
   pose_tolerance_ = node_.declare_parameter("coverage.pose_tolerance", pose_tolerance_);
+  live_ = node_.declare_parameter("coverage.live_obstacles", live_);
   grid_ = CoverageGrid(p);
   map_topic_ = node_.declare_parameter("coverage.map_topic", map_topic_);
   topic_ = node_.declare_parameter("coverage.topic", topic_);
+}
+
+void CoverageMap::set_live(const ObstacleGrid & g)
+{
+  if (!live_ || !g.has_map()) {
+    grid_.set_live({});
+    return;
+  }
+  grid_.set_live([&g](double x, double y, double half) {return g.live_value(x, y, half);});
 }
 
 void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive)

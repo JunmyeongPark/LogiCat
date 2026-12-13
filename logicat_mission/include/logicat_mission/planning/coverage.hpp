@@ -11,15 +11,20 @@
 //   cost = distance to the robot [m] - gain * unseen floor within reach [m^2] / reach [m]
 // (reach = the farthest point of the view polygon).
 // and the goal stands `standoff` back from it, facing the unseen floor.
+// Boxes move during the mission (2026-12-11 rules; the map is never changed): the planning grid's live view goes on
+// top of the map (set_live): a box the LiDAR sees blocks the view and the goals like a wall, a box of the map the
+// LiDAR sees through no longer does (its floor becomes floor to look at).
 // CoverageMap wraps it for planning_master: /map in, /coverage out (OccupancyGrid: walls 100, seen floor 0,
 // not seen -1, so explore_lite or RViz can read it), FrontierSource for target_planner.
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "logicat_mission/planning/obstacle_grid.hpp"
 #include "logicat_mission/planning/robot_state.hpp"
 #include "logicat_mission/planning/target_planner.hpp"
 #include "logicat_mission/state/mission_types.hpp"
@@ -98,6 +103,10 @@ public:
   void set_map(const nav_msgs::msg::OccupancyGrid & map);
   bool has_map() const {return !map_.data.empty();}
 
+  // Live obstacles on top of the map: `live(x, y, half)` for the square of half side `half` around every cell centre
+  // returns the value the cell takes now (100 box seen, 0 map box gone) or -128 for the map value
+  // (ObstacleGrid::live_value). Called again after every grid update; an empty function removes the layer.
+  void set_live(const std::function<int(double, double, double)> & live);
   // One camera view: camera position and heading on the map floor.
   void mark_view(double x, double y, double heading, bool drive = false);
   // The robot stands here (scan pose): its footprint counts as seen.
@@ -141,7 +150,9 @@ private:
   bool in_view(double f, double l, bool drive = false) const;   // camera ground frame, with the margin
   bool line_of_sight(double x0, double y0, double x1, double y1) const;
   double reach() const;
-  int value(int cx, int cy) const {return map_.data[cy * width() + cx];}
+  int value(int cx, int cy) const {return value(static_cast<size_t>(cy) * width() + cx);}
+  int value(size_t i) const {return live_.empty() || live_[i] == kMapValue ? map_.data[i] : live_[i];}
+  static constexpr int8_t kMapValue = -128;
   bool free(int cx, int cy) const;
   bool seen(int cx, int cy) const {return seen_[cy * width() + cx] != 0;}
   int width() const {return static_cast<int>(map_.info.width);}
@@ -152,6 +163,7 @@ private:
   CoverageParams p_;
   nav_msgs::msg::OccupancyGrid map_;
   std::vector<uint8_t> seen_;
+  std::vector<int8_t> live_;          // set_live: kMapValue or the value now
   const ForgottenArea * forgotten_area_at(int cx, int cy) const;   // within one cell of a forgotten circle
 
   std::vector<Pose2D> unreachable_;   // P4
@@ -166,6 +178,8 @@ public:
 
   // planning_master hands over /map (it owns the subscription) and publishes coverage_msg() (it owns the publisher).
   void on_map(const nav_msgs::msg::OccupancyGrid & m) {grid_.set_map(m);}
+  // The planning grid after its update: LiDAR boxes block, map boxes the LiDAR saw through do not (coverage.live).
+  void set_live(const ObstacleGrid & g);
   bool has_map() const {return grid_.has_map();}
   nav_msgs::msg::OccupancyGrid coverage_msg() const {return grid_.to_msg();}
   const std::string & map_topic() const {return map_topic_;}
@@ -196,6 +210,7 @@ private:
   double footprint_margin_{0.01};   // coverage.clear_margin: straight moves before a turn
   std::vector<double> drive_view_pose_{0.0, -1.0, 0.7, 0.3};  // the pose CoverageParams::drive_view was made for
   double pose_tolerance_{0.05};     // rad per joint (joint2..joint4) to count as in a pose
+  bool live_{true};                 // coverage.live_obstacles
   std::string map_topic_{"/map"};
   std::string topic_{"/coverage"};
 };
