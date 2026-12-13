@@ -82,9 +82,10 @@ case "$CMD" in
     if [ -z "$MAP_ABS" ]; then warn "MAP is not set in the settings file"; ok=0
     elif [ -f "$MAP_ABS" ]; then say "map: $MAP_ABS"
     else warn "map not found: $MAP_ABS"; ok=0; fi
+    # 10 s: finding the robot over Wi-Fi can take ~5 s (2026-12-12 false "no data" with 5 s)
     while read -r t st; do
       if [ "$st" = ok ]; then say "topic $t: ok"; else warn "topic $t: no data (robot up? right topic name?)"; ok=0; fi
-    done < <(topics_alive 5 /odom "${SCAN_TOPIC:-/scan}" "${IMU_TOPIC:-/imu}")
+    done < <(topics_alive 10 /odom "${SCAN_TOPIC:-/scan}" "${IMU_TOPIC:-/imu}")
     if odom_tf_on; then
       if [ "${ODOM_TF_OFF:-auto}" = "auto" ]; then say "wheel odom TF is on: localize will turn it off (ODOM_TF_OFF=auto)"
       else warn "wheel odom TF is on and ODOM_TF_OFF=no"; ok=0; fi

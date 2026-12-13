@@ -51,9 +51,9 @@ tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && so
   ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware camera:=true \
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0 2>&1 | tee -ia ~/bringup_\$(date +%Y%m%d).log; exec bash"
 ```
-- **`robot` 인자: 팀원 로봇은 위 명령 그대로 씁니다(생략 = `robot:=team`). 우리 로봇(windforce08-rbp4)만 `mode:=hardware` 뒤에 `robot:=mine`을 붙입니다.** 틀리면 팔이 켜지자마자 옆으로 약 90° 돕니다.
+- **`robot` 인자: 모든 로봇이 위 명령 그대로 씁니다(생략 = `robot:=team`). 우리 로봇(windforce08-rbp4)도 2026-12-07 텔레옵 때 모터 영점이 팀 로봇과 같아져서 12-09부터 `robot:=team`입니다. `robot:=mine`을 붙이면 팔이 켜지자마자 옆으로 약 90° 돕니다.**
   - `team`: joint1 모터가 90° 돌아가 조립되었고 joint4 혼이 한 칸 어긋난 로봇입니다. 보정은 joint1 +π/2, joint4 −0.733입니다.
-  - `mine`: 공식 조립이라 보정이 0입니다. joint3 하한은 2026-12-07부터 두 값 모두 −1.08입니다(주행·관측 자세 −1.072가 들어감).
+  - `mine`: 공식 조립이라 보정이 0입니다. 지금 이 값을 쓰는 로봇은 없습니다(12-08까지 우리 로봇). joint3 하한은 2026-12-07부터 두 값 모두 −1.08입니다(주행·관측 자세 −1.072가 들어감).
   - `/joint_states`로는 틀린 것을 알 수 없습니다(보정이 같이 빠져서 목표값 근처로 나옴). 확인은 눈으로 합니다. 가이드 1절을 보세요.
 - `camera:=true`: `/detect` 서버(logicat_perception)가 손목 D435 영상을 씁니다. 카메라 이름 `camera` 기준 토픽은 `/camera/color/image_raw/compressed`, `/camera/aligned_depth_to_color/image_raw/compressedDepth`, `/camera/color/camera_info`입니다. 함 태그 크기 `tag_size`는 0.10 m 임시값입니다(실측 필요).
 
@@ -105,7 +105,7 @@ tmux new-session -d -s localize bash -c "source /opt/ros/lyrical/setup.bash && s
 
 ## 우리 로봇 메모 (windforce08-rbp4, 팀원은 읽지 않아도 됨)
 
-- 값: `robot:=mine`, 도메인 31, Pi `windforce08@windforce08-rbp4.local`(12-07 10.2.150.253), PC 10.2.150.180. Pi 작업 공간 `~/LogiCat`, PC 작업 공간 `~/GIT/LogiCat`.
+- 값: `robot:=team`(12-09부터, 그 전 `mine`), 도메인 31, Pi `windforce08@windforce08-rbp4.local`. 12-12부터 전용망(ROBOT_LAN): Pi 192.168.50.100, PC 192.168.50.10 고정. 그 전 학원 Wi-Fi: Pi 10.2.150.253(12-07), PC 10.2.150.180. Pi 작업 공간 `~/LogiCat`, PC 작업 공간 `~/GIT/LogiCat`.
 - Pi `~/LogiCat/src`는 git이 아닌 복사본입니다. 12-07 21:50에 07e77e4 판의 bringup·description·hardware·tools를 rsync하고 빌드했습니다. 그 전에는 nav2 footprint가 옛 값 `[-0.205..0.125, ±0.16]`이었습니다. 백업은 Pi `~/LogiCat_src_backup_20261207_2058.tar.gz`입니다.
 - Pi `~/.bashrc` 118행이 `~/waffle_mpx`를 먼저 불러옵니다. 그래서 bringup은 새 tmux 세션에서 `bash -c`로 띄웁니다.
 - 더 자세한 설명은 저장소 밖 문서 `~/Desktop/LogiCat_docs/docs/자율주행_실행가이드.md`(우리 PC에만 있음)에 있습니다.

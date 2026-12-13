@@ -18,9 +18,9 @@
 | `<PC 작업공간>` | PC의 colcon 작업 공간. 저장소는 그 아래 `src/` | `~/GIT/LogiCat` (README·install.md 예시는 `~/waffle_mpx`) |
 | `<Pi 작업공간>` | Pi의 작업 공간 | `~/LogiCat` |
 | `<Pi 사용자>@<Pi 호스트>` | Pi ssh 주소 | `windforce08@windforce08-rbp4.local` |
-| `<Pi 주소>`, `<PC 주소>` | 같은 Wi-Fi의 IP. DHCP라 재부팅하면 바뀔 수 있다 | Pi 10.2.150.253, PC 10.2.150.180 (12-07) |
+| `<Pi 주소>`, `<PC 주소>` | 같은 Wi-Fi의 IP. DHCP라 재부팅하면 바뀔 수 있다 | Pi 192.168.50.100, PC 192.168.50.10 (12-12부터 전용망, 고정). 그 전 학원 Wi-Fi: Pi 10.2.150.253, PC 10.2.150.180 (12-07) |
 | `<도메인>` | 그 로봇의 ROS 도메인. 로봇마다 다른 번호를 쓴다 | 31 |
-| `robot:=` | 팔 관절 영점 보정. 1절 | `mine` (우리 로봇만) |
+| `robot:=` | 팔 관절 영점 보정. 1절 | `team` (우리 로봇도 12-09부터. 12-08까지는 `mine`) |
 
 Pi 주소는 mDNS가 되면 `getent hosts <Pi 호스트>.local | awk '{print $1}'`로 찾는다.
 
@@ -28,10 +28,10 @@ Pi 주소는 mDNS가 되면 `getent hosts <Pi 호스트>.local | awk '{print $1}
 
 | 값 | 관절 영점 보정 (joint1–4, rad) | 어느 로봇 |
 |---|---|---|
-| `team` (**기본값**) | `π/2 0 0 −0.733` | 팀원 로봇: joint1 모터가 90° 돌아가 조립되었고, joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있다 |
-| `mine` | `0 0 0 0` | 공식 설명서대로 조립한 로봇. **우리 로봇(windforce08-rbp4)뿐이다** |
+| `team` (**기본값**) | `π/2 0 0 −0.733` | 팀원 로봇: joint1 모터가 90° 돌아가 조립되었고, joint4 혼이 볼트 구멍 한 칸(42°) 어긋나 있다. **12-09부터 우리 로봇(windforce08-rbp4)도 이것** |
+| `mine` | `0 0 0 0` | 공식 설명서대로 조립한 로봇. 12-08까지 우리 로봇이 이것이었지만 12-07 텔레옵 때 모터 영점이 팀 로봇과 같아져서 지금은 쓰는 로봇이 없다 |
 
-- **팀원 로봇은 bringup 명령에서 `robot:=`를 빼면 된다(= team).** 이 가이드의 명령에는 `robot:=`가 없다. 우리 로봇만 `robot:=mine`을 붙인다.
+- **bringup 명령에서 `robot:=`를 빼면 된다(= team). 우리 로봇도 같다(12-09부터).** 이 가이드의 명령에는 `robot:=`가 없다.
 - 잘못 고르면 bringup이 켜지자마자 팔을 준비 자세로 옮기면서 joint1(밑동)이 옆으로 약 90° 돈다. 보정값은 xacro가 정한다(`turtlebot3_manipulation_description`, `robot` 인자). 관절 상하한도 같은 인자로 바뀐다.
 - **`/joint_states` 값으로는 틀린 것을 알 수 없다.** 드라이버가 보정값을 빼서 내보내므로, 보정이 틀려도 목표 자세 `[0, −0.446, −1.072, 1.985]` 근처로 나온다. 눈으로 확인한다.
   1. 처음 켤 때는 한 사람이 팔 옆에서 팔을 받칠 준비를 한다.
@@ -83,7 +83,7 @@ colcon build --symlink-install --packages-select \
 ```bash
 source install/setup.bash
 X=$(ros2 pkg prefix turtlebot3_manipulation_description)/share/turtlebot3_manipulation_description/urdf/turtlebot3_manipulation.urdf.xacro
-xacro $X robot:=team | grep -E 'joint_position_offsets|lower="-1.08"'       # 우리 로봇은 robot:=mine
+xacro $X robot:=team | grep -E 'joint_position_offsets|lower="-1.08"'       # 우리 로봇도 robot:=team (12-09부터)
 grep -n -A2 "footprint:" src/turtlebot3_manipulation_bringup/config/nav2.yaml
 ```
 - xacro 출력: team이면 `1.5707963 0.0 0.0 -0.733`, mine이면 `0.0 0.0 0.0 0.0`이 나와야 한다. 그리고 joint3 한계 줄 `lower="-1.08"`이 있어야 한다.
@@ -100,11 +100,14 @@ Pi의 `~/.bashrc`가 다른 작업 공간을 먼저 불러오는지 본다(우�
 - [ ] 그리퍼가 닫혀 있는지 본다(E·H 단계의 카메라 jaw 마스크는 닫힌 그리퍼 기준이다). bringup은 그리퍼를 켜질 때 위치 그대로 잡는다.
 - [ ] PC 저장소가 최신인지 본다: `git -C <PC 작업공간>/src pull --ff-only`. 새 커밋이 있으면 바뀐 패키지만 빌드한다.
 - [ ] 다른 사람이 같은 도메인을 쓰지 않는지 본다. PC에서 `grep -l "ROS_DOMAIN_ID=<도메인>" /proc/[0-9]*/environ 2>/dev/null`의 출력이 없어야 한다. 같은 Wi-Fi의 다른 로봇·PC가 같은 번호를 쓰면 토픽이 섞인다.
-- [ ] 시계: PC와 Pi 차이가 0.1 s 안이어야 한다(넘으면 PC에서 Pi의 TF `map→odom→base_footprint`를 못 쓴다). PC에서 잰다.
+- [ ] 시계: PC와 Pi 차이가 0.1 s 안이어야 한다(넘으면 PC에서 Pi의 TF `map→odom→base_footprint`를 못 쓴다). PC에서 잰다. 인터넷이 없는 망의 Pi는 재부팅하면 시계가 크게 틀린다. 우리 로봇은 PC chrony가 맞춘다.
   ```bash
-  t0=$(date +%s.%N); tp=$(ssh <Pi 사용자>@<Pi 호스트> date +%s.%N); t1=$(date +%s.%N)
+  S="ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-clock-%r@%h -o ControlPersist=30 <Pi 사용자>@<Pi 호스트>"
+  $S true     # 연결을 먼저 열어 둔다
+  t0=$(date +%s.%N); tp=$($S date +%s.%N); t1=$(date +%s.%N)
   echo "Pi - PC = $(echo "$tp - ($t0 + $t1) / 2" | bc -l) s"
   ```
+  새 ssh 연결로 재면 협상 시간(왕복 약 0.8 s) 대부분이 Pi `date` 앞에 몰려서 값이 약 0.4 s 크게 나온다. 2026-12-12 chrony가 1 ms 안으로 맞춘 상태에서 연결 재사용 없이 +0.41 s, 재사용하면 +0.009 s였다.
 
 ### 터미널 설정
 
@@ -164,7 +167,7 @@ tmux new-session -d -s bringup bash -c "source /opt/ros/lyrical/setup.bash && so
   opencr_port:=/dev/ttyACM0 lidar_port:=/dev/ttyUSB0 2>&1 | tee -ia ~/bringup_\$(date +%Y%m%d).log; exec bash"
 tmux attach -t bringup        # 로그 보기. 빠져나올 때는 Ctrl+B, D (Ctrl+C 아님)
 ```
-- 우리 로봇만 `mode:=hardware` 뒤에 `robot:=mine`을 붙인다.
+- `robot:=`는 붙이지 않는다(= team). 우리 로봇도 12-09부터 team 이다 (`mine`이면 밑동이 약 90° 돈다).
 - 장치 경로는 Pi에서 `ls -l /dev/serial/by-id/`로 확인한다.
 
 | 볼 것 | 정상 |
