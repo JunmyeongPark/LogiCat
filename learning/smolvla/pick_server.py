@@ -59,7 +59,7 @@ ARM_JOINTS = ["joint1", "joint2", "joint3", "joint4"]
 GRIPPER_JOINT = "gripper_left_joint"
 LIMITS = np.array([[-1.52, 1.52], [-1.79, 1.57], [-1.08, 1.5707], [-0.567, 2.042]])   # logicat_control arm_ik (team ∩ mine)
 POSTURES = {1: "standing", 2: "lying"}
-GRIP_CURRENT = {"can": 90, "bottle": 90, "carton": 60}   # raw DYNAMIXEL goal current (robot_run.GRIP_CURRENT)
+GRIP_CURRENT = {"can": 90, "bottle": 90, "carton": 90}   # raw DYNAMIXEL goal current (robot_run.GRIP_CURRENT; carton 60 -> 90: 12-11 windforce08, 60 slipped while lifting)
 
 
 def dur(t):
@@ -123,7 +123,7 @@ class PickServer(Node):
         self.image_max_age = p("image_max_age", 1.0)
         group = ReentrantCallbackGroup()
         self.q, self.q_t = {}, 0.0
-        self.jpg, self.jpg_t = None, 0.0
+        self.jpg, self.jpg_t, self.jpg_stamp = None, 0.0, 0.0
         self.create_subscription(JointState, p("joint_states", "/joint_states"), self.on_joints, 50,
                                  callback_group=group)
         self.mjpeg = MjpegReader(self.image_url) if self.image_url else None
@@ -157,7 +157,12 @@ class PickServer(Node):
         self.scan = m
 
     def on_image(self, m):
-        self.jpg, self.jpg_t = bytes(m.data), time.monotonic()
+        # /camera/relay can send a pair's color after a newer color-only frame (tools/wrist_cam_throttle.py
+        # --color-gap): keep the newest. A stamp more than 1 s back is a restarted camera, taken as is.
+        st = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        if self.jpg_stamp - 1.0 < st < self.jpg_stamp:
+            return
+        self.jpg, self.jpg_t, self.jpg_stamp = bytes(m.data), time.monotonic(), st
 
     def image(self):
         if self.mjpeg:

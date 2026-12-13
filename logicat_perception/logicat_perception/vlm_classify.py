@@ -14,7 +14,8 @@ CLASSES = ["can", "bottle", "carton"]
 # fitted size per class (mm): long side min..max, short side max, middle side max (learning/smolvla/robot_run.py
 # CLASS_SIZE, from the 2026-12-10 detections: can 105-133 x 44-59 x 21-50, bottle 138-178 x 44-60, carton 74-128 x
 # 36-56 x 24-53). Rejects jaw-edge scraps (a "carton" 47-50 mm long) and the arena's 205 x 205 x 70 mm wall boxes.
-CLASS_SIZE = {"can": (95, 150, 70, 75), "bottle": (120, 260, 68, 68), "carton": (70, 160, 65, 80)}
+# 2026-12-12: a lying 250 ml can fits 90-93 mm long (only its top is seen in depth; VLM can 0.95-0.96) -> can min 85.
+CLASS_SIZE = {"can": (85, 150, 70, 75), "bottle": (120, 260, 68, 68), "carton": (70, 160, 65, 80)}
 
 
 def size_reject(cls, fit):
