@@ -1,7 +1,7 @@
 # 개발·검증 도구
 
-실행은 저장소 루트에서 `source install/setup.bash` 뒤에 합니다. 시뮬레이션 도구는 Isaac 쪽 ROS 도메인(예: `ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`)에서 씁니다. 실물 도구는 로봇 도메인 `ROS_DOMAIN_ID=<로봇 도메인>`(우리 로봇: 31)에서 쓰고, 정적 피어도 지정합니다. 아래 표의 31·`windforce08-rbp4`·`10.2.150.180`·`~/LogiCat`은 우리 로봇 기본값입니다. 다른 로봇은 자기 값으로 바꿉니다.
-- PC: `ROS_STATIC_PEERS=$(getent hosts <Pi 호스트>.local | awk '{print $1}')`(우리 로봇: `windforce08-rbp4`). Pi 주소는 재부팅하면 바뀔 수 있습니다.
+실행은 저장소 루트에서 `source install/setup.bash` 뒤에 합니다. 시뮬레이션 도구는 Isaac 쪽 ROS 도메인(예: `ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`)에서 씁니다. 실물 도구는 로봇 도메인 `ROS_DOMAIN_ID=<로봇 도메인>`(우리 로봇: 31)에서 쓰고, 정적 피어도 지정합니다. 아래 표의 31·`windforce08-rbp4`·`192.168.50.10`·`~/LogiCat`은 우리 로봇 기본값입니다. 다른 로봇은 자기 값으로 바꿉니다.
+- PC: `ROS_STATIC_PEERS=$(getent hosts <Pi 호스트>.local | awk '{print $1}')`(우리 로봇: `windforce08-rbp4`). 학원 Wi-Fi에서는 Pi 주소가 재부팅하면 바뀔 수 있습니다. 우리 로봇은 2026-12-12부터 전용망(ROBOT_LAN)이라 Pi 192.168.50.100, PC 192.168.50.10으로 고정입니다.
 - PC: `FASTDDS_DEFAULT_PROFILES_FILE=<저장소>/src/tools/dev/fastdds_peers.xml`. 정적 피어의 탐색 범위를 참가자 4개에서 20개로 넓힙니다. 없으면 나중에 뜬 PC 노드(예: Cartographer)를 Pi가 못 찾을 수 있습니다(2026-12-02).
 - Pi: `ROS_STATIC_PEERS=<PC 주소>`
 
@@ -38,6 +38,8 @@ Pi에서 쓰는 도구 5개(`real_explore_watch.py`, `real_estop.sh`, `nav_step.
 | `obstacle_stop_eval.py BAG [--out fig.png] [--at EPOCH ...]` | PC. 주행 녹화에서 앞에 갑자기 나타난 장애물을 찾고(몸 앞 여유가 한 스캔에 10 cm 이상 줄어듦), 명령 단계별(MPPI, 평활, 충돌 감시 뒤) 0이 된 시각, odom 정지 시각, 정지 중 이동 거리, 정지 시 여유, 충돌 감시 동작을 냄. |
 | `odom_vs_slam.py BAG [BAG ...] [--since EPOCH] [--until EPOCH]` | PC. 녹화에서 바퀴 odom과 Cartographer 자세를 비교. 제자리 회전 구간(4 s 이상)은 회전각 비율과 회전 중심(로봇 기준 위치), 직진 구간(2 s 이상)은 거리 비율과 옆으로 치우친 각도. 바퀴 간격·반지름, LiDAR 장착 위치·방향 보정이 필요한지 보는 용도. 2026-12-02 결과는 `simulation/records/2026-12-02/analysis/odom_vs_slam_20261202.txt` |
 | `fastdds_peers.xml` | PC 노드용 Fast DDS 설정. 정적 피어 탐색 범위를 참가자 4개 → 20개로(`FASTDDS_DEFAULT_PROFILES_FILE`) |
+| `net_multicast_test.py recv\|send <자기 주소> [초]` | PC·Pi. 지정한 인터페이스 주소로 UDP 멀티캐스트(225.0.0.1:49150) 5개를 주고받음. `ros2 multicast`는 인터페이스를 못 골라, Wi-Fi가 기본 경로인 PC에서는 전용망이 멀쩡해도 실패함. |
+| `net_pingpong.py pong` / `ping HZ 크기 개수` | Pi에서 pong, PC에서 ping. ROS 2 왕복 시간(PC 시계로만 재므로 두 시계가 달라도 됨)과 수신 개수. 2026-12-12 전용망 결과: 64 B 20 Hz 중앙 6.5 ms, 50 KB 10 Hz 중앙 27.5 ms |
 
 ### 실물 Auto SLAM
 
