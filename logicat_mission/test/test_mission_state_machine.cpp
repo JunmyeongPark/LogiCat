@@ -87,6 +87,8 @@ struct FakeQueries : MissionQueries
     return t;
   }
   void mark_bin_checked(int32_t i) override {checked.push_back(i);}
+  std::set<int32_t> read_bins;   // bins whose material is known (K15)
+  bool bin_material_known(int32_t i) const override {return read_bins.count(i) > 0;}
   int bin_check_retries{0};    // retry_bin_checks calls (S17, L10)
   void retry_bin_checks() override {++bin_check_retries;}
   bool infer_ok{false};        // two tags read: infer_missing_bin gives the third (S18)
@@ -152,8 +154,12 @@ protected:
   {
     MissionLimits l;
     l.plan_attempts = 3;
+    l.back_further = 0;   // P11 has its own tests (BackFurther)
     return l;
   }
+  MissionSM() = default;
+  explicit MissionSM(const MissionLimits & l)
+  : sm{q, l} {}
   MissionStateMachine sm{q, table_limits()};
 
   Event ev(EventType t, Module m = Module::None)
@@ -915,6 +921,48 @@ TEST_F(MissionFlow, S13_holding_in_route_goes_from_bin_front_to_bin_front)
   EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
 }
 
+// K15 (user 2026-12-13): the tag of the bin being driven to was read on the way: stop and go on, no look there.
+TEST_F(MissionFlow, K15_bin_tag_read_on_the_way_stops_and_goes_to_the_next_bin_front)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.target_id, kBinCheck);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  q.read_bins.insert(0);
+  auto t = sm.handle(track(TrackOutcome::TargetSeen));
+  ASSERT_TRUE(t.has_value());
+  EXPECT_TRUE(t->cancel_requests);   // the drive is stopped
+  EXPECT_EQ(t->row, "S13");          // still holding with its bin unknown: the next bin front
+  EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+  ASSERT_EQ(q.checked.size(), 1u);
+  EXPECT_EQ(q.checked[0], 0);
+}
+
+TEST_F(MissionFlow, K15_bin_tag_read_on_the_way_with_the_held_bin_known_goes_to_that_bin)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  q.read_bins.insert(0);
+  q.bin_known = true;
+  auto t = sm.handle(track(TrackOutcome::Arrived));   // read just before arriving: no look either
+  ASSERT_TRUE(t.has_value());
+  EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+}
+
+TEST_F(MissionFlow, K4_bin_front_unread_still_looks)
+{
+  q.gripper = true;
+  q.bin_known = false;
+  expect(ev(EventType::HwRun), "W2", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+  expect(track(TrackOutcome::Arrived), "K4", MS::SEARCH);
+  EXPECT_FALSE(sm.handle(track(TrackOutcome::TargetSeen)).has_value());   // ignored outside tracking
+}
+
 // F10 at a bin front (the tag-only scan sees no objects) while holding: the held object still has to go somewhere.
 TEST_F(MissionFlow, S2_after_empty_bin_front_scan_when_the_tags_are_read)
 {
@@ -1120,6 +1168,59 @@ TEST_F(MissionSM, K14_then_no_path_to_an_object_tries_another_direction)
 }
 
 // ---- swap while carrying (X1-X3) ----
+
+// P11: all approach directions failed: back out further along the way in, then one more round (2026-12-11).
+class BackFurther : public MissionSM
+{
+protected:
+  static MissionLimits with_back_further()
+  {
+    auto l = table_limits();
+    l.back_further = 1;
+    return l;
+  }
+  BackFurther()
+  : MissionSM(with_back_further()) {}
+};
+
+TEST_F(BackFurther, bin_backs_out_once_then_F40)
+{
+  to_retreat_holding();
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P11", MS::PATH_PLANNING);
+  EXPECT_TRUE(sm.context().back_further);
+  EXPECT_EQ(sm.context().task.attempt, 0);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Bin);
+  sm.context().back_further = false;   // planning_master takes it
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P5", MS::FAULT);   // once per task
+  EXPECT_EQ(sm.context().fault.code, FaultCode::F40_NO_PATH);
+}
+
+TEST_F(BackFurther, bin_path_found_after_backing_out)
+{
+  to_retreat_holding();
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P11", MS::PATH_PLANNING);
+  expect(plan(true), "P1", MS::PATH_TRACKING);
+}
+
+TEST_F(BackFurther, object_backs_out_once_then_unreachable)
+{
+  to_planning_object();
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P11", MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  expect(plan(false), "P2", MS::PATH_PLANNING);
+  q.pickable = false;
+  expect(plan(false), "P3", MS::SEARCH);
+  EXPECT_TRUE(q.unreachable.count(7));
+}
 
 class Swap : public MissionSM
 {
@@ -1473,6 +1574,7 @@ protected:
   {
     MissionLimits l;
     l.plan_attempts = 3;
+    l.back_further = 0;
     l.scan_at_stops = false;
     return l;
   }
@@ -1542,6 +1644,82 @@ TEST_F(DriveDetect, start_and_viewpoints_do_not_stop_to_scan)
   EXPECT_EQ(sm.context().task.target_id, kBinCheck);
   expect(plan(true), "P1", MS::PATH_TRACKING);
   expect(arrived(), "K4", MS::SEARCH);                      // in front of a bin: one look for the tag
+}
+
+// user 2026-12-13: driving views cut objects at the image border; stop and scan at each frontier
+TEST(DriveDetectFrontierScan, frontier_arrival_scans_only_with_scan_at_frontiers)
+{
+  for (const bool scan : {false, true}) {
+    FakeQueries q;
+    q.bins_ok = true;
+    q.viewpoints = 0;
+    q.frontiers = 3;
+    MissionLimits l;
+    l.plan_attempts = 3;
+    l.back_further = 0;
+    l.scan_at_stops = false;
+    l.scan_at_frontiers = scan;
+    MissionStateMachine sm{q, l};
+    Event e;
+    e.type = EventType::HwRun;
+    ASSERT_TRUE(sm.handle(e).has_value());
+    ASSERT_EQ(sm.state(), MS::PATH_PLANNING);
+    ASSERT_EQ(sm.context().task.kind, TaskKind::SearchViewpoint);
+    ASSERT_LT(sm.context().task.target_id, 0);   // a frontier
+    Event p;
+    p.type = EventType::PlanResult;
+    p.module = Module::Plan;
+    p.request_id = sm.context().request_id;
+    p.path_found = true;
+    p.footprint_ok = true;
+    ASSERT_TRUE(sm.handle(p).has_value());
+    Event a;
+    a.type = EventType::TrackResult;
+    a.module = Module::Track;
+    a.request_id = sm.context().request_id;
+    a.track = TrackOutcome::Arrived;
+    const auto t = sm.handle(a);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(t->row, scan ? "K4" : "E1") << "scan_at_frontiers " << scan;
+    EXPECT_EQ(sm.state(), scan ? MS::SEARCH : MS::PATH_PLANNING) << "scan_at_frontiers " << scan;
+  }
+}
+
+// user 2026-12-13: an object recorded on the way to a frontier is picked at once (K16)
+TEST(DriveDetectFrontierScan, K16_object_recorded_on_the_way_to_a_frontier_is_picked)
+{
+  FakeQueries q;
+  q.bins_ok = true;
+  q.viewpoints = 0;
+  q.frontiers = 3;
+  MissionLimits l;
+  l.plan_attempts = 3;
+  l.back_further = 0;
+  l.scan_at_stops = false;
+  l.scan_at_frontiers = true;
+  MissionStateMachine sm{q, l};
+  Event e;
+  e.type = EventType::HwRun;
+  ASSERT_TRUE(sm.handle(e).has_value());
+  Event p;
+  p.type = EventType::PlanResult;
+  p.module = Module::Plan;
+  p.request_id = sm.context().request_id;
+  p.path_found = true;
+  p.footprint_ok = true;
+  ASSERT_TRUE(sm.handle(p).has_value());
+  ASSERT_EQ(sm.state(), MS::PATH_TRACKING);
+  q.pickable = true;   // recorded on the way
+  Event s;
+  s.type = EventType::TrackResult;
+  s.module = Module::Track;
+  s.request_id = sm.context().request_id;
+  s.track = TrackOutcome::TargetSeen;
+  const auto t = sm.handle(s);
+  ASSERT_TRUE(t.has_value());
+  EXPECT_TRUE(t->cancel_requests);
+  EXPECT_EQ(sm.state(), MS::PATH_PLANNING);
+  EXPECT_EQ(sm.context().task.kind, TaskKind::Object);
 }
 
 TEST_F(DriveDetect, unclear_object_is_looked_at_from_closer)

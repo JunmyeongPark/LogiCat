@@ -97,6 +97,12 @@ control_master:
       default_grasp_z: 0.09       # m when the object height is unknown
       grasp_height_ratio: 0.7     # of the object height, when ArmGoal gives 0
       timeout: 0.0                # s per ArmGoal, 0 = off
+      vla_trust_grip: false       # vla: no gripper position check after /execute_pick (it judges the grip itself)
+      place_pose: []              # bin release: joint1 to the bin + these joints 2-4, open; [] = IK place
+      close_after_place: false    # after a release, gripper to camera_grip (the jaw mask's position)
+      camera_grip: -0.010
+      slow_speed: 0.0             # rad/s for POSE "<name>_slow" (mission joint1 sweep), 0 = speed
+      start_lead: 0.0             # s: POSE starts with a rest point at the measured joints (noisy velocity readings), 0 = off
 
     gripper:
       joint: gripper_left_joint

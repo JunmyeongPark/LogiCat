@@ -111,10 +111,16 @@ case "$CMD" in
       "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
       "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-motion}" "impl:=${IMPL:-cpp}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
       "footprint:=${FOOTPRINT:--0.205 0.125 -0.16 0.16}" \
-      "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}")
+      "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}" "flip_guard:=${FLIP_GUARD:-false}" \
+      "amcl_alpha:=${AMCL_ALPHA:-yaml}" "flip_max_xy:=${FLIP_MAX_XY:-0.25}" "flip_max_yaw_deg:=${FLIP_MAX_YAW:-25}" \
+      "flip_confirm:=${FLIP_CONFIRM:-2}")
     if [ "${START_FIT:-1}" = "1" ]; then
       # START_X/Y/YAW only seed AMCL; then the scan fit finds where the robot really stands (start-pose)
-      ros2 launch "$KIT/launch/localization.launch.py" "${LAUNCH_ARGS[@]}" &
+      # A background job of a script starts with SIGINT ignored; launch then never stops on Ctrl+C (nor on the
+      # trap below), and SIGTERM makes it exit without its nodes, which stay as orphans (2026-12-11). Reset SIGINT
+      # to the default before exec, so launch shuts its nodes down on SIGINT as in the foreground.
+      python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+        ros2 launch "$KIT/launch/localization.launch.py" "${LAUNCH_ARGS[@]}" &
       LAUNCH_PID=$!
       trap 'kill -INT $LAUNCH_PID 2>/dev/null; wait $LAUNCH_PID; exit 0' INT TERM
       # no fixed delay (was 8 s): start_pose_fit itself waits for /map, the scan and AMCL's TF
@@ -129,7 +135,9 @@ case "$CMD" in
       "imu_topic:=${IMU_TOPIC:-/imu}" "gyro_axis:=${GYRO_AXIS:-z}" "yawcomp:=${YAWCOMP:-lidar}" \
       "yc_deskew:=${YC_DESKEW:-0}" "amcl_hz:=${AMCL_HZ:-motion}" "impl:=${IMPL:-cpp}" "scan_topic:=${SCAN_TOPIC:-/scan}" \
       "footprint:=${FOOTPRINT:--0.205 0.125 -0.16 0.16}" \
-      "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}"
+      "start_x:=${START_X:-0}" "start_y:=${START_Y:-0}" "start_yaw:=${START_YAW:-0}" "flip_guard:=${FLIP_GUARD:-false}" \
+      "amcl_alpha:=${AMCL_ALPHA:-yaml}" "flip_max_xy:=${FLIP_MAX_XY:-0.25}" "flip_max_yaw_deg:=${FLIP_MAX_YAW:-25}" \
+      "flip_confirm:=${FLIP_CONFIRM:-2}"
     ;;
 
   start-pose)

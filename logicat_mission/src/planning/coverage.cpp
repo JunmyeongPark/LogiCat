@@ -60,19 +60,28 @@ bool CoverageGrid::free(int cx, int cy) const
   return v >= 0 && v < p_.free_below;
 }
 
-double CoverageGrid::reach() const
+double CoverageGrid::reach_of(const std::vector<std::pair<double, double>> & v)
 {
   double r = 0.0;
-  for (const auto & [f, l] : p_.view) {
+  for (const auto & [f, l] : v) {
     r = std::max(r, std::hypot(f, l));
   }
+  return r;
+}
+
+double CoverageGrid::reach() const
+{
+  const double r = reach_of(p_.view);
   return r > 0.0 ? r : 1.0;
 }
 
 // Inside the view polygon (any simple polygon) and at least view_margin from its edges.
-bool CoverageGrid::in_view(double f, double l, bool drive) const
+bool CoverageGrid::in_view(double f, double l, ViewPolygon poly, double extra_margin) const
 {
-  const auto & v = drive ? p_.drive_view : p_.view;
+  const auto & v = polygon(poly);
+  if (v.size() < 3) {
+    return false;
+  }
   bool inside = false;
   double edge = std::numeric_limits<double>::max();
   for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++) {
@@ -86,7 +95,23 @@ bool CoverageGrid::in_view(double f, double l, bool drive) const
     const double t = len2 > 0.0 ? std::clamp(((f - fi) * df + (l - li) * dl) / len2, 0.0, 1.0) : 0.0;
     edge = std::min(edge, std::hypot(f - (fi + t * df), l - (li + t * dl)));
   }
-  return inside && edge >= p_.view_margin;
+  return inside && edge >= p_.view_margin + extra_margin;
+}
+
+bool CoverageGrid::visible(double x, double y, double heading, ViewPolygon poly, double px, double py, double margin,
+  double max_range) const
+{
+  if (!has_map()) {
+    return false;
+  }
+  const double dx = px - x;
+  const double dy = py - y;
+  if (std::hypot(dx, dy) > max_range) {
+    return false;
+  }
+  const double c = std::cos(heading);
+  const double s = std::sin(heading);
+  return in_view(c * dx + s * dy, -s * dx + c * dy, poly, margin) && line_of_sight(x, y, px, py);
 }
 
 // Walls, boxes and unknown cells block the view (boxes are lower than the camera, but what is behind them close
@@ -108,17 +133,14 @@ bool CoverageGrid::line_of_sight(double x0, double y0, double x1, double y1) con
   return true;
 }
 
-void CoverageGrid::mark_view(double x, double y, double heading, bool drive)
+void CoverageGrid::mark_view(double x, double y, double heading, ViewPolygon poly)
 {
-  if (!has_map() || (drive ? p_.drive_view : p_.view).size() < 3) {
+  if (!has_map() || !has_view(poly)) {
     return;
   }
   const double c = std::cos(heading);
   const double s = std::sin(heading);
-  double r = reach();
-  for (const auto & [f, l] : p_.drive_view) {
-    r = std::max(r, drive ? std::hypot(f, l) : 0.0);
-  }
+  const double r = std::max(reach(), reach_of(polygon(poly)));
   int x0, y0, x1, y1;
   cell(x - r, y - r, x0, y0);
   cell(x + r, y + r, x1, y1);
@@ -133,11 +155,42 @@ void CoverageGrid::mark_view(double x, double y, double heading, bool drive)
       }
       const double dx = wx(cx) - x;
       const double dy = wy(cy) - y;
-      if (in_view(c * dx + s * dy, -s * dx + c * dy, drive) && line_of_sight(x, y, wx(cx), wy(cy))) {
+      if (in_view(c * dx + s * dy, -s * dx + c * dy, poly) && line_of_sight(x, y, wx(cx), wy(cy))) {
         seen_[cy * width() + cx] = 1;
       }
     }
   }
+}
+
+double CoverageGrid::unseen_in_view(double x, double y, double heading, ViewPolygon poly) const
+{
+  if (!has_map() || !has_view(poly)) {
+    return 0.0;
+  }
+  const double c = std::cos(heading);
+  const double s = std::sin(heading);
+  const double r = std::max(reach(), reach_of(polygon(poly)));
+  int x0, y0, x1, y1;
+  cell(x - r, y - r, x0, y0);
+  cell(x + r, y + r, x1, y1);
+  x0 = std::max(x0, 0);
+  y0 = std::max(y0, 0);
+  x1 = std::min(x1, width() - 1);
+  y1 = std::min(y1, height() - 1);
+  size_t n = 0;
+  for (int cy = y0; cy <= y1; ++cy) {
+    for (int cx = x0; cx <= x1; ++cx) {
+      if (!free(cx, cy) || seen(cx, cy)) {
+        continue;
+      }
+      const double dx = wx(cx) - x;
+      const double dy = wy(cy) - y;
+      if (in_view(c * dx + s * dy, -s * dx + c * dy, poly) && line_of_sight(x, y, wx(cx), wy(cy))) {
+        ++n;
+      }
+    }
+  }
+  return static_cast<double>(n) * map_.info.resolution * map_.info.resolution;
 }
 
 // The robot stands here: nothing to find under its footprint (the camera cannot see it).
@@ -171,6 +224,27 @@ void CoverageGrid::forget_seen(double x, double y, double radius, int32_t object
     std::remove_if(visited_.begin(), visited_.end(),
     [x, y, clear](const Pose2D & g) {return std::hypot(g.x - x, g.y - y) < clear;}),
     visited_.end());
+  if (!has_map() || radius <= 0.0) {
+    return;
+  }
+  int x0, y0, x1, y1;
+  cell(x - radius, y - radius, x0, y0);
+  cell(x + radius, y + radius, x1, y1);
+  x0 = std::max(x0, 0);
+  y0 = std::max(y0, 0);
+  x1 = std::min(x1, width() - 1);
+  y1 = std::min(y1, height() - 1);
+  for (int cy = y0; cy <= y1; ++cy) {
+    for (int cx = x0; cx <= x1; ++cx) {
+      if (std::hypot(wx(cx) - x, wy(cy) - y) <= radius) {
+        seen_[cy * width() + cx] = 0;
+      }
+    }
+  }
+}
+
+void CoverageGrid::unmark_seen(double x, double y, double radius)
+{
   if (!has_map() || radius <= 0.0) {
     return;
   }
@@ -345,9 +419,17 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       // first, then turned up to 90 deg either way; between min_standoff (the camera's nearest view) and
       // standoff. No such place: not a goal.
       std::optional<Pose2D> goal;
+      // scan_reach: start from the heading it arrives with (robot -> frontier), turned only into the scan's reach
+      double face = yaw;
+      if (p_.scan_reach > 0.0 && std::hypot(fx - robot.x, fy - robot.y) > 1e-3) {
+        const double arrive = std::atan2(fy - robot.y, fx - robot.x);
+        face = yaw + std::clamp(std::remainder(arrive - yaw, 2.0 * M_PI), -p_.scan_reach, p_.scan_reach);
+      }
       for (double off : {0.0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57}) {
-        const double dir = yaw + off;
-        for (double back = p_.standoff; back >= p_.min_standoff - 1e-9 && !goal; back -= res) {
+        const double dir = face + off;
+        const int n_back = static_cast<int>(std::floor((p_.standoff - p_.min_standoff) / res + 1e-9));
+        for (int k = 0; k <= n_back && !goal; ++k) {
+          const double back = p_.standoff_near_first ? p_.min_standoff + k * res : p_.standoff - k * res;
           int gx, gy;
           if (cell(fx - back * std::cos(dir), fy - back * std::sin(dir), gx, gy) && fits(wx(gx), wy(gy), dir)) {
             goal = Pose2D{wx(gx), wy(gy), dir};
@@ -363,7 +445,14 @@ std::optional<Pose2D> CoverageGrid::next_frontier(const Pose2D & robot) const
       if (near_any(unreachable_, *goal, false) || near_any(visited_, *goal, true)) {
         continue;
       }
-      const double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / reach();
+      double cost = std::hypot(goal->x - robot.x, goal->y - robot.y) - p_.gain * area / reach();
+      if (p_.turn_weight > 0.0) {
+        // body rotation: to the way there at the start, then from that way to the goal heading
+        const double way = std::hypot(goal->x - robot.x, goal->y - robot.y) > 0.05 ?
+          std::atan2(goal->y - robot.y, goal->x - robot.x) : robot.yaw;
+        cost += p_.turn_weight * (std::abs(std::remainder(way - robot.yaw, 2.0 * M_PI)) +
+          std::abs(std::remainder(goal->yaw - way, 2.0 * M_PI)));
+      }
       auto & b = forgotten ? best_forgotten : best;
       auto & bc = forgotten ? best_forgotten_cost : best_cost;
       if (cost < bc) {
@@ -591,6 +680,10 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   for (size_t i = 0; i + 1 < flat.size(); i += 2) {
     p.view.emplace_back(flat[i], flat[i + 1]);
   }
+  flat = node_.declare_parameter("coverage.high_view_polygon", std::vector<double>{});
+  for (size_t i = 0; i + 1 < flat.size(); i += 2) {
+    p.high_view.emplace_back(flat[i], flat[i + 1]);
+  }
   p.view_margin = node_.declare_parameter("coverage.view_margin", p.view_margin);
   p.free_below = static_cast<int>(node_.declare_parameter("coverage.free_below", static_cast<int64_t>(p.free_below)));
   p.occupied_from =
@@ -598,7 +691,10 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
   p.min_frontier = node_.declare_parameter("coverage.min_frontier", p.min_frontier);
   p.gain = node_.declare_parameter("coverage.gain", p.gain);
   p.standoff = node_.declare_parameter("coverage.standoff", p.standoff);
+  p.scan_reach = node_.declare_parameter("coverage.scan_reach_deg", p.scan_reach * 180.0 / M_PI) * M_PI / 180.0;
+  p.turn_weight = node_.declare_parameter("coverage.turn_weight", p.turn_weight);
   p.min_standoff = node_.declare_parameter("coverage.min_standoff", p.min_standoff);
+  p.standoff_near_first = node_.declare_parameter("coverage.standoff_near_first", p.standoff_near_first);
   p.goal_seen_fraction = node_.declare_parameter("coverage.goal_seen_fraction", p.goal_seen_fraction);
   p.skip_radius = node_.declare_parameter("coverage.skip_radius", p.skip_radius);
   p.visited_turn = node_.declare_parameter("coverage.visited_turn_deg", p.visited_turn * 180.0 / M_PI) * M_PI / 180.0;
@@ -618,8 +714,14 @@ CoverageMap::CoverageMap(rclcpp::Node & node, RobotState & robot)
 
 void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, bool drive)
 {
+  add_view(map_from_camera, drive ? ViewPolygon::Drive : ViewPolygon::Observe);
+}
+
+void CoverageMap::add_view(const geometry_msgs::msg::TransformStamped & map_from_camera, ViewPolygon poly)
+{
   const auto & t = map_from_camera.transform.translation;
-  grid_.mark_view(t.x, t.y, camera_heading(map_from_camera), drive);
+  grid_.mark_view(t.x, t.y, camera_heading(map_from_camera), poly);
+  last_view_ = LastView{t.x, t.y, camera_heading(map_from_camera), poly};
   if (const auto r = robot_.pose()) {
     grid_.mark_footprint(*r);
   }
@@ -642,6 +744,17 @@ void CoverageMap::forget_seen(double x, double y, double radius, int32_t object_
   grid_.forget_seen(x, y, radius, object_id);
   RCLCPP_INFO(node_.get_logger(), "coverage: object %d may lie within %.2f m of (%.2f, %.2f): %zu seen cells forgotten",
     object_id, radius, x, y, before - grid_.seen_cells());
+}
+
+bool CoverageMap::visible_now(double px, double py, double margin, double max_range, double & cam_x,
+  double & cam_y) const
+{
+  if (!last_view_) {
+    return false;
+  }
+  cam_x = last_view_->x;
+  cam_y = last_view_->y;
+  return grid_.visible(last_view_->x, last_view_->y, last_view_->heading, last_view_->poly, px, py, margin, max_range);
 }
 
 }  // namespace logicat_mission

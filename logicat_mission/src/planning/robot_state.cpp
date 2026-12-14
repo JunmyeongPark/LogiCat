@@ -1,5 +1,8 @@
 #include "logicat_mission/planning/robot_state.hpp"
 
+#include <algorithm>
+#include <chrono>
+
 #include <cmath>
 
 #include "tf2/exceptions.hpp"
@@ -32,6 +35,11 @@ RobotState::RobotState(rclcpp::Node & node)
   gripper_closed_ = node_.declare_parameter("grip.closed", gripper_closed_);
   empty_margin_ = node_.declare_parameter("grip.empty_margin", empty_margin_);
   open_threshold_ = node_.declare_parameter("grip.open_threshold", open_threshold_);
+  // Gripper under current-based position control: stalled on an object it draws about its goal current, closed on
+  // nothing it rests at the stop with little current. pa10 reads closed (-0.010) while holding (2026-12-13).
+  hold_current_ = node_.declare_parameter("grip.hold_current", hold_current_);
+  hold_window_ = node_.declare_parameter("grip.hold_window", hold_window_);
+  trust_pick_ = node_.declare_parameter("grip.trust_pick", trust_pick_);
 
   tf_ = std::make_shared<tf2_ros::Buffer>(node_.get_clock());
 }
@@ -51,6 +59,25 @@ void RobotState::on_joints(const sensor_msgs::msg::JointState & m)
 {
   for (size_t i = 0; i < m.name.size() && i < m.position.size(); ++i) {
     joints_[m.name[i]] = m.position[i];
+  }
+  for (size_t i = 0; i < m.name.size() && i < m.effort.size(); ++i) {
+    if (m.name[i] == gripper_joint_ && std::isfinite(m.effort[i])) {
+      const double a = std::abs(m.effort[i]);
+      if (hold_window_ <= 0.0) {
+        gripper_current_ = a;
+        continue;
+      }
+      const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+      current_samples_.emplace_back(t, a);
+      while (!current_samples_.empty() && current_samples_.front().first < t - hold_window_) {
+        current_samples_.pop_front();
+      }
+      double mx = 0.0;
+      for (const auto & s : current_samples_) {
+        mx = std::max(mx, s.second);
+      }
+      gripper_current_ = mx;
+    }
   }
 }
 
@@ -99,13 +126,25 @@ std::optional<double> RobotState::joint(const std::string & name) const
 
 bool RobotState::gripper_holds() const
 {
+  if (trust_pick_) {
+    return held_;
+  }
   const auto g = gripper();
+  if (hold_current_ > 0.0 && g && *g < open_threshold_ && gripper_current_ && *gripper_current_ >= hold_current_) {
+    return true;   // closed (any position) and pulling: something between the jaws
+  }
   return g && *g > gripper_closed_ + empty_margin_ && *g < open_threshold_;
 }
 
 bool RobotState::gripper_empty() const
 {
+  if (trust_pick_) {
+    return !held_;
+  }
   const auto g = gripper();
+  if (hold_current_ > 0.0 && gripper_current_ && *gripper_current_ >= hold_current_) {
+    return false;
+  }
   return g && *g <= gripper_closed_ + empty_margin_;
 }
 

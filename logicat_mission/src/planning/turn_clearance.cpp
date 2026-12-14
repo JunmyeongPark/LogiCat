@@ -157,7 +157,7 @@ TurnClearance turn_clearance(
   TurnClearance out;
   std::vector<ClearanceObject> counted;
   for (const auto & o : objects) {
-    if (o.id == target_id && target_id >= 0) {
+    if (o.id == target_id && target_id >= 0 && !p.count_target) {
       const auto [f, l] = local(robot, o);
       if (f > 0.0 && std::abs(l) < p.footprint_half_width + p.object_radius) {
         continue;  // straight ahead: the robot drives at it
@@ -193,6 +193,13 @@ TurnClearance turn_clearance(
     out.distance = fwd;
     return out;
   }
+  const bool back_ok = back <= p.max_backward && straight_ok(robot, -back, counted, free, p) &&
+    clear_of(along(robot, -back), counted, p);
+  if (p.put_down_last && back_ok) {   // backing up first, the put-down only when that is impossible too
+    out.move = ClearMove::Backward;
+    out.distance = back;
+    return out;
+  }
   // 2. No room ahead, holding: back up, put it down behind, back away from it.
   if (may_put_down) {
     if (const auto b = put_down_backup(robot, counted, free, p)) {
@@ -202,9 +209,7 @@ TurnClearance turn_clearance(
     }
   }
   // 3. Backward along the way it came.
-  if (back <= p.max_backward && straight_ok(robot, -back, counted, free, p) &&
-    clear_of(along(robot, -back), counted, p))
-  {
+  if (back_ok) {
     out.move = ClearMove::Backward;
     out.distance = back;
     return out;

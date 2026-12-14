@@ -49,7 +49,10 @@ public:
   PathTracker(rclcpp::Node & node, EventSink sink, RobotState & robot, const ObstacleGrid & grid, PlanningIO & io);
 
   // Follow `path`. With `approach`, the last approach_distance is driven in APPROACH mode and ends precisely.
-  void start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach);
+  // final_straight > 0 (two-step approach, user 2026-12-13): follow `path` to its end with the heading checked, then
+  // drive this far straight ahead (STRAIGHT, no Pure Pursuit) before reporting Arrived.
+  void start(uint64_t request_id, const nav_msgs::msg::Path & path, double path_length, bool approach,
+    double final_straight = 0.0);
   // RETREAT: straight back retreat_distance.
   void start_retreat(uint64_t request_id);
   // Rotate toward the freer side, the other side if that fails; then `done` (K6, P6).
@@ -58,6 +61,8 @@ public:
   void turn_around(Done done);
   // Drive straight by `distance` m (negative: backward), then done(ok, why) (turn_clearance.hpp).
   void drive_straight(double distance, Done done);
+  // Turn on the spot by `angle` [rad] (SPIN), once.
+  void turn_by(double angle, Done done);
   // Drive `path` in reverse (facing along each pose, moving backward).
   void follow_reverse(const nav_msgs::msg::Path & path, Done done);
   void cancel();
@@ -93,6 +98,7 @@ private:
   Kind kind_{Kind::None};
   Done done_;
   uint64_t request_id_{0};       // mission request of a Follow / Retreat
+  double final_straight_{0.0};   // m still to drive STRAIGHT after the Follow (start)
   bool running_{false};          // a Follow / Retreat whose result is still to report
   uint8_t mode_{MissionState::MODE_NONE};
   std::vector<Pose2D> path_;

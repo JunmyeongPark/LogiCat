@@ -144,6 +144,9 @@ void Place::cancel()
 void Place::report(
   CheckStage stage, CheckReason reason, bool success, const FaultCode & fault, const std::string & detail)
 {
+  if (success && stage == CheckStage::Execute && running_) {
+    robot_.set_held(false);   // put down (bin or floor): nothing held any more (grip.trust_pick)
+  }
   if (!running_) {
     return;
   }

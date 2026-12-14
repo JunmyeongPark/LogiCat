@@ -29,6 +29,7 @@ yawcomp_localization_kit/
 │   ├── scan_self_filter.py         로봇 몸에 맞은 LiDAR 점 제거 (Python 원본)
 │   ├── scan_throttle.py            AMCL 4 Hz용 스캔 (Python 원본)
 │   └── start_pose_fit.py           스캔을 지도에 맞춰 시작 위치 찾기 (start-pose)
+├── sim/                            로봇 없이 RViz로 시뮬레이션 (6장)
 └── COLCON_IGNORE                   colcon 빌드에서 이 폴더를 건너뜀
 
 ../logicat_localization/            ★ 위 세 Python 노드의 C++ 버전 (기본으로 이것을 씀, IMPL=cpp)
@@ -270,3 +271,48 @@ AMCL을 더 자주 돌리면 갱신당 이동이 작아져서 오히려 나빠�
 | coin_d4 LiDAR의 `YC_DESKEW` | 측정 안 함 (0으로 둠) |
 | 플래너 경로로 제어기 실행 | 연결 부분이 아직 없음 (2장) |
 | AMCL Omni 모델 (2026-12-10) | 실험한 로봇에서 후진 big S 왕복(0.08 m/s)으로 확인. 0.05 m/s 실차와 팀원 로봇은 안 함 |
+
+---
+
+## 6. 시뮬레이션 (RViz, 로봇 없이) [노트북]
+
+로봇 하드웨어만 가짜로 만들고, **위치 추정(이 키트의 launch 그대로)과 `logicat_control` control_master(Pure Pursuit)는 실물과 같은 코드**로 돌립니다. RViz에서 목표를 찍으면 경로를 만들어 control_master에 보냅니다.
+
+```
+sim/robot_sim.py ──/odom (바퀴, 방향 오차 3 %)·/imu (자이로, 바이어스 0.003 rad/s)·/scan (지도에서 광선 추적, 뒤 ±19° 안 보임)
+      ▲ /cmd_vel                       ▼
+collision_monitor ◄─ control_master ◄─ /track/goal ◄─ sim/click_planner.py ◄─ RViz "2D Goal Pose"
+                         ▲ TF map→base_footprint
+      launch/localization.launch.py (scan_self_filter, imu_odom + yaw_compensation, scan_throttle 4 Hz, AMCL, map_server)
+```
+
+| 파일 | 하는 일 |
+|---|---|
+| `sim/sim.sh` | 실행. 도메인 95, localhost만(실물 로봇에 닿지 않음). 워크스페이스는 `WS_SETUP`(기본 `~/logicat_ws/install/setup.bash`) |
+| `sim/sim.launch.py` | 가짜 로봇 + URDF(robot_state_publisher) + 위치 추정 + control_master + click_planner + RViz |
+| `sim/robot_sim.py` | 가짜 OpenCR·LiDAR. 바퀴 응답은 실측값(지연 0.07 s, 시정수 0.03 s, 0.01 단위). 몸 상자(`FOOTPRINT`)가 벽에 닿으면 멈추고 `contact` 경고 |
+| `sim/click_planner.py` | 클릭한 목표까지 A* 경로(벽에서 0.21 m 이상, 가능하면 0.30 m) → `TrackGoal`. 팀 플래너가 아니라 시험용 |
+| `sim/sim.rviz` | 지도, 스캔, AMCL 파티클, 보낸 경로(노랑), **실제 경로(초록)**, **추정 경로(보라)**, 실제 자세 화살표 |
+
+빌드 (처음 한 번): `cd ~/logicat_ws && colcon build --packages-select logicat_interfaces logicat_localization logicat_control turtlebot3_manipulation_description`
+
+```bash
+sim/sim.sh                                          # 팀 미로 arena_p3, 출발 (0.55, 0.55, 0°)
+sim/sim.sh start_error_x:=0.08 start_error_yaw:=8   # 로봇이 AMCL 시작 위치와 다른 곳에 서 있음
+sim/sim.sh yawcomp:=off gyro_bias:=0.01             # yaw_compensation 없이 비교
+sim/sim.sh reverse:=true start_x:=1.2               # 찍은 목표로 후진(REVERSE)
+sim/sim.sh precise:=false                           # 팀 NORMAL 도착 기준 0.25 m (기본은 precise_end 0.02 m + 찍은 방향)
+```
+
+- RViz 위 도구 **2D Goal Pose**로 목표와 마지막 방향을 찍습니다. **2D Pose Estimate**는 AMCL에 갑니다(실물과 같음).
+- 다른 터미널에서 보려면 `export ROS_DOMAIN_ID=95 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`.
+- 주의:
+  - precise_end는 끝에서 제자리 회전하므로, 벽에서 0.29 m 안의 목표면 `click_planner`가 경고합니다(몸 상자 뒤 모서리 반경 0.26 m). 좁은 막다른 곳에서는 실제로 벽에 닿고 멈춥니다.
+  - REVERSE는 로봇 **뒤가 경로 쪽을 보고 있어야** 합니다. control_master는 REVERSE에서 출발 제자리 회전을 하지 않아서, 뒤가 반대쪽이면 반대로 후진합니다(미션은 들어온 길로 되돌아갈 때만 씀).
+
+확인 (2026-12-11, 노트북):
+
+| 경우 | 결과 |
+|---|---|
+| 전진 5곳 (시작 8 cm·8° 어긋남) | 막다른 곳 1곳 빼고 모두 SUCCEEDED, 도착 1~8 cm. 추정−실제 위치 평균 3.3 cm |
+| 후진 0.6 m | SUCCEEDED, 도착 2.8 cm, 추정−실제 평균 0.8 cm |

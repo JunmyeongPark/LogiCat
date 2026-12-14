@@ -106,9 +106,29 @@ class PickServer(Node):
         self.settle_tcp = p("settle_tcp", 0.01)
         self.settle_near = p("settle_near", 0.03)
         self.push = p("push", True)
+        # After the VLA (and the push) the TCP goes this much straight down (r and pitch kept) before the close: it kept
+        # stopping ~3 cm high (user 2026-12-13 16:3x; grasps at TCP 0.072 / 0.078 m above the floor, misses 0.092 / 0.098).
+        # Never below lower_min_z (TCP = point between the finger pads, arm_ik.TOOL). 0 = off.
+        self.lower_z = p("lower_z", 0.03)
+        self.lower_min_z = p("lower_min_z", 0.06)
         self.grip_open = p("grip_open", 0.0215)
         self.grip_closed = p("grip_closed", -0.010)   # ros2_control lower limit (mission.yaml grip.closed), as robot_run
         self.empty_margin = p("empty_margin", 0.002)
+        # Holding by the gripper current (A, joint_states effort) as well: current-based position control stalls on an
+        # object near the goal current, while closing on nothing ends at the stop with little current. A gripper whose
+        # position reads closed while holding (pa10, 2026-12-13) is judged by this. 0 = position only.
+        self.hold_current_fraction = p("hold_current_fraction", 0.0)
+        self.current_unit = p("current_unit", 0.00269)   # A per raw goal-current unit (XM430)
+        # Added to the per-class goal current (GRIP_CURRENT) for a firmer grasp, 0 = the class value (pa10 +30 raw,
+        # user 2026-12-13). The holding check keeps the class value: above ~90 raw the stall current stays ~0.24 A
+        # (sweep 2026-12-03), so a fraction of the raised goal could call a held object empty.
+        self.goal_current_add = int(p("goal_current_add", 0))
+        # Gripper current read for this long after the close (largest |effort|), 0 = one read 0.5 s after it. pa10's
+        # reading jumps while holding (0.094 / 0.030 A, user 2026-12-13): one low sample called a held bottle empty.
+        self.hold_sample_time = p("hold_sample_time", 0.0)
+        # Grasp firmly and report holding without judging it (user 2026-12-13): the mission keeps it held until the
+        # put-down (grip.trust_pick). The current / position are still logged.
+        self.trust_grip = p("trust_grip", False)
         self.move_time = p("move_time", 2.5)          # s for the turn to the object / the way back
         # robot_run --detect: detection before the pick, its gripper, the slow profile for moves and the VLA's profile
         self.detect = p("detect", True)
@@ -123,6 +143,7 @@ class PickServer(Node):
         self.image_max_age = p("image_max_age", 1.0)
         group = ReentrantCallbackGroup()
         self.q, self.q_t = {}, 0.0
+        self.effort = {}
         self.jpg, self.jpg_t = None, 0.0
         self.create_subscription(JointState, p("joint_states", "/joint_states"), self.on_joints, 50,
                                  callback_group=group)
@@ -151,6 +172,8 @@ class PickServer(Node):
     def on_joints(self, m):
         for n, v in zip(m.name, m.position):
             self.q[n] = v
+        for n, v in zip(m.name, m.effort):
+            self.effort[n] = v
         self.q_t = time.monotonic()
 
     def on_scan(self, m):
@@ -353,7 +376,8 @@ class PickServer(Node):
             pose = pose or "standing"
         yaw = float(np.clip(yaw, *LIMITS[0]))
         task = g.task_text or f"pick up the {pose} {cls}"
-        current = int(g.gripper_goal_current) if g.gripper_goal_current > 0 else GRIP_CURRENT.get(cls, 0)
+        base_current = int(g.gripper_goal_current) if g.gripper_goal_current > 0 else GRIP_CURRENT.get(cls, 0)
+        current = min(300, base_current + self.goal_current_add) if base_current else 0   # MAX_GOAL_CURRENT 300
         self.get_logger().info(f"execute_pick: {task!r}, joint1 {yaw:+.3f} rad, range {rng:.3f} m, grip current "
                                f"{current or 'default'}")
 
@@ -374,6 +398,11 @@ class PickServer(Node):
         if self.push:
             phase("push")
             self.push_to_range(rng, gh)
+        if self.lower_z > 0.0 and pose == "lying":   # lying objects only (user 2026-12-13 17:0x)
+            phase("lower")
+            self.lower_tcp(gh)
+        elif self.lower_z > 0.0:
+            self.get_logger().info(f"execute_pick: lower skipped: {pose or 'unknown'} object")
 
         phase("close")
         if current:
@@ -381,14 +410,29 @@ class PickServer(Node):
         self.follow(self.grip_action, [GRIPPER_JOINT], [self.grip_closed], 1.0, gh)
         time.sleep(0.5)   # robot_run move_gripper: position read 1.5 s after the close command
         pos = float(self.q.get(GRIPPER_JOINT, float("nan")))
-        holding = pos > self.grip_closed + self.empty_margin
-        self.get_logger().info(f"execute_pick: grip ({current or 'default'} raw): gripper {pos:.4f} m -> "
-                               f"{'HOLDING' if holding else 'EMPTY'}")
+        amp = abs(float(self.effort.get(GRIPPER_JOINT, float("nan"))))
+        if self.hold_sample_time > 0.0:
+            amps, t_end = [amp], time.monotonic() + self.hold_sample_time
+            while time.monotonic() < t_end:
+                time.sleep(0.02)
+                amps.append(abs(float(self.effort.get(GRIPPER_JOINT, float("nan")))))
+            amps = [a for a in amps if a == a]
+            if amps:
+                self.get_logger().info(f"execute_pick: gripper current over {self.hold_sample_time:.1f} s: min "
+                                       f"{min(amps):.3f}, median {sorted(amps)[len(amps) // 2]:.3f}, max {max(amps):.3f} A")
+                amp = max(amps)
+            pos = float(self.q.get(GRIPPER_JOINT, pos))
+        by_pos = pos > self.grip_closed + self.empty_margin
+        need = self.hold_current_fraction * (base_current or 80) * self.current_unit
+        by_current = self.hold_current_fraction > 0.0 and amp == amp and amp >= need
+        holding = by_pos or by_current or self.trust_grip
+        self.get_logger().info(f"execute_pick: grip ({current or 'default'} raw): gripper {pos:.4f} m, current "
+                               f"{amp:.3f} A (holding from {need:.3f} A) -> {'HOLDING' if holding else 'EMPTY'}")
         phase("lift")
         self.move(start, t=self.move_time, gh=gh)   # robot_run return_to_start: waits for the arm
         res.gripper_position = float(self.q.get(GRIPPER_JOINT, pos))
         if not holding:
-            return fail("F21", f"gripper closed on nothing ({pos:.4f} m) after {reason}")
+            return fail("F21", f"gripper closed on nothing ({pos:.4f} m, {amp:.3f} A) after {reason}")
         res.success = True
         self.get_logger().info(f"execute_pick: holding ({pos:.4f} m) after {reason}")
         gh.succeed()
@@ -487,6 +531,29 @@ class PickServer(Node):
             self.wait_arrived(qq)
         self.get_logger().info(f"execute_pick: push: TCP {r:.3f} -> {arm_ik.fk(*self.arm_q()[1:4])[0]:.3f} m "
                                f"(object {target_r:.3f} m)")
+
+    def lower_tcp(self, gh, step=0.01):
+        """TCP straight down by lower_z (r and pitch kept), 1 cm at a time, never below lower_min_z."""
+        q = self.arm_q()
+        r, z, pitch = arm_ik.fk(*q[1:4])
+        goal_z = max(z - self.lower_z, self.lower_min_z)
+        if goal_z >= z - 1e-3:
+            self.get_logger().info(f"execute_pick: lower skipped: TCP z {z:.3f} m, floor limit {self.lower_min_z:.3f} m")
+            return
+        path, zz = [], z
+        while zz > goal_z + 1e-4:
+            zz = max(goal_z, zz - step)
+            q234, c = arm_ik.ik(r, zz, pitch)
+            qq = np.r_[q[0], q234]
+            if abs(c) > 1 or np.any(qq < LIMITS[:, 0]) or np.any(qq > LIMITS[:, 1]):
+                break
+            path.append(qq)
+        for qq in path:
+            if not self.follow(self.arm_action, ARM_JOINTS, qq, 0.4, gh):
+                break
+            self.wait_arrived(qq)
+        self.get_logger().info(f"execute_pick: lower: TCP z {z:.3f} -> {arm_ik.fk(*self.arm_q()[1:4])[1]:.3f} m "
+                               f"(r {r:.3f} m, pitch {math.degrees(pitch):.0f} deg)")
 
 
 def main():

@@ -77,13 +77,18 @@
     value="${-1.30 if '$(arg wrist_d435)'.lower() in ('true', '1') else -pi*0.57}"/>
   <xacro:property name="arm_limits" value="${
     [[-1.52, 1.52], [-2.10, 1.57], [-1.08, pi*0.5], [-0.567, 2.083]] if '$(arg robot)' == 'team' else
-    [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [joint4_lower_mine, pi*0.65]]}"/>
+    [[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [joint4_lower_mine, 2.20]]}"/>  <!-- mine joint4 upper 2.20 (was pi*0.65 = 2.042): the wrist rests at 2.094 after a power-off and the arm controller refused to start (2026-12-13) -->
 
-  <xacro:open_manipulator_x prefix="$(arg prefix)" arm_limits="${arm_limits}"
+  <!-- Gripper command lower limit [m]. mine (pa10, 2026-12-13): the driver has no gripper tick offset (-170 ticks ~ 3.9 mm),
+       so -0.010 left the jaws open and a grasp ended at the goal position without force. Measured: an empty close
+       follows the command down to -0.020 with no current rise, the jaws are closed there. Closing to -0.020 stops on
+       the object and presses with the goal current. -->
+  <xacro:property name="gripper_lower" value="${-0.010 if '$(arg robot)' == 'team' else -0.020}"/>
+  <xacro:open_manipulator_x prefix="$(arg prefix)" arm_limits="${arm_limits}" gripper_lower="${gripper_lower}"
     gripper_linkage="${'$(arg gripper_linkage)' == 'true' and '$(arg use_sim)' != 'true'}" />
 
   <xacro:turtlebot3_manipulation_system
-    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)" arm_limits="${arm_limits}"
+    name="TurtleBot3ManipulationSystem" prefix="$(arg prefix)" use_sim="$(arg use_sim)" arm_limits="${arm_limits}" gripper_lower="${gripper_lower}"
     use_fake_hardware="$(arg use_fake_hardware)"
     fake_sensor_commands="$(arg fake_sensor_commands)"/>
 

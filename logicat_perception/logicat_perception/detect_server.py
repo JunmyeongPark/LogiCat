@@ -113,6 +113,12 @@ class DetectServer(Node):
         self.min_plane_inliers = p("min_plane_inliers", 0.3).value
         self.min_camera_height = p("min_camera_height", 0.05).value
         self.max_object_height = p("max_object_height", 0.25).value  # taller clusters (bins, walls) are not objects
+        # Whole (not edge) clusters with fewer pixels than min_fill x a 4 cm wide object of their height at their range
+        # are depth noise, e.g. flying pixels at the jaw edge read as a 17 cm standing bottle at 0.4 m with 450 px
+        # (pa10 2026-12-13). 0 = off.
+        self.min_fill = p("min_fill", 0.0).value
+        # VLM score from which the class size range widens (vlm_classify.size_reject trust; user 2026-12-13 16:4x)
+        self.vlm_size_trust = p("vlm_size_trust", 0.6).value
         self.tag_size = p("tag_size", 0.10).value  # m, black square edge. TEMPORARY default: measure the printed tags
         self.tag_ids = list(p("tag_ids", [30, 31, 32]).value)  # empty = any id
         self.fit_args = {k: p(k, v).value for k, v in DEFAULTS.items()}
@@ -321,16 +327,31 @@ class DetectServer(Node):
         fb.phase = "classify"
         gh.publish_feedback(fb)
         objs = [o for o in objs if o["height"] <= self.max_object_height]
+        if self.min_fill > 0.0 and K is not None:
+            keep = []
+            for o in objs:
+                r2 = float(np.dot(o["xyz"], o["xyz"]))
+                want = self.min_fill * K[0] * K[4] * o["height"] * 0.04 / max(r2, 1e-6)
+                if not o["touches_edge"] and o["pixels"] < want:
+                    self.get_logger().info(f"  {o['shape']} at {np.sqrt(r2):.2f} m: {o['pixels']} px < {want:.0f} "
+                                           "(min_fill) -> dropped as noise")
+                    continue
+                keep.append(o)
+            objs = keep
         vlm = self.vlm_probs(color, objs) if self.classifier == "vlm" and objs else None
         for i, o in enumerate(objs):
             cls, posture, conf = C.classify(o["fit"] if o["shape"] != "unknown shape" else None)
+            size_off = False
             if vlm is not None and o["shape"] != "unknown shape":
                 c = int(vlm[i].argmax())
                 cls, conf = V.CLASSES[c], float(vlm[i][c])
-                why = V.size_reject(cls, o["fit"])
+                why = V.size_reject(cls, o["fit"], conf, self.vlm_size_trust)
                 if why:   # not a target: a scrap at the jaw edge, a wall box, or a fragment
                     self.get_logger().info(f"  obj {i}: {cls} {conf:.2f} but {why} -> unknown")
                     cls = C.UNKNOWN
+                elif conf >= self.vlm_size_trust and V.size_reject(cls, o["fit"]):
+                    size_off = True
+                    self.get_logger().info(f"  obj {i}: {cls} {conf:.2f} kept by the VLM ({V.size_reject(cls, o['fit'])})")
             det = Detection()
             det.object_class = cls
             det.posture = posture
@@ -339,6 +360,7 @@ class DetectServer(Node):
             det.height = float(o["height"])
             det.confidence = float(conf)
             det.partial = bool(o["touches_edge"])
+            det.size_off = size_off
             det.bbox = [int(v) for v in o["bbox"]]
             det.tag_id = -1
             res.detections.append(det)

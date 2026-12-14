@@ -8,7 +8,7 @@
        joint3 -1.072 needs joint3 lower -1.08 (robot:=team and, since 2026-12-07, robot:=mine; the OMX value
        -0.3 pi = -0.942 would clip it). -->
   <xacro:property name="arm_ready" value="${[0.0, -0.446, -1.072, 1.985]}"/>
-  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [-pi*0.57, pi*0.65]]}">
+  <xacro:macro name="turtlebot3_manipulation_system" params="name prefix use_sim:=^|false use_fake_hardware:=^|false fake_sensor_commands:=^|false gripper_lower:=-0.010 arm_limits:=${[[-pi*0.9, pi*0.9], [-pi*0.68, pi*0.5], [-1.08, pi*0.5], [-pi*0.57, pi*0.65]]}">
     <xacro:unless value="${use_sim}">
       <ros2_control name="${name}" type="system">
         <hardware>
@@ -111,7 +111,7 @@
             <param name="initial_value">0.0</param>
           </state_interface>
         </sensor>
-        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}"/>
+        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}" gripper_lower="${gripper_lower}"/>
         <joint name="${prefix}gripper_right_joint">
           <state_interface name="position">
             <param name="initial_value">-0.010</param>
@@ -139,7 +139,7 @@
           <param name="joint_states_topic">/isaac/joint_states</param>
           <param name="trigger_joint_command_threshold">-1</param>
         </hardware>
-        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}"/>
+        <xacro:arm_interfaces prefix="${prefix}" arm_limits="${arm_limits}" gripper_lower="${gripper_lower}"/>
       </ros2_control>
     </xacro:if>
   </xacro:macro>
@@ -173,7 +173,7 @@
        mock_components and by the Isaac topic system until the first /isaac/joint_states; the real hardware
        reads its encoders. Position limits per robot (arm_limits, turtlebot3_manipulation.urdf.xacro), the same
        values as the URDF joints so direct trajectories are limited too. -->
-  <xacro:macro name="arm_interfaces" params="prefix arm_limits">
+  <xacro:macro name="arm_interfaces" params="prefix arm_limits gripper_lower:=-0.010">
     <joint name="${prefix}joint1">
       <command_interface name="position">
         <param name="min">${arm_limits[0][0]}</param>
@@ -224,7 +224,7 @@
     </joint>
     <joint name="${prefix}gripper_left_joint">
       <command_interface name="position">
-        <param name="min">-0.010</param>
+        <param name="min">${gripper_lower}</param>
         <param name="max">0.0225</param>
       </command_interface>
       <state_interface name="position">

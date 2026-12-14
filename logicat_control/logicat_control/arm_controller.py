@@ -56,6 +56,23 @@ class ArmParams:
     default_grasp_z: float = 0.09  # m, when the object height is unknown
     grasp_height_ratio: float = 0.7    # grasp at this fraction of the object height (ArmGoal 0 = this)
     timeout: float = 0.0           # s per ArmGoal, 0 = off
+    # vla: trust the pick server's own grip result (it closes under the goal current and reports holding), no second
+    # check by gripper position (user 2026-12-13: pa10 reads closed while holding, F21 after a HOLDING pick)
+    vla_trust_grip: bool = False
+    # Bin release by a fixed arm pose (user 2026-12-13): joint1 turned to the bin, joints 2-4 = place_pose (the arm
+    # stretched forward over the bin), open. Empty = the IK place (above, descend, release, back up).
+    place_pose: list = field(default_factory=list)
+    # After a release the gripper goes to camera_grip (the jaw position the wrist-camera jaw mask was made for), so
+    # the search afterwards does not see open jaws as objects at the image border (user 2026-12-13). False = left open.
+    close_after_place: bool = False
+    camera_grip: float = -0.010
+    # POSE names with the suffix "_slow" (observe_slow, bin_look_slow): the same pose at this speed [rad/s], for the
+    # mission's joint1 sweep (search.sweep, detecting while turning). 0 = the normal speed.
+    slow_speed: float = 0.0
+    # POSE trajectories start with a point at the measured joints, at rest, after start_lead s: the arm controller
+    # starts a new trajectory from the measured velocity, and pa10's joint velocities read up to 4 rad/s at rest, so a
+    # long (slow) move first swung joint1 the other way to its limit (-2.83 rad, user 2026-12-13 09:05). 0 = off.
+    start_lead: float = 0.0
 
 
 @dataclass
@@ -215,13 +232,18 @@ class ArmController:
         dt = self.p.segment_time / len(qs)
         yield ('traj', 'arm', arm_ik.ARM_JOINTS, qs, [dt * (k + 1) for k in range(len(qs))], None)
 
-    def pose_duration(self, target):
+    def pose_duration(self, target, speed=0.0):
         """arm_motion.cpp: the joint that moves most sets the time (unknown joint: pi/2)."""
         largest = 0.0
         for name, q in zip(arm_ik.ARM_JOINTS, target):
             now = self.robot.joint(name) if self.robot is not None else None
             largest = max(largest, abs(q - now) if now is not None else math.pi / 2)
-        return max(self.p.min_duration, largest / self.p.speed)
+        return max(self.p.min_duration, largest / (speed if speed > 0 else self.p.speed))
+
+    def _release_close(self):
+        if self.p.close_after_place:
+            self.phase = 'close'
+            yield from self._gripper_to(self.p.camera_grip)
 
     def grasp_z(self, g):
         if g.object_height > 0:
@@ -237,15 +259,24 @@ class ArmController:
     def _pose(self, g):
         poses = {'drive': self.p.drive_pose, 'observe': self.p.observe_pose, 'carry': self.p.carry_pose,
                  'bin_look': self.p.bin_look_pose}
-        if g.pose_name not in poses:
+        name, speed = g.pose_name, 0.0
+        if name.endswith('_slow'):
+            name, speed = name[:-len('_slow')], self.p.slow_speed
+        if name not in poses:
             raise ArmFault(F90_MODULE_ERROR, f'unknown pose "{g.pose_name}"')
-        q = np.array(poses[g.pose_name], dtype=float)
+        q = np.array(poses[name], dtype=float)
         if not math.isnan(g.joint1):
             q[0] = g.joint1
         if np.any(q < arm_ik.LIMITS[:, 0]) or np.any(q > arm_ik.LIMITS[:, 1]):
             raise ArmFault(F90_MODULE_ERROR, f'pose {g.pose_name} {np.round(q, 3).tolist()} outside the joint limits')
         self.phase = 'move'
-        yield ('traj', 'arm', arm_ik.ARM_JOINTS, [q], [self.pose_duration(q)], [0.0] * 4)
+        T = self.pose_duration(q, speed)
+        now = [self.robot.joint(n) if self.robot is not None else None for n in arm_ik.ARM_JOINTS]
+        if self.p.start_lead > 0 and all(v is not None for v in now):
+            yield ('traj', 'arm', arm_ik.ARM_JOINTS, [np.array(now, dtype=float), q],
+                   [self.p.start_lead, self.p.start_lead + T], [[0.0] * 4, [0.0] * 4])
+            return
+        yield ('traj', 'arm', arm_ik.ARM_JOINTS, [q], [T], [0.0] * 4)
 
     def _grip(self, g):
         self.phase = 'open' if g.grip_open else 'close'
@@ -271,7 +302,7 @@ class ArmController:
             if not res.ok:
                 raise ArmFault(res.code or F90_MODULE_ERROR, res.detail or 'execute_pick failed')
             self.phase = 'verify'
-            if not self._holding():
+            if not self.p.vla_trust_grip and not self._holding():
                 raise ArmFault(F21_GRASP_MISSED, f'vla: gripper reads empty ({self.gripper.position(self.robot):.4f} m)')
             self.last_grasp_z = self.grasp_z(g)
             return
@@ -319,6 +350,14 @@ class ArmController:
             yield from self._gripper_steps(False)   # closed again: reads empty, ready for the next pick check
             return
         x, y = g.target[0], g.target[1]
+        if g.bin_class != 'floor' and len(self.p.place_pose) == 3:
+            j1 = float(np.clip(math.atan2(y, x - arm_ik.J1_X), *arm_ik.LIMITS[0]))
+            self.phase = 'reach'
+            yield from self._move_to(np.array([j1] + [float(v) for v in self.p.place_pose]))
+            self.phase = 'release'
+            yield from self._gripper_steps(True)
+            yield from self._release_close()
+            return
         if g.bin_class == 'floor':
             z = self.p.floor_release_z if self.p.floor_release_z > 0 else \
                 (self.last_grasp_z or self.p.default_grasp_z) + self.p.floor_clearance
@@ -337,4 +376,5 @@ class ArmController:
         yield from self._gripper_steps(True)
         self.phase = 'retract'
         yield from self._follow(plan['up'])
+        yield from self._release_close()
         # No camera check here: F31 (fell outside the bin) is not detected (as ik_executor).

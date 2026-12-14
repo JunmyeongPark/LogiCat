@@ -14,10 +14,17 @@ CLASSES = ["can", "bottle", "carton"]
 # fitted size per class (mm): long side min..max, short side max, middle side max (learning/smolvla/robot_run.py
 # CLASS_SIZE, from the 2026-12-10 detections: can 105-133 x 44-59 x 21-50, bottle 138-178 x 44-60, carton 74-128 x
 # 36-56 x 24-53). Rejects jaw-edge scraps (a "carton" 47-50 mm long) and the arena's 205 x 205 x 70 mm wall boxes.
-CLASS_SIZE = {"can": (95, 150, 70, 75), "bottle": (120, 260, 68, 68), "carton": (70, 160, 65, 80)}
+# can min 95 -> 85 (2026-12-13 16:20: a whole lying can, VLM can 0.87, fitted 93 mm -> unknown -> remembered as no object)
+CLASS_SIZE = {"can": (85, 150, 70, 75), "bottle": (120, 260, 68, 68), "carton": (70, 160, 65, 80)}
 
 
-def size_reject(cls, fit):
+# A confident VLM (conf >= trust) keeps its class unless the long side is clearly off: a lying carton seen end-on
+# fitted 52-69 mm with carton 0.69-0.74, became unknown, was remembered as "no object" and driven over
+# (user 2026-12-13 16:4x). Scraps below TRUSTED_MIN and wall boxes (over the class max + TRUSTED_OVER) stay out.
+TRUSTED_MIN, TRUSTED_OVER = 50, 20
+
+
+def size_reject(cls, fit, conf=0.0, trust=1.1):
     """Why the fitted solid cannot be a `cls` (None = plausible). fit: a shape_fit dict."""
     if not fit or cls not in CLASS_SIZE:
         return None
@@ -28,6 +35,8 @@ def size_reject(cls, fit):
     else:
         return None
     lo, hi, short_max, mid_max = CLASS_SIZE[cls]
+    if conf >= trust:
+        lo, hi = min(lo, TRUSTED_MIN), hi + TRUSTED_OVER
     if not lo <= d[2] <= hi:
         return f"long side {d[2]:.0f} mm outside {lo}-{hi}"
     if d[0] > short_max:
